@@ -3088,9 +3088,9 @@ UI.actions['save-settings'] = () => {
 const Look = (() => {
   const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '' };
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
-  const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink']];
-  const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7' };
-  const PATTERN_BG = { 'watercolor-pink': '#fddbe4' };
+  const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
+  const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7', 'grid-pink': '#f7c3d2' };
+  const PATTERN_BG = { 'watercolor-pink': '#fddbe4', 'grid-pink': '#fdeef3' };
   const PRIMARY = [['深綠', ''], ['海軍藍', '#24456b'], ['莓紅', '#a8325a'], ['紫', '#5b3f8c'], ['焦糖棕', '#8a5424'], ['墨黑', '#26262b']];
   const ACCENT = [['奶黃', ''], ['櫻粉', '#ffd0da'], ['天藍', '#cbe6f7'], ['薄荷', '#cdeed8']];
   const BG = [['米色', ''], ['粉紅', '#fde6ee'], ['淡藍', '#e6f0fa'], ['薄荷', '#e6f4ea'], ['淡紫', '#efe8fa'], ['純白', '#f7f7f7']];
@@ -3145,7 +3145,10 @@ const Look = (() => {
     const v = vars(look), block = (sel, o) => (Object.keys(o).length ? `${sel}{${Object.entries(o).map(([k, x]) => `--${k}:${x}`).join(';')}}` : '');
     const pat = PATTERN_DEEP[look.pattern] ? look.pattern : '';
     /* 花樣鋪在固定的底層（不用 background-attachment:fixed，手機捲動才順）；深色模式不鋪 */
-    const img = pat ? `:root:not([data-theme="dark"]) body{background-image:none}:root:not([data-theme="dark"]) body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:url("${baseUrl()}bg/${pat}.webp") center/cover no-repeat}` : '';
+    const L = ':root:not([data-theme="dark"]) body';
+    const img = pat === 'grid-pink'
+      ? `${L}{background-image:linear-gradient(rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(rgba(240,130,165,.16) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.16) 1px,transparent 1px);background-size:120px 120px,120px 120px,24px 24px,24px 24px;background-position:-1px -1px}`
+      : pat ? `${L}{background-image:none}${L}::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:url("${baseUrl()}bg/${pat}.webp") center/cover no-repeat}` : '';
     return block(':root', v.light) + block(':root[data-theme="dark"]', v.dark) + img;
   }
   const baseUrl = () => { const s = document.querySelector('script[src$="config.js"]'); return s ? s.src.replace(/config\.js.*$/, '') : ''; };

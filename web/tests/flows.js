@@ -386,6 +386,13 @@ test('B8b 外觀設定：背景色選粉紅後訪客看到粉紅底，選回米�
   const wide = await open({}); await shot(wide, 'bg-watercolor-desktop');
   await guest.click('#themebtn');
   eq(await guest.evaluate(() => getComputedStyle(document.body, '::before').content), 'none', '深色模式不鋪花樣');
+  /* 粉紅格子：純 CSS，不載圖 */
+  await boss.click('[data-act="lk-color"][data-k="pattern"][data-v="grid-pink"]'); await idle(boss);
+  await guest.click('#themebtn'); await reload(guest);
+  assert(/linear-gradient/.test(await guest.evaluate(() => getComputedStyle(document.body).backgroundImage)), '格子沒鋪上');
+  eq(await guest.evaluate(() => getComputedStyle(document.body, '::before').content), 'none', '格子不用圖層');
+  await shot(guest, 'bg-grid-mobile');
+  const wide2 = await open({}); await wide2.waitForTimeout(900); await shot(wide2, 'bg-grid-desktop');
   await boss.click('[data-act="lk-color"][data-k="pattern"][data-v=""]'); await idle(boss);
   /* 自選很深的顏色：會被調淡，內文對比仍 ≥ 4.5 */
   await boss.evaluate(() => Look.save({ bg: '#7a0030' })); await idle(boss);
