@@ -30,7 +30,7 @@ const Store = (() => {
   const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
-    flashSales: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
+    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
   let data = empty();
   let me = null;             // { userId, roles, active, customer, playerId, application }
   let notice = '';           // 要顯示給使用者的狀態（例如帳號已停用）
@@ -70,7 +70,7 @@ const Store = (() => {
   const mapPlan = p => ({ id: p.id, name: p.name, icon: p.icon, intro: p.intro, tags: p.tags, billing: p.billing, on: p.active, sort: p.sort,
     imagePath: p.image_path, image: Files.publicUrl(p.image_path),
     subs: [...p.sub_plans].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(s => ({ id: s.id, name: s.name, price: s.price, priceDuo: s.price_duo, allowDuo: s.allow_duo, allowSolo: !!s.allow_solo, priceSolo: s.price_solo,
-      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitKind: s.limit_kind, limitGroup: s.limit_group, freeDesignate: s.free_designate, rules: s.rules })),
+      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitCount: s.limit_count, limitPeriod: s.limit_period || 'forever', limitGroup: s.limit_group, newOnly: !!s.new_only, freeDesignate: s.free_designate, rules: s.rules })),
     addons: [...p.addons].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(a => ({ id: a.id, name: a.name, price: a.price })) });
   const mapPlayer = p => ({ id: p.id, name: p.name, cat: p.category, cls: p.class, rating: null, score: null, age: p.age, tags: p.tags, bio: p.bio, roles: p.roles,
     hourlyRate: p.hourly_rate, designateFee: p.designate_fee, shifts: p.shifts || {}, look: p.look || {}, photoPath: p.photo_path, photo: Files.publicUrl(p.photo_path), on: p.active, rate: null, userId: null });
@@ -153,10 +153,12 @@ const Store = (() => {
     Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
-        bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });
+        bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '',
+        musicMode: ['upload', 'off'].includes(look.music_mode) ? look.music_mode : 'builtin', musicPath: look.music_path || '', musicUrl: Files.mediaUrl(look.music_path),
+        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50 } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
-    next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active }));
+    next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active, perCount: f.per_account_count, perPeriod: f.per_account_period }));
     next.players = players.map(mapPlayer);
     /* 公開的只有每位打手的平均；逐筆評分另外依身分讀 */
     summary.forEach(x => {
@@ -177,6 +179,8 @@ const Store = (() => {
       nextMe.application = apps[0] || null;
       next.notices = notes.map(n => ({ id: n.id, audience: n.audience, text: n.text, orderId: n.order_id || '', at: tpeStamp(n.created_at), read: !!n.read_at }));
       next.customers = [nextMe.customer];
+      /* 限購：自己哪些子方案現在不能買、還能買幾次（下單時資料庫會再檢查一次） */
+      if (APP === 'site' && nextMe.customer.id) next.myLimits = await rpc('my_purchase_limits', { p_club: cid });
       if (APP === 'site' && nextMe.customer.id) {
         const own = t => mine(t).eq('customer_id', nextMe.customer.id);
         const [w, txns, ups] = await Promise.all([q(own('wallets').maybeSingle()), fetchAll(() => own('wallet_txns').order('id', { ascending: false })), q(own('wallet_topups').order('created_at', { ascending: false }).limit(20))]);

@@ -1252,30 +1252,30 @@ test('7d 首單體驗第二次被拒；每月限一單的兩個方案同月第�
   const quote = async (sub, uid = C.c1) => (await rpc(uid, 'quote_order', C.id, { plan_id: C.planB, sub_plan_id: sub })).limit;
   assert.equal((await quote(C.first)).available, true);
   const a = await buy(C.first);
-  assert.deepEqual([(await quote(C.first)).available, (await quote(C.first)).reason], [false, '這個方案每人限一單']);
-  await rejects(buy(C.first), /每人限一單/);
+  assert.deepEqual([(await quote(C.first)).available, (await quote(C.first)).reason], [false, '每個帳號限購 1 次，你已經買過了']);
+  await rejects(buy(C.first), /每個帳號限購 1 次/);
   /* 上個月下的首單，這個月仍不能再下 */
   await su("update orders set created_at = now() - interval '70 days' where id = $1", [a.id]);
-  await rejects(buy(C.first), /每人限一單/);
+  await rejects(buy(C.first), /每個帳號限購 1 次/);
   await rpc(C.c1, 'cancel_order', a.id);
   const a2 = await buy(C.first);                       // 取消的不算
   await rpc(C.cs, 'cancel_order', a2.id);
   const b = await buy(C.m1);
-  await rejects(buy(C.m1), /每月限一單/);
-  await rejects(buy(C.m2), /每月限一單/, '同組');
-  await rejects(rpc(C.cs, 'create_order', C.id, { ...input(C, { date: await freshDay(), extra: { sub_plan_id: C.m2 } }), customer_id: (await one('select customer_id c from orders where id = $1', [b.id])).c }), /每月限一單/, '代客下單也算');
+  await rejects(buy(C.m1), /每月限購 1 次/);
+  await rejects(buy(C.m2), /每月限購 1 次/, '同組');
+  await rejects(rpc(C.cs, 'create_order', C.id, { ...input(C, { date: await freshDay(), extra: { sub_plan_id: C.m2 } }), customer_id: (await one('select customer_id c from orders where id = $1', [b.id])).c }), /每月限購 1 次/, '代客下單也算');
   const c2 = await member(C, 'customer', '顧客乙');
   await buy(C.m2, c2);                                  // 別人不受影響
   /* 台北時間的月份：上個月最後一刻下的不算這個月 */
   await su("update orders set created_at = (date_trunc('month', now() at time zone 'Asia/Taipei') - interval '1 minute') at time zone 'Asia/Taipei' where id = $1", [b.id]);
   const b2 = await buy(C.m2);
   await su("update orders set created_at = date_trunc('month', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' where id = $1", [b2.id]);
-  await rejects(buy(C.m1), /每月限一單/);
+  await rejects(buy(C.m1), /每月限購 1 次/);
   /* 同時送兩張 */
   const c3 = await member(C, 'customer', '顧客丙');
   const inp = async () => JSON.stringify(input(C, { date: await freshDay(), extra: { sub_plan_id: C.first } }));
   const err = await race(c3, 'select create_order($1,$2)', [C.id, await inp()], c3, 'select create_order($1,$2)', [C.id, await inp()]);
-  assert.match(err && err.message, /每人限一單/);
+  assert.match(err && err.message, /每個帳號限購 1 次/);
 });
 
 test('7e 客服可重設顧客密碼、不能重設員工；老闆兩者都可以；雜湊可驗證、有紀錄', async () => {
@@ -1355,14 +1355,14 @@ test('8 未付款上限 3 筆（客服代建不受限；付款確認、取消、
 });
 
 test('9 種子菜單：兩家各 20 個子方案、價目完全相同、可重複執行', async () => {
-  const list = async slug => su(`select p.name plan, s.name, s.price, s.price_duo, s.allow_duo, s.limit_kind, s.limit_group, s.free_designate, s.rules, s.description
+  const list = async slug => su(`select p.name plan, s.name, s.price, s.price_duo, s.allow_duo, s.limit_count, s.limit_period, s.new_only, s.limit_group, s.free_designate, s.rules, s.description
     from clubs c join plans p on p.club_id = c.id join sub_plans s on s.plan_id = p.id where c.slug = $1 order by p.sort, s.sort`, [slug]);
   const lc = await list('lc'), mami = await list('mami');
   assert.equal(lc.length, 20);
   assert.deepEqual(mami, lc);
   assert.deepEqual(lc.map(x => x.price), [800, 300, 900, 400, 600, 800, 2000, 3800, 1000, 2500, 8000, 1300, 3200, 10000, 1600, 1000, 1788, 1888, 500, 1788]);
   assert.deepEqual(lc.map((x, i) => (x.free_designate ? i + 1 : 0)).filter(Boolean), [4, 5]);
-  assert.deepEqual(lc.slice(0, 3).map(x => [x.limit_kind, x.limit_group]), [['once_per_customer', ''], ['monthly_group', 'trial'], ['monthly_group', 'trial']]);
+  assert.deepEqual(lc.slice(0, 3).map(x => [x.limit_count, x.limit_period, x.new_only, x.limit_group]), [[1, 'forever', false, ''], [1, 'month', false, 'trial'], [1, 'month', false, 'trial']]);
   assert.ok(lc.every(x => x.price_duo === x.price && x.allow_duo), '每一項都能雙人，總價同單人（兩位平分）');
   const hrs = await su(`select s.hours::float h, s.hours_is_minimum m from sub_plans s join plans p on p.id = s.plan_id join clubs c on c.id = s.club_id where c.slug = 'lc' order by p.sort, s.sort`);
   assert.deepEqual(hrs.map(x => x.h), [1, 0.5, 1.5, 0.5, 1, 1.5, 3, 6.5, 2, 4.5, 14.5, 1.5, 2.5, 8, 2, 1, 2, 1.5, 1, 3]);
@@ -2956,6 +2956,7 @@ test('30a 升級既有資料：菜單價原封不動成為雙護價、單護未�
       const out = {};
       for (const [t, order] of [['orders', 'id'], ['order_bills', 'order_id'], ['order_slots', 'order_id, idx'], ['order_finance', 'order_id'], ['slot_finance', 'order_id, idx']]) out[t] = (await c.query(`select * from ${t} order by ${order}`)).rows;
       out.subs = (await c.query('select id, price, price_duo, allow_duo from sub_plans order by id')).rows;
+      out.orders.forEach(o => { delete o.quota_sub; delete o.quota_group; });   // 33 新增的欄位（回填限購用），舊欄位不能變
       return out;
     };
     const before = await snap();
@@ -3408,6 +3409,284 @@ test('32b 老闆換顧客手機號碼：只有老闆；重複與員工帳號拒�
   const log = await su("select * from account_audit where club_id = $1 and action = 'change_phone'", [C.id]);
   assert.equal(log.length, 1);
   assert.deepEqual([log[0].actor_id, log[0].target_id, log[0].detail], [C.owner, C.c1, `末三碼 ${old.slice(-3)} → 111`]);
+});
+
+/* ================= 33 每個帳號限購、特價每帳號次數、背景音樂儲存 ================= */
+const custId = async (C, uid) => (await one('select id from customers where club_id = $1 and user_id = $2', [C.id, uid])).id;
+/* 指定「現在」來問能不能買；時間一律寫台北時間 */
+const tpe = t => `${t}+08:00`;
+const reasonAt = async (C, sub, at, qty = 1, uid = C.c1) => (await one('select app.limit_reason($1, $2, $3, false, $4) r', [await custId(C, uid), sub, qty, tpe(at)])).r;
+const statusAt = async (C, sub, at) => (await one('select app.limit_status($1, $2, $3) s', [await custId(C, C.c1), sub, tpe(at)])).s;
+const placedAt = (id, at) => su('update orders set created_at = $2 where id = $1', [id, tpe(at)]);
+const limitSub = async (C, name, count, period, extra = {}) => newSub(C, name, { limit_count: count, limit_period: period, ...extra });
+const buySub = async (C, sub, uid = C.c1, qty = 1, extra = {}) => { await relaxQuota(); return rpc(uid, 'create_order', C.id, input(C, { qty, date: await freshDay(), extra: { sub_plan_id: sub, ...extra } })); };
+const quoteSub = (C, sub, uid = C.c1, extra = {}) => rpc(uid, 'quote_order', C.id, { plan_id: C.planB, sub_plan_id: sub, ...extra });
+
+test('33a 升級既有資料：首單體驗＝每帳號 1 次、每月限一單（同組）行為不變；舊訂單其他欄位不動', async () => {
+  await su('create database mig33');
+  const c = new Client({ user: 'postgres', database: 'mig33' });
+  await c.connect();
+  try {
+    const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+    await c.query(read('local/00_local_shim.sql').replace(/^create role .*$/gm, ''));
+    const files = fs.readdirSync(path.join(root, 'migrations')).sort();
+    for (const f of files.filter(f => f < '33')) await c.query(read('migrations/' + f));
+    await c.query(read('seeds/clubs.sql'));
+    const lc = (await c.query("select id from clubs where slug = 'lc'")).rows[0].id;
+    await c.query('update club_settings set default_duo = false');
+    const method = (await c.query("insert into payment_methods (club_id, name) values ($1, '轉帳') returning id", [lc])).rows[0].id;
+    const item = async k => (await c.query('select id, plan_id, price from sub_plans where id = md5($1)::uuid', ['lc:item:' + k])).rows[0];
+    const [first, m1, m2, plain, later] = [await item('01'), await item('02'), await item('03'), await item('05'), await item('06')];
+    /* 和「每月限一單」用了同一個組名的「每人限一單」項目：原本各算各的 */
+    const odd = await item('07');
+    await c.query("update sub_plans set limit_kind = 'once_per_customer', limit_group = 'trial' where id = $1", [odd.id]);
+    const login = async (phone, nick) => {
+      const uid = (await c.query('insert into auth.users (email) values ($1) returning id', [phone + '@phone.invalid'])).rows[0].id;
+      await c.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: uid, role: 'authenticated' })]);
+      await c.query("select join_club('lc', $1, null, null)", [nick]);
+      return uid;
+    };
+    let n = 0;
+    const buy = async (it, qty = 1) => (await c.query('update orders set by_staff = true'), await c.query('select create_order($1, $2) r', [lc, { plan_id: it.plan_id, sub_plan_id: it.id, qty, player_ids: [], date: await day(3 + n++), start: '18:00', pay_method_id: method }])).rows[0].r;
+    const as33 = uid => c.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: uid, role: 'authenticated' })]);
+    const a = await login('0911333001', '甲'), b = await login('0911333002', '乙');
+    await as33(a); await buy(first); await buy(m1); await buy(plain);
+    await buy(later);                                    // 下單時還沒限購
+    await c.query("update sub_plans set limit_kind = 'once_per_customer' where id = $1", [later.id]);
+    await as33(b); await buy(odd);
+    const old = await buy(m1);                           // 上個月的每月限一單
+    await c.query("update orders set created_at = now() - interval '40 days' where id = $1", [old.id]);
+    const blocked = async (uid, it) => { await as33(uid); return !(await c.query('select quote_order($1, $2) q', [lc, { plan_id: it.plan_id, sub_plan_id: it.id }])).rows[0].q.limit.available; };
+    const table = async () => { const out = []; for (const uid of [a, b]) for (const it of [first, m1, m2, plain, later, odd]) out.push(await blocked(uid, it)); return out; };
+    const before = await table();
+    assert.deepEqual(before, [true, true, true, false, false, false, false, false, false, false, false, true], '升級前的行為');
+    const snap = async () => (await c.query('select o.*, b.due from orders o join order_bills b on b.order_id = o.id order by o.id')).rows;
+    const orders = await snap();
+    for (const f of files.filter(f => f >= '33')) await c.query(read('migrations/' + f));
+    assert.deepEqual(await table(), before, '升級後行為相同');
+    assert.deepEqual((await snap()).map(({ quota_sub, quota_group, ...rest }) => rest), orders);
+    const cfg = async it => (await c.query('select limit_kind, limit_count, limit_period, limit_group, new_only from sub_plans where id = $1', [it.id])).rows[0];
+    const row = (count, period, group = '') => ({ limit_kind: 'none', limit_count: count, limit_period: period, limit_group: group, new_only: false });
+    assert.deepEqual(await cfg(first), row(1, 'forever'));
+    assert.deepEqual(await cfg(m1), row(1, 'month', 'trial'));
+    assert.deepEqual(await cfg(odd), row(1, 'forever', 'trial（永久）'));
+    assert.deepEqual(await cfg(plain), row(null, 'forever'));
+    /* 種子重跑不會蓋掉、也不會把限購弄回來或弄丟 */
+    await c.query(read('seeds/clubs.sql'));
+    assert.deepEqual(await cfg(m1), row(1, 'month', 'trial'));
+    /* 原本就沒限購的項目：老闆現在開限購，之前買過的算得到 */
+    await c.query('update sub_plans set limit_count = 1 where id = $1', [plain.id]);
+    assert.deepEqual([await blocked(a, plain), await blocked(b, plain)], [true, false]);
+  } finally { await c.end(); }
+});
+
+test('33b 限購期間：天／週（週一起算）／月／永久的邊界，台北時間；沒用完不累積', async () => {
+  const C = await newClub('lim-period');
+  const run = async (period, count, placed, stillBlocked, freeAt, next) => {
+    const sub = await limitSub(C, period + count + Math.random(), count, period);
+    const o = await buySub(C, sub);
+    await placedAt(o.id, placed);
+    assert.ok(await reasonAt(C, sub, stillBlocked, count), `${period} ${stillBlocked} 還在同一期`);
+    assert.equal(await reasonAt(C, sub, freeAt, count), null, `${period} ${freeAt} 新的一期可以買滿 ${count} 次`);
+    if (next) assert.equal((await statusAt(C, sub, stillBlocked)).used, 1);
+    return sub;
+  };
+  await run('day', 1, '2026-03-10T00:00:00', '2026-03-10T23:59:59', '2026-03-11T00:00:00');
+  await run('week', 1, '2026-03-02T00:00:00', '2026-03-08T23:59:59', '2026-03-09T00:00:00');   // 3/2 是週一、3/8 是週日
+  await run('week', 1, '2026-03-08T23:59:00', '2026-03-08T23:59:59', '2026-03-09T00:00:00');
+  await run('month', 1, '2026-01-31T23:59:00', '2026-01-31T23:59:59', '2026-02-01T00:00:00');
+  await run('month', 1, '2026-02-01T00:00:00', '2026-02-28T23:59:59', '2026-03-01T00:00:00');
+  await run('month', 1, '2026-12-15T12:00:00', '2026-12-31T23:59:59', '2027-01-01T00:00:00');
+  const life = await limitSub(C, '永久', 1, 'forever');
+  await placedAt((await buySub(C, life)).id, '2020-01-01T00:00:00');
+  assert.equal(await reasonAt(C, life, '2030-01-01T00:00:00'), '每個帳號限購 1 次，你已經買過了');
+  /* 訊息帶下次可以買的日期 */
+  const m = await limitSub(C, '訊息', 1, 'month');
+  await placedAt((await buySub(C, m)).id, '2026-01-20T10:00:00');
+  assert.equal(await reasonAt(C, m, '2026-01-20T11:00:00'), '這個項目每月限購 1 次，你這個月已經買過了，2/1 起可以再買');
+  assert.equal((await statusAt(C, m, '2026-01-20T11:00:00')).next, '2026-02-01');
+  /* 不累積：上一期只用 1／3，這一期還是 3 次 */
+  const three = await limitSub(C, '三次', 3, 'month');
+  await placedAt((await buySub(C, three)).id, '2026-01-20T10:00:00');
+  assert.equal((await statusAt(C, three, '2026-02-02T00:00:00')).remaining, 3);
+  assert.ok(await reasonAt(C, three, '2026-02-02T00:00:00', 4));
+  /* 真實下單：舊期間的單不擋現在 */
+  const real = await limitSub(C, '實際', 1, 'day');
+  const o = await buySub(C, real);
+  await rejects(buySub(C, real), /這個項目每天限購 1 次，你今天已經買過了，\d+\/\d+ 起可以再買/);
+  await su("update orders set created_at = created_at - interval '1 day' where id = $1", [o.id]);
+  await buySub(C, real);
+});
+
+test('33c 限購：數量算次數、取消還回來、同組共用、限首次下單的新客、只有老闆能設定、別家不受影響', async () => {
+  const C = await newClub('lim-qty'), D = await newClub('lim-qty2');
+  const sub = await limitSub(C, '三次', 3, 'month');
+  await rejects(buySub(C, sub, C.c1, 4), /這個項目每月限購 3 次，你這個月還能買 3 次，請減少數量/);
+  const a = await buySub(C, sub, C.c1, 2);
+  let q = (await quoteSub(C, sub, C.c1, { qty: 2 })).limit;
+  assert.deepEqual([q.available, q.remaining, q.count, q.period, q.next], [false, 1, 3, 'month', null]);
+  await rejects(buySub(C, sub, C.c1, 2), /還能買 1 次/);
+  await buySub(C, sub, C.c1, 1);
+  await rejects(buySub(C, sub), /已經買過了/);
+  const mine = async () => (await rpc(C.c1, 'my_purchase_limits', C.id)).find(x => x.sub_plan_id === sub);
+  assert.deepEqual([(await mine()).available, (await mine()).remaining, /^\d{4}-\d\d-01$/.test((await mine()).next)], [false, 0, true]);
+  await rpc(C.c1, 'cancel_order', a.id);
+  assert.deepEqual([(await mine()).available, (await mine()).remaining], [true, 2], '取消還回來');
+  await buySub(C, sub, C.c1, 2);
+  /* 同組共用 */
+  const g1 = await limitSub(C, '組一', 2, 'forever', { limit_group: 'g' }), g2 = await limitSub(C, '組二', 2, 'forever', { limit_group: 'g' });
+  await buySub(C, g1); await buySub(C, g2);
+  await rejects(buySub(C, g1), /限購 2 次/);
+  /* 新客限定：任何項目下過單就不算新客；取消掉就又是新客 */
+  const fresh = await newSub(C, '新客', { new_only: true }), newbie = await member(C, 'customer', '新人');
+  assert.equal((await quoteSub(C, fresh, newbie)).limit.available, true);
+  const other = await buySub(C, C.subB, newbie);
+  await rejects(buySub(C, fresh, newbie), /限首次下單的新客，你已經下過單了/);
+  await rpc(newbie, 'cancel_order', other.id);
+  await buySub(C, fresh, newbie);
+  /* 新客限定不等於「這個項目每帳號一次」 */
+  const once = await limitSub(C, '每帳號一次', 1, 'forever');
+  await buySub(C, once);
+  /* 別家：同一個帳號在 D 有自己的顧客資料，額度分開 */
+  const dsub = await limitSub(D, '三次', 1, 'month');
+  await rpc(C.c1, 'join_club', D.slug, '顧客甲', 'g', null);
+  await buySub(D, dsub, C.c1);
+  assert.deepEqual((await rpc(C.c1, 'my_purchase_limits', D.id)).map(x => x.sub_plan_id), [dsub]);
+  assert.equal((await rpc(D.c1, 'my_purchase_limits', D.id))[0].available, true);
+  /* 只有該店老闆能改；不合法的值擋下 */
+  for (const uid of [C.cs, C.acct, C.c1, D.owner]) assert.equal((await as(uid, 'update sub_plans set limit_count = 9 where id = $1 returning id', [sub])).length, 0);
+  await rejects(as(C.owner, 'update sub_plans set limit_count = 0 where id = $1', [sub]), /check/);
+  await rejects(as(C.owner, "update sub_plans set limit_period = 'year' where id = $1", [sub]), /check/);
+  await rejects(as(C.c1, 'select app.limit_status($1, $2)', [await custId(C, C.c1), sub]), DENIED, '內部函式');
+});
+
+test('33d 特價每帳號次數：用完改原價並說明原因、取消還回來、換期間重新計算、畫面金額過期要重新確認', async () => {
+  const C = await newClub('flash-acct'), c2 = await member(C, 'customer', '顧客乙');
+  const sub = await newSub(C, '特價', { price: 600 });
+  const id = await rpc(C.owner, 'save_flash_sale', C.id, null, sub, 400, new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true, 1, 'forever');
+  const quote = async uid => { const q = await quoteSub(C, sub, uid); return [q.due, q.flash_used_up, !!q.flash]; };
+  assert.deepEqual(await quote(C.c1), [400, false, true]);
+  const a = await buySub(C, sub, C.c1, 1, { expected_total: 400 });
+  assert.equal(a.due, 400);
+  assert.deepEqual(await quote(C.c1), [600, true, false]);
+  assert.deepEqual(await quote(c2), [400, false, true], '別人不受影響');
+  assert.equal((await quoteSub(C, sub, null)).due, 400, '未登入照顯示特價');
+  await rejects(buySub(C, sub, C.c1, 1, { expected_total: 400 }), /你已用過本次特價，價格已更新為原價，請再確認一次/);
+  assert.equal((await buySub(C, sub, C.c1, 1, { expected_total: 600 })).due, 600, '仍可下單');
+  assert.equal((await buySub(C, sub)).due, 600);
+  await rpc(C.c1, 'cancel_order', a.id);
+  assert.equal((await buySub(C, sub)).due, 400, '取消還回來');
+  /* 改成每天 2 次：昨天用的不算 */
+  await rpc(C.owner, 'save_flash_sale', C.id, id, sub, 400, new Date(Date.now() - 2 * 86400e3).toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true, 2, 'day');
+  assert.equal((await quoteSub(C, sub)).due, 400);
+  await buySub(C, sub);
+  assert.equal((await quoteSub(C, sub)).due, 600);
+  await su("update orders set created_at = created_at - interval '1 day' where customer_id = $1", [await custId(C, C.c1)]);
+  assert.equal((await quoteSub(C, sub)).due, 400);
+  const row = (await as(C.owner, 'select * from flash_sale_list($1)', [C.id]))[0];
+  assert.deepEqual([row.per_account_count, row.per_account_period], [2, 'day']);
+  /* 不給次數＝不限（原本的行為） */
+  await rpc(C.owner, 'save_flash_sale', C.id, id, sub, 400, new Date(Date.now() - 2 * 86400e3).toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true);
+  await buySub(C, sub); await buySub(C, sub);
+  assert.equal((await quoteSub(C, sub)).due, 400);
+  await rejects(rpc(C.owner, 'save_flash_sale', C.id, id, sub, 400, new Date().toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true, 0, 'day'), /至少 1 次/);
+  await rejects(rpc(C.c1, 'save_flash_sale', C.id, id, sub, 400, new Date().toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true, 9, 'day'), DENIED);
+});
+
+test('33e 限購併發：同一帳號兩條連線同時下單，不會超過上限（特價次數也一樣）', async () => {
+  const C = await newClub('lim-race'), sql = 'select public.create_order($1,$2) r';
+  const args = async sub => [C.id, JSON.stringify(input(C, { date: await freshDay(), extra: { sub_plan_id: sub } }))];
+  await relaxQuota();
+  const sub = await limitSub(C, '一次', 1, 'month');
+  const err = await race(C.c1, sql, await args(sub), C.c1, sql, await args(sub));
+  assert.match(err && err.message, /每月限購 1 次/);
+  const count = async s => (await one("select count(*)::int n from orders where quota_sub = $1 and status <> '已取消'", [s])).n;
+  assert.equal(await count(sub), 1);
+  /* 不安排先後、同時送出 */
+  const a = await conn(), b = await conn();
+  try {
+    const send = async (c, s) => { await begin(c, C.c1); try { const r = (await c.query(sql, await args(s))).rows[0].r; await c.query('commit'); return r.due; } catch (e) { await c.query('rollback'); return e.message; } };
+    for (let i = 0; i < 6; i++) {
+      await relaxQuota();
+      const s = await limitSub(C, '輪' + i, 2, 'forever');
+      await buySub(C, s);
+      const out = await Promise.all([send(a, s), send(b, s)]);
+      assert.equal(out.filter(x => x === 300).length, 1, '第 ' + i + ' 輪 ' + out);
+      assert.equal(await count(s), 2);
+    }
+    const f = await newSub(C, '特價', { price: 600 });
+    await rpc(C.owner, 'save_flash_sale', C.id, null, f, 400, new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 86400e3).toISOString(), null, '', true, 1, 'forever');
+    await relaxQuota();
+    const dues = await Promise.all([send(a, f), send(b, f)]);
+    assert.deepEqual(dues.sort(), [400, 600]);
+  } finally { await a.end(); await b.end(); }
+});
+
+test('33f 代客下單：一樣受限購；只有老闆能勾「不受限購限制」，紀錄顧客看不到；新來客用電話認得出來', async () => {
+  const C = await newClub('lim-staff');
+  const sub = await limitSub(C, '一次', 1, 'forever');
+  await buySub(C, sub);
+  const cid = await custId(C, C.c1);
+  const staff = async (by, extra) => rpc(by, 'create_order', C.id, input(C, { date: await freshDay(), extra: { sub_plan_id: sub, customer_id: cid, ...extra } }));
+  await rejects(staff(C.cs), /這位顧客已經買過了/);
+  await rejects(staff(C.owner), /這位顧客已經買過了/);
+  await rejects(staff(C.cs, { override_limit: true }), /只有老闆/);
+  await rejects(buySub(C, sub, C.c1, 1, { override_limit: true }), /只有老闆/);
+  await rejects(buySub(C, sub, C.owner, 1, { override_limit: true }), /只有老闆/, '老闆自己下單不是代客下單');
+  const made = await staff(C.owner, { override_limit: true });
+  const ev = await su("select text, internal from order_events where order_id = $1 and text like '老闆略過%'", [made.id]);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].internal, true);
+  assert.match(ev[0].text, /限購 1 次/);
+  assert.equal((await as(C.c1, "select 1 from order_events where order_id = $1 and text like '老闆略過%'", [made.id])).length, 0);
+  /* 沒超過就勾了也不記 */
+  const fine = await rpc(C.owner, 'create_order', C.id, input(C, { date: await freshDay(), extra: { customer_nick: '新來客', customer_phone: '0933111222', sub_plan_id: sub, override_limit: true } }));
+  assert.equal((await su("select 1 from order_events where order_id = $1 and text like '老闆略過%'", [fine.id])).length, 0);
+  /* 同一支電話的來客：試算與下單都認得 */
+  const q = (await quoteSub(C, sub, C.cs, { customer_id: null, customer_phone: '0933-111-222' })).limit;
+  assert.deepEqual([q.available, q.reason], [false, '每個帳號限購 1 次，這位顧客已經買過了']);
+  assert.equal((await quoteSub(C, sub, C.cs, { customer_id: null, customer_phone: '' })).limit.available, true);
+  await rejects(rpc(C.cs, 'create_order', C.id, input(C, { date: await freshDay(), extra: { customer_nick: '又來了', customer_phone: '0933111222', sub_plan_id: sub } })), /已經買過了/);
+});
+
+test('33g 背景音樂儲存空間：public-media 只收音檔、8MB、只有該店老闆能寫；和 80_storage.sql 不衝突', async () => {
+  await su('create database st33');
+  const c = new Client({ user: 'postgres', database: 'st33' });
+  await c.connect();
+  try {
+    const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+    await c.query(read('local/00_local_shim.sql').replace(/^create role .*$/gm, ''));
+    await c.query(`create schema storage;
+      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+      create table storage.objects (bucket_id text, name text);
+      alter table storage.objects enable row level security;
+      grant usage on schema storage to anon, authenticated; grant select, insert, update, delete on storage.objects to anon, authenticated;`);
+    for (const f of fs.readdirSync(path.join(root, 'migrations')).sort()) await c.query(read('migrations/' + f));
+    await c.query(read('80_storage.sql'));
+    const b = (await c.query("select * from storage.buckets where id = 'public-media'")).rows[0];
+    assert.deepEqual([b.public, Number(b.file_size_limit), b.allowed_mime_types], [true, 8388608, ['audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav']]);
+    assert.equal(Number((await c.query("select file_size_limit n from storage.buckets where id = 'public-images'")).rows[0].n), 2097152, '圖片空間沒被放寬');
+    await c.query(read('seeds/clubs.sql'));
+    const club = async s => (await c.query('select id from clubs where slug = $1', [s])).rows[0].id;
+    const lc = await club('lc'), mami = await club('mami');
+    const mk = async (cid, roles, n) => {
+      const uid = (await c.query('insert into auth.users (email) values ($1) returning id', [`091144400${n}@phone.invalid`])).rows[0].id;
+      await c.query('insert into memberships (club_id, user_id, roles) values ($1, $2, $3)', [cid, uid, roles]);
+      return uid;
+    };
+    const owner = await mk(lc, '{customer,owner}', 1), cs = await mk(lc, '{customer,cs}', 2), otherOwner = await mk(mami, '{customer,owner}', 3);
+    const put = async (uid, bucket, name) => {
+      await begin(c, uid);
+      try { await c.query('insert into storage.objects values ($1, $2)', [bucket, name]); await c.query('commit'); return true; }
+      catch (e) { await c.query('rollback'); assert.equal(e.code, '42501', e.message); return false; }
+    };
+    assert.equal(await put(owner, 'public-media', `${lc}/music/a.mp3`), true);
+    for (const [uid, name] of [[cs, `${lc}/music/b.mp3`], [otherOwner, `${lc}/music/c.mp3`], [null, `${lc}/music/d.mp3`], [owner, `${mami}/music/e.mp3`], [owner, `${lc}/e.mp3`], [owner, 'junk/music/f.mp3']])
+      assert.equal(await put(uid, 'public-media', name), false, name);
+    await begin(c, null);
+    assert.equal((await c.query("select * from storage.objects where bucket_id = 'public-media'")).rows.length, 1, '公開可讀');
+    await c.query('commit');
+  } finally { await c.end(); }
 });
 
 (async () => {

@@ -819,13 +819,13 @@ test('F4 限購顯示與擋下；可免費指定', async () => {
   await book(c1, { planName: '性價比體驗單', sub: 1, day: 5 });
   await go(c1, 'plans');
   await c1.click(`[data-act="plan"][data-id="${pl.id}"]`);
-  await c1.waitForFunction(() => document.querySelector('#pm-limit').textContent.includes('每人限一單') && document.querySelector('.modal [data-book]').disabled);
-  await c1.click('.modal [data-sub="2"]');
-  await c1.waitForFunction(() => document.querySelector('#pm-limit').textContent.includes('每人每月限一單') && document.querySelector('.modal [data-book]').disabled);
+  await c1.waitForFunction(() => document.querySelector('#pm-limit').textContent.includes('每個帳號限購 1 次') && document.querySelector('.modal [data-book]').disabled);
+  assert(await c1.isDisabled('.modal [data-sub="0"]') && await c1.isDisabled('.modal [data-sub="2"]'), '用完的項目要停用');
+  assert((await c1.textContent('.modal [data-sub="2"]')).includes('下次可購買：'), '每月限購沒寫下次日期');
   const sub = await one('select id from sub_plans where plan_id = $1 order by sort limit 1', [pl.id]);
   const method = await one('select id from payment_methods where club_id = $1 limit 1', [club('lc')]);
   const direct = await T.data.users[me].sb.rpc('create_order', { p_club: club('lc'), p_input: { plan_id: pl.id, sub_plan_id: sub.id, qty: 1, team_size: 1, player_ids: [null], addon_ids: [], date: ymdTpe(), start: '03:00', pay_method_id: method.id } });
-  assert(direct.error && direct.error.message.includes('每人限一單'), '直接呼叫 API 可繞過限購：' + (direct.error && direct.error.message));
+  assert(direct.error && direct.error.message.includes('每個帳號限購 1 次'), '直接呼叫 API 可繞過限購：' + (direct.error && direct.error.message));
   await closeModals(c1);
   const secret = await plan('lc', '絕密護航單');
   await go(c1, 'plans');
@@ -834,7 +834,7 @@ test('F4 限購顯示與擋下；可免費指定', async () => {
   await closeModals(c1);
   const no = await book(c1, { sub: 0, players: [players().p3], day: 6, expectDue: 400 });
   eq((await slotsOf((await orderByNo('lc', no)).id))[0].designate_fee, 0, '免指定費');
-  return '「每人限一單」「每人每月限一單」皆停用按鈕；免指定費方案收 $400';
+  return '首單體驗與每月限一單皆停用；免指定費方案收 $400';
 });
 
 test('F5 CSV（BOM、合計＝各列相加）與老闆匯出備份', async () => {
@@ -2422,6 +2422,211 @@ test('Q1 最精簡整合：只用開關→顧客下單→客服派單→會計�
     const keys = [...off.map(k => `feat_${k}`), 'payment_report_enabled', 'customer_confirm_required', 'default_duo'];
     await sql(`update club_settings set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where club_id = $1`, [lc, ...keys.map(k => was[k])]);
   }
+});
+
+/* ---------- 限購、特價每帳號次數、背景音樂 ---------- */
+const nextMonthFirst = () => { const d = new Date(Date.now() + 8 * 3600e3); return `${(d.getUTCMonth() + 1) % 12 + 1}/1`; };
+/* 停在預約最後一步（還沒送出）；之後用它模擬「畫面是舊的」 */
+const toLastStep = async (p, planId, sub) => {
+  await go(p, 'plans');
+  await p.click(`[data-act="plan"][data-id="${planId}"]`);
+  await p.click(`.modal [data-sub="${sub}"]`);
+  await p.click('.modal [data-book]');
+  await p.click('#bnext');
+  await p.locator('[data-act="bdate"]').nth(4).click();
+  await p.locator('.slot.ok').first().click();
+  await p.click('#bnext');
+  await p.waitForSelector('#bsubmit');
+};
+const freeze = async p => { p.allow = [/400/, /ERR_FAILED/]; await p.route('**/rest/v1/rpc/club_version', r => r.abort()); };
+
+test('K1 限購：老闆設每月 1 次→顧客買一次後項目停用並顯示下次可購買日；舊畫面與直接呼叫都被擋；老闆代客下單可勾不受限', async () => {
+  const pl = await plan('lc', '絕密護航單');
+  const sub = await one('select id from sub_plans where plan_id = $1 order by sort limit 1', [pl.id]);
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'plans');
+  await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
+  const row = boss.locator('[data-row="sub"]').nth(0);
+  await row.locator('[data-f="limitOn"]').check();
+  await row.locator('[data-f="limitCount"]').fill('0');
+  await boss.click('#ep-save');
+  assert((await boss.textContent('#ep-err')).includes('限購次數'), '次數 0 沒擋下');
+  await row.locator('[data-f="limitCount"]').fill('1');
+  await row.locator('[data-f="limitPeriod"]').selectOption('month');
+  await boss.click('#ep-save');
+  await boss.waitForSelector('.modal', { state: 'detached' });
+  const saved = await one('select limit_count, limit_period, new_only from sub_plans where id = $1', [sub.id]);
+  eq(`${saved.limit_count}/${saved.limit_period}/${saved.new_only}`, '1/month/false', '子方案限購設定');
+
+  const guest = await open({ view: 'mobile', hash: 'plans' });
+  await guest.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  assert((await guest.textContent('.modal [data-sub="0"]')).includes('每月限購 1 次'), '訪客沒看到限購文字');
+  assert(!(await guest.isDisabled('.modal [data-sub="0"]')), '訪客不該被停用');
+
+  const me = await newCustomer('月限客');
+  const c1 = await open({ user: me, view: 'mobile' }), stale = await open({ user: me });
+  await toLastStep(stale, pl.id, 0);
+  await freeze(stale);
+  await book(c1, { sub: 0, day: 3 });
+  await stale.click('#bsubmit');
+  await stale.waitForFunction(() => (document.querySelector('#berr') || {}).textContent.includes('每月限購 1 次'));
+  eq((await one("select count(*)::int n from orders o join customers c on c.id = o.customer_id where c.nick = '月限客'")).n, 1, '只成立一張');
+
+  await reload(c1);
+  await go(c1, 'plans');
+  await c1.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  assert(await c1.isDisabled('.modal [data-sub="0"]'), '用完的項目沒有停用');
+  const text = await c1.textContent('.modal [data-sub="0"]');
+  assert(text.includes('每月限購 1 次') && text.includes(`下次可購買：${nextMonthFirst()}`), '停用說明：' + text);
+  eq(await c1.getAttribute('.modal [data-sub="1"]', 'aria-checked'), 'true', '改選下一個可以買的');
+  await shot(c1, 'limit-modal-mobile');
+  const method = await one('select id from payment_methods where club_id = $1 limit 1', [club('lc')]);
+  const direct = await T.data.users[me].sb.rpc('create_order', { p_club: club('lc'), p_input: { plan_id: pl.id, sub_plan_id: sub.id, qty: 1, team_size: 1, player_ids: [null], addon_ids: [], date: ymdTpe(), start: '03:00', pay_method_id: method.id } });
+  assert(direct.error && direct.error.message.includes(`${nextMonthFirst()} 起可以再買`), '直接呼叫：' + (direct.error && direct.error.message));
+
+  const cid = (await one("select id from customers where nick = '月限客' and club_id = $1", [club('lc')])).id;
+  const fill = async p => {
+    await reload(p);
+    await tab(p, 'orders');
+    await p.click('[data-act="new-order"]');
+    await p.selectOption('#no-cust', cid);
+    await p.selectOption('#no-sub', `${pl.id}|0`);
+    await p.waitForFunction(() => document.querySelector('#no-limit').textContent.includes('這位顧客這個月已經買過了'));
+  };
+  const cs = await open({ user: 'cs', admin: true });
+  await fill(cs);
+  assert(await cs.isHidden('#no-override-wrap'), '客服不該看到不受限的勾選');
+  await fill(boss);
+  boss.allow.push(/400/);
+  await boss.click('#no-ok');
+  await boss.waitForFunction(() => document.querySelector('#no-err').textContent.includes('已經買過了'));
+  await boss.check('#no-override');
+  await boss.click('#no-ok');
+  await boss.waitForSelector('.modal', { state: 'detached' });
+  eq((await one("select count(*)::int n from order_events e join orders o on o.id = e.order_id where o.customer_id = $1 and e.internal and e.text like '老闆略過限購%'", [cid])).n, 1, '紀錄');
+  await sql('update sub_plans set limit_count = null where id = $1', [sub.id]);
+  return `第二張被擋，顯示下次可購買 ${nextMonthFirst()}`;
+});
+
+test('K2 特價每帳號 1 次：第二張用原價，預約頁說明原因', async () => {
+  const pl = await plan('lc', '絕密護航單');
+  const sub = await one('select id, price from sub_plans where plan_id = $1 order by sort offset 1 limit 1', [pl.id]);
+  const special = sub.price - 99, money = n => `$${n.toLocaleString('en-US')}`;
+  await sql('update flash_sales set active = false where sub_plan_id = $1', [sub.id]);
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'plans');
+  await boss.click(`[data-act="flash-edit"][data-sub="${sub.id}"]`);
+  await boss.fill('#fs-price', String(special));
+  await boss.fill('#fs-per', '1');
+  await boss.click('#fs-save');
+  await boss.waitForSelector('.modal', { state: 'detached' });
+  await boss.waitForFunction(() => document.querySelector('#fs-list').textContent.includes('每個帳號限用特價 1 次'));
+
+  const me = await newCustomer('特價一次客');
+  const c1 = await open({ user: me, view: 'mobile' });
+  await go(c1, 'plans');
+  await c1.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  assert((await c1.textContent('.modal [data-sub="1"]')).includes('每個帳號限用特價 1 次'), '子方案列沒寫次數');
+  const first = await book(c1, { sub: 1, day: 3, expectDue: special });
+  eq((await orderByNo('lc', first)).due, special, '第一張特價');
+  await reload(c1);
+  await go(c1, 'plans');
+  await c1.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  await c1.click('.modal [data-sub="1"]');
+  await c1.waitForFunction(v => document.querySelector('#pm-total').textContent === v && document.querySelector('#pm-flash-used').textContent.includes('這次以原價計算'), money(sub.price));
+  await c1.click('.modal [data-book]');
+  await c1.click('#bnext');
+  await c1.locator('[data-act="bdate"]').nth(5).click();
+  await c1.locator('.slot.ok').first().click();
+  await c1.click('#bnext');
+  await c1.waitForFunction(v => document.querySelector('#due').textContent === v, money(sub.price));
+  eq(await c1.textContent('#sum-flash-used'), '你已用過本次特價，這次以原價計算', '說明');
+  await shot(c1, 'flash-used-mobile');
+  await c1.click('#bsubmit');
+  await c1.waitForSelector('#done-id');
+  eq((await orderByNo('lc', (await c1.textContent('#done-id')).trim())).due, sub.price, '第二張原價');
+  await sql('update flash_sales set active = false where sub_plan_id = $1', [sub.id]);
+  return `第一張 ${money(special)}、第二張 ${money(sub.price)}`;
+});
+
+/* 8kHz 單聲道 2 秒的小音檔 */
+const WAV = () => {
+  const n = 16000, b = Buffer.alloc(44 + n);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+  for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(40 * Math.sin(i / 3));
+  return b;
+};
+const bgm = p => p.evaluate(() => { const a = document.querySelector('#bgm'); return a ? { src: a.src, paused: a.paused, loop: a.loop, volume: a.volume, preload: a.preload } : null; });
+const playingNow = p => p.waitForFunction(() => { const a = document.querySelector('#bgm'); return a && !a.paused; });
+
+test('K3 背景音樂：老闆上傳→前台按鈕播放上傳的檔案；不要音樂收起按鈕；換回內建恢復', async () => {
+  const look = async () => (await one('select look from club_settings where club_id = $1', [club('lc')])).look;
+  const before = await look();
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'look');
+  assert((await boss.textContent('[data-look="music"]')).includes('請使用自己有權使用的音樂'), '缺版權提醒');
+  await boss.setInputFiles('#lk-music-file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await boss.waitForFunction(() => document.querySelector('#lk-music-err').textContent.includes('只能上傳'));
+  await boss.setInputFiles('#lk-music-file', { name: 'big.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(8 * 1024 * 1024 + 1) });
+  await boss.waitForFunction(() => document.querySelector('#lk-music-err').textContent.includes('最大 8 MB'));
+  eq((await look()).music_path || '', '', '被拒的沒有存');
+  await boss.setInputFiles('#lk-music-file', { name: 'tune.wav', mimeType: 'audio/wav', buffer: WAV() });
+  await boss.waitForSelector('#lk-audio');
+  await idle(boss);
+  const up = await look();
+  eq(up.music_mode, 'upload', '模式');
+  assert(new RegExp(`^${club('lc')}/music/.+\\.wav$`).test(up.music_path), '路徑 ' + up.music_path);
+  eq(await boss.getAttribute('#lk-audio', 'preload'), 'none', '試聽不預先下載');
+  /* 改其他外觀不會把音樂設定洗掉 */
+  await boss.click('[data-act="lk-color"][data-k="accent"][data-v="#ffd0da"]'); await idle(boss);
+  eq((await look()).music_path, up.music_path, '改顏色後音樂還在');
+
+  const guest = await open({ view: 'mobile' });
+  const got = [];
+  guest.on('request', r => { if (r.url().includes('/public-media/')) got.push(r.url()); });
+  await guest.click('a[href="#plans"] >> visible=true');
+  eq(got.length, 0, '沒開音樂就不下載');
+  await guest.click('#musicbtn');
+  await playingNow(guest);
+  const a = await bgm(guest);
+  assert(a.src.endsWith(`/public-media/${up.music_path}`), 'src ' + a.src);
+  eq(`${a.paused}/${a.loop}/${a.volume}/${a.preload}`, 'false/true/0.5/none', '播放狀態');
+  eq(await guest.getAttribute('#musicbtn', 'aria-pressed'), 'true', '按鈕狀態');
+  await guest.click('#musicbtn');
+  eq((await bgm(guest)).paused, true, '再按一下停止');
+
+  await boss.locator('#lk-volume').fill('30'); await idle(boss);
+  await boss.waitForFunction(() => document.querySelector('#lk-volume-n').textContent === '30');
+  await reload(guest);
+  await guest.click('#musicbtn');
+  await playingNow(guest);
+  eq((await bgm(guest)).volume, 0.3, '音量');
+
+  /* 檔案壞掉：安靜地停在關閉 */
+  await sql(`update club_settings set look = jsonb_set(look, '{music_path}', to_jsonb($2::text)) where club_id = $1`, [club('lc'), `${club('lc')}/music/gone.wav`]);
+  const g2 = await open({});
+  g2.allow = [/404/, /Failed to load resource/];
+  await g2.click('#musicbtn');
+  await g2.waitForFunction(() => document.querySelector('#musicbtn').getAttribute('aria-pressed') === 'false' && document.querySelector('#bgm').error);
+
+  await reload(boss); await tab(boss, 'look');
+  await boss.click('[data-act="lk-music"][data-v="off"]'); await idle(boss);
+  await reload(guest);
+  assert(await guest.isHidden('#musicbtn'), '不要音樂時按鈕要收起來');
+  await guest.click('a[href="#plans"] >> visible=true');
+  eq(await bgm(guest), null, '不播任何音樂');
+
+  await boss.click('[data-look="music"] .btn[data-act="lk-music"][data-v="builtin"]'); await idle(boss);
+  eq((await look()).music_mode, 'builtin', '換回內建');
+  await reload(guest);
+  assert(await guest.isVisible('#musicbtn'), '按鈕回來');
+  await guest.evaluate(() => Store.setPref('music', 'off'));
+  await guest.click('#musicbtn');
+  eq(await guest.evaluate(() => Music.playing), true, '內建音樂播放');
+  eq(await bgm(guest), null, '內建不用音檔');
+  await sql('update club_settings set look = $2 where club_id = $1', [club('lc'), before]);
+  return '上傳的 wav 播放中；不要音樂收起按鈕；內建恢復';
 });
 
 module.exports = tests;

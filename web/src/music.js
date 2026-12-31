@@ -1,4 +1,5 @@
-/* 原創八位元音樂盒循環曲（C 大調，104 BPM，24 小節）＋輕點擊音。全部即時合成。 */
+/* 原創八位元音樂盒循環曲（C 大調，104 BPM，24 小節）＋輕點擊音。全部即時合成。
+   老闆可在外觀設定改成自己上傳的音樂檔，或不要音樂（音樂按鈕整個收起來、也沒有點擊音）。 */
 const Music = (() => {
   const BPM = 104, STEP = 60 / BPM / 2;
   const N = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -15,6 +16,34 @@ const Music = (() => {
   const ROOT = { C: ['C3', 'G3', 'E4'], G: ['G2', 'D3', 'B3'], F: ['F2', 'C3', 'A3'], Am: ['A2', 'E3', 'C4'], Dm: ['D3', 'A3', 'F4'] };
 
   let ctx = null, master = null, noise = null, timer = null, step = 0, nextAt = 0, playing = false;
+  let audio = null, source = '', broken = '';   // source：正在播的是哪一個；broken：播不出來的檔案，不自動重試
+  const look = () => Store.settings().look || {};
+  const mode = () => (look().musicMode === 'off' ? 'off' : look().musicMode === 'upload' && look().musicUrl ? 'upload' : 'builtin');
+  const wanted = () => (mode() === 'upload' ? look().musicUrl : mode());
+  const volume = () => (look().musicVolume == null ? 50 : look().musicVolume);
+  const gain = () => 0.11 * volume() / 50;   // 內建音樂：音量 50＝原本的大小
+
+  function fail(url) {
+    if (!playing || source !== url) return;
+    playing = false;
+    broken = url;
+    UI.renderChrome();
+  }
+  /* 音樂檔要等使用者按下播放才下載（preload=none，省流量） */
+  function playFile(url) {
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.id = 'bgm';
+      audio.preload = 'none';
+      audio.loop = true;
+      audio.addEventListener('error', () => fail(audio.getAttribute('src')));
+      document.body.appendChild(audio);
+    }
+    if (audio.getAttribute('src') !== url || audio.error) audio.src = url;
+    audio.volume = volume() / 100;
+    const p = audio.play();
+    if (p) p.catch(e => { if (e.name !== 'AbortError') fail(url); });
+  }
 
   function ensure() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx; }
@@ -22,7 +51,7 @@ const Music = (() => {
     if (!AC) return null;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     master.connect(ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate);
     const d = noise.getChannelData(0);
@@ -70,31 +99,42 @@ const Music = (() => {
     }
   }
   function start() {
-    if (playing || !ensure()) return;
+    if (playing || mode() === 'off') return;
+    if (mode() === 'upload') { playing = true; source = look().musicUrl; playFile(source); return; }
+    if (!ensure()) return;
     playing = true;
+    source = 'builtin';
     step = 0;
     nextAt = ctx.currentTime + 0.08;
     master.gain.cancelScheduledValues(ctx.currentTime);
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     schedule();
     timer = setInterval(schedule, 80);
   }
   function stop() {
     playing = false;
     clearInterval(timer);
+    if (audio) audio.pause();
     if (!ctx) return;
     /* 換一個 master，已排程的音符直接斷開 */
     master.disconnect();
     master = ctx.createGain();
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     master.connect(ctx.destination);
   }
   function toggle() {
+    if (mode() === 'off') return;
     if (playing) { stop(); Store.setPref('music', 'off'); }
-    else { start(); Store.setPref('music', 'on'); }
+    else { broken = ''; start(); Store.setPref('music', 'on'); }
+  }
+  /* 老闆改了設定：正在播就換成新的（或停掉）；只是調音量就直接套用 */
+  function sync() {
+    if (!playing) return;
+    if (source !== wanted()) { stop(); start(); return; }
+    if (source === 'builtin') master.gain.value = gain(); else audio.volume = volume() / 100;
   }
   function click() {
-    if (Store.pref('music') === 'off' || !ensure()) return;
+    if (Store.pref('music') === 'off' || mode() === 'off' || !ensure()) return;
     tone(880, ctx.currentTime, 0.07, 'sine', 0.25);
     tone(1320, ctx.currentTime + 0.03, 0.06, 'sine', 0.15);
   }
@@ -102,9 +142,9 @@ const Music = (() => {
     document.addEventListener('click', e => {
       const onToggle = e.target.closest('#musicbtn');
       /* 上次有開音樂：等使用者第一次點擊才接著播 */
-      if (!onToggle && !playing && Store.pref('music') === 'on') { start(); UI.renderChrome(); }
+      if (!onToggle && !playing && Store.pref('music') === 'on' && mode() !== 'off' && broken !== wanted()) { start(); UI.renderChrome(); }
       if (!onToggle && e.target.closest('button,a,summary,[data-act]')) click();
     }, true);
   }
-  return { init, toggle, start, stop, get playing() { return playing; } };
+  return { init, toggle, start, stop, sync, mode, get playing() { return playing; } };
 })();

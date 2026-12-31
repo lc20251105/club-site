@@ -92,6 +92,14 @@ const Files = (() => {
     return path;
   }
   const publicUrl = path => (path ? sb.storage.from('public-images').getPublicUrl(path).data.publicUrl : '');
+  const mediaUrl = path => (path ? sb.storage.from('public-media').getPublicUrl(path).data.publicUrl : '');
+  /* 背景音樂：照副檔名給固定的類型（手機回報的類型很雜），放在 public-media */
+  async function uploadAudio(dir, file, ext, type) {
+    const path = `${dir}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { error } = await sb.storage.from('public-media').upload(path, new Blob([file], { type }), { contentType: type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
   /* 私有截圖：<img data-shot="路徑">，畫完後換成有時效的網址 */
   async function hydrate(root) {
     const imgs = [...root.querySelectorAll('img[data-shot]')].filter(i => !i.getAttribute('src'));
@@ -103,5 +111,5 @@ const Files = (() => {
     }
     imgs.forEach(i => { const s = signed.get(i.dataset.shot); if (s) i.src = s.url; });
   }
-  return { upload, publicUrl, hydrate, clear: () => signed.clear() };
+  return { upload, uploadAudio, publicUrl, mediaUrl, hydrate, clear: () => signed.clear() };
 })();

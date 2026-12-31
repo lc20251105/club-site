@@ -23,13 +23,14 @@ UI.actions['toggle-plan'] = b => {
   act(() => mustChange(sb.from('plans').update({ active: !p.on }).eq('id', p.id)));
 };
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
-const LIMITS = [['none', '不限'], ['once_per_customer', '每人限一單'], ['monthly_group', '每人每月限一單（同組共用）']];
-const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitKind: 'none', limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+/* 限購：次數、期間、同組共用、限新客。規則由資料庫在下單時執行 */
+const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f">次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f">期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label>${inp('limitGroup', '共用額度組名（選填，同名一起算）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
 const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
-  <label class="f">購買限制<select data-f="limitKind">${options(LIMITS, s.limitKind)}</select></label>${inp('limitGroup', '限制組名（同名共用額度）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
 const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
 UI.actions['edit-plan'] = b => {
@@ -49,7 +50,7 @@ UI.actions['edit-plan'] = b => {
       <label class="f">計價方式<select id="ep-billing">${options([['flat', '一口價'], ['hourly', '計時（依打手時薪）']], p.billing || 'flat')}</select></label>
       <label class="check"><input type="checkbox" id="ep-on"${p.on ? ' checked' : ''}>上架中</label>
       <div class="full row"><div class="lk-mini" id="ep-imgprev"></div><label class="f">方案圖片（卡片上方橫幅）<input type="file" accept="image/*" id="ep-image"></label><button class="btn sm soft" type="button" id="ep-imgdel">移除圖片</button></div></div>
-      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-duo-help">${duoHelp}</p><p class="small muted" id="ep-hourly-help"${hourlyNow && hourlyHelp ? '' : ' hidden'}>${hourlyHelp}</p><div class="rows-edit" id="ep-subs">${p.subs.map(s => subRow(s, duo, hourlyNow)).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
+      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-limit-help">「每個帳號限購」：依下單時間（台灣時間）計算，每天／每週（週一起）／每月 1 號重新算，沒用完不累積。買幾個就算幾次（計時單 1 小時算 1 次），取消的訂單會還回來。</p><p class="small muted" id="ep-duo-help">${duoHelp}</p><p class="small muted" id="ep-hourly-help"${hourlyNow && hourlyHelp ? '' : ' hidden'}>${hourlyHelp}</p><div class="rows-edit" id="ep-subs">${p.subs.map(s => subRow(s, duo, hourlyNow)).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
       <h4 style="margin-top:16px">加購</h4><div class="rows-edit" id="ep-addons">${p.addons.map(addonRow).join('')}</div><button class="btn sm ghost" id="ep-addaddon" style="margin-top:8px">＋ 加購</button><p class="err" id="ep-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
     onMount: (m, close) => {
@@ -71,6 +72,8 @@ UI.actions['edit-plan'] = b => {
       $('#ep-save', m).addEventListener('click', async () => {
         const read = sel => $$(sel, m).map(r => ({ id: r.dataset.id, ...Object.fromEntries($$('[data-f]', r).map(i => [i.dataset.f, i.type === 'checkbox' ? i.checked : i.value.trim()])) }));
         const name = $('#ep-name', m).value.trim();
+        const badLimit = read('[data-row="sub"]').find(s => s.name && s.limitOn && !(Number.isInteger(Number(s.limitCount)) && Number(s.limitCount) >= 1));
+        if (badLimit) { $('#ep-err', m).textContent = `「${badLimit.name}」的限購次數要是 1 以上的整數`; return; }
         const billing = $('#ep-billing', m).value;
         const subs = read('[data-row="sub"]').filter(s => s.name);
         const addons = read('[data-row="addon"]').filter(a => a.name);
@@ -104,7 +107,7 @@ UI.actions['edit-plan'] = b => {
             if (gone.length) await q(sb.from(tableName).delete().in('id', gone));
           };
           await sync('sub_plans', p.subs, subs, s => ({ name: s.name, ...priceFields(s), description: s.desc,
-            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_kind: s.limitKind, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
+            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_count: s.limitOn ? Number(s.limitCount) : null, limit_period: s.limitPeriod, new_only: s.newOnly, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
           await sync('addons', p.addons, addons, a => ({ name: a.name, price: toMoney(a.price) }));
         }, '方案已儲存', $('#ep-err', m));
         if (ok) close();

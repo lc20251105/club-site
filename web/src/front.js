@@ -22,6 +22,19 @@ const showFee = p => feat('designate') && p.designateFee > 0;
 const filled = list => (list || []).filter(v => String(v == null ? '' : v).trim());
 const tagList = list => filled(list).map(t => `<span class="tag">${esc(t)}</span>`).join('');
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
+/* ---------- 限購（規則由資料庫執行，這裡只顯示） ---------- */
+const PERIODS = [['forever', '永久'], ['day', '每天'], ['week', '每週'], ['month', '每月']];
+const periodWord = p => ({ day: '每天', week: '每週', month: '每月' }[p] || '');
+const limitText = s => [s.newOnly ? '限首次下單的新客' : '', s.limitCount ? `${periodWord(s.limitPeriod) || '每個帳號'}限購 ${s.limitCount} 次` : ''].filter(Boolean).join('・');
+/* 登入顧客在這個子方案的狀態；「下次可購買」的日子到了就當作可以買 */
+const myLimit = s => { const r = Store.list('myLimits').find(x => x.sub_plan_id === s.id); return r && !(r.next && ymd(nowTpe()) >= r.next) ? r : null; };
+const soldOut = s => { const r = myLimit(s); return !!r && !r.available; };
+/* 還能買幾個（沒限購就是 Infinity） */
+const limitLeft = s => { const r = myLimit(s); return r && r.remaining != null ? r.remaining : Infinity; };
+const qtyMax = s => Math.max(1, Math.min(rule('qty_max_customer'), limitLeft(s)));
+const firstOpenSub = p => Math.max(0, p.subs.findIndex(s => !soldOut(s)));
+const soldText = s => { const r = myLimit(s); return r.next ? `下次可購買：${+r.next.slice(5, 7)}/${+r.next.slice(8, 10)}` : s.newOnly && !s.limitCount ? '限新客，你已下過單' : '已達限購次數'; };
+const limitLine = s => { const t = limitText(s); return t ? `<br><span class="small limit-text">${t}${soldOut(s) ? `・<b class="limit-next">${soldText(s)}</b>` : ''}</span>` : ''; };
 /* 指定費明細列（訂單） */
 const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(Orders.slotMembers(s)[0]))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
 const slotLines = o => o.slots.map((s, i) => `<div class="kv"><span>${o.teamSize === 2 ? `位置 ${i + 1}` : '打手費用'}</span><b>${money(s.amount - s.designateFee)}</b></div>`).join('');

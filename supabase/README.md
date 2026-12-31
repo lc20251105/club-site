@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～32`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～33`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -25,6 +25,7 @@
 - `30_duo_default.sql`：預設雙護（`club_settings.default_duo`、`sub_plans.allow_solo`／`price_solo`），規則見「預設雙護與單護」。**要和新版前端一起上**
 - `31_open_rules.sql`：可調規則（`club_settings.rules`），規則見「可調規則」。要在換上新版前端之前跑
 - `32_profile_phone.sql`：顧客改自己的資料（`update_my_customer`）、老闆更換顧客手機號碼（`change_account_phone`），見「帳號與登入」。要在換上新版前端之前跑
+- `33_purchase_limits_music.sql`：每個帳號限購（`sub_plans.limit_count`／`limit_period`／`new_only`）、限時特價每帳號次數、背景音樂的 `public-media` 空間，見「限購」「限時特價」「背景音樂」。要在換上新版前端之前跑
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -144,9 +145,23 @@
 - **換手機號碼**：`change_account_phone(p_club, p_user, p_new_phone)`，只有該店老闆；對方在任何俱樂部有員工身分就拒絕（請由管理者在 SQL Editor 處理）。會改 `auth.users.email`、`auth.identities`、每家俱樂部的 `customers.phone`；密碼、訂單、儲值不變，LINE 來客資料不自動合併。已登入的裝置**不會被登出**。稽核（`change_phone`）只記號碼末三碼。
 
 ## 方案規則
-- `sub_plans.limit_kind`：`none`／`once_per_customer`／`monthly_group`（同 `limit_group` 共用，每人每月一單，依台北時間的下單月份）。取消的單不算。
+- 限購見下一節「限購」。
 - `free_designate`：指定打手不收指定費。`rules`：完成條件（下單時抄到 `orders.rules`）。
 - 顧客自己下的單，最多同時 3 筆「未付款或已回報未確認」且未取消、未結單。客服／老闆代建的不受限、也不佔額度。
+
+## 限購（每個帳號限購）
+- 子方案欄位：`limit_count`（null＝不限購，否則 ≥1）、`limit_period`（`forever`／`day`／`week`／`month`）、`limit_group`（選填，同名的子方案共用已買次數；各自用自己的次數與期間判斷）、`new_only`（限首次下單的新客：這位顧客沒有任何未取消的訂單）。只有老闆能改。
+- 期間看**下單時間**（台北）：天、週（週一起算）、月（1 號起算）。每期重新有 `limit_count` 次，沒用完不累積。
+- 算次數：該顧客（`customers` 一列，各俱樂部分開）未取消的訂單，**數量 N 算 N 次**（計時單 1 小時算 1 次）。取消就還回來。記在訂單的 `quota_sub`（子方案）與 `quota_group`。已取消的單被員工改回其他狀態時，可能超過上限。
+- `create_order` 先鎖住顧客（advisory lock）再數，同一帳號同時下單不會超過。
+- 代客下單一樣受限；只有老闆能帶 `override_limit: true` 略過（寫一筆顧客看不到的時間軸紀錄）。新來客沒填手機時每次都是新的顧客資料，限購認不出來。
+- RPC：`quote_order` 回傳 `limit`（`available`、`reason`、`remaining`、`next`…）；`my_purchase_limits(p_club)`（顧客自己各限購項目的狀態）。
+- `limit_kind` 欄位已停用：寫入 `once_per_customer`／`monthly_group`（種子菜單、舊網頁）會由 trigger 翻成新欄位，欄位本身一律是 `none`。33 把舊資料轉換：`once_per_customer`＝永久 1 次、`monthly_group`＝每月 1 次（保留組名）；同一家把同一組名混用兩種時，永久那組改名加「（永久）」。「首單體驗」原本就是「這個項目每帳號一次」，不要求是新客。
+
+## 背景音樂
+- `club_settings.look`：`music_mode`（`builtin` 預設／`upload`／`off`）、`music_path`、`music_volume`（0～100，預設 50）。
+- 音檔放 `public-media/<club_id>/music/`（公開讀、只有該店老闆能寫；8 MB；mp3／m4a／ogg／wav）。換檔案不會刪舊檔，需要時在 Supabase Storage 手動刪。
+- 正式環境：bucket 與四個 policy 寫在 `migrations/33`（偵測到 `storage` schema 才執行，可重複執行），不在 `80_storage.sql`。專案的全域檔案大小上限要 ≥ 8 MB（Supabase 預設 50 MB）。
 
 ## 限時特價
 - 一個特價掛在一個子方案上：`price`（低於原價）、`starts_at`／`ends_at`（可跨日）、`quota`（前 N 張單，null＝不限）、`label`（20 字內，預設「限時特價」）、`active`。同一子方案同時只能有一個「啟用中且還沒結束」的特價（已額滿也算，要先停用才能開新的）。計時單不能設（價錢來自打手時薪）。
@@ -157,7 +172,8 @@
 - `create_order` 的 `p_input.expected_total`（選填）＝畫面上的應付金額；和伺服器算的不同就整筆不成立（「特價已結束或名額已滿，價格已更新，請再確認一次」）。不帶就照伺服器算的收。
 - 員工代客下單一樣套用；員工自己改了應收金額（`due_override`）的單不算用特價、不占名額。
 - 有訂單用過（含已取消的單）的特價不能刪，只能停用。
-- RPC：`flash_sale_list(p_club)`（公開；含剩餘單數）、`save_flash_sale(p_club, p_id, p_sub, p_price, p_starts, p_ends, p_quota, p_label, p_active)`、`set_flash_sale_active(p_id, p_active)`、`delete_flash_sale(p_id)`（後三個限老闆）。`quote_order` 多回傳 `flash`。
+- 每個帳號可用次數：`per_account_count`（null＝不限）與 `per_account_period`（同限購的四種期間）。數的是**訂單張數**（不論數量）：該顧客用了這個特價、未取消、在本期內下的單。用完仍可下單、收原價（`quote_order` 回 `flash_used_up`）；畫面金額過期時 `create_order` 回「你已用過本次特價…請再確認一次」。要連數量一起限，另外設子方案限購。
+- RPC：`flash_sale_list(p_club)`（公開；含剩餘單數）、`save_flash_sale(p_club, p_id, p_sub, p_price, p_starts, p_ends, p_quota, p_label, p_active, p_per_account, p_period)`、`set_flash_sale_active(p_id, p_active)`、`delete_flash_sale(p_id)`（後三個限老闆）。`quote_order` 多回傳 `flash`。
 
 ## 客人匯款回報開關
 - `club_settings.payment_report_enabled`（預設 `true`＝原本的行為；每家各自設定，只有老闆能改，在後台「設定」）。

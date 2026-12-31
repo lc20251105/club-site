@@ -3,6 +3,7 @@
 -- public-images/<club_id>/players/<player_id>/... 打手照片：老闆或本人
 -- order-shots/<club_id>/<order_id>/...            結算與付款截圖：該單顧客、該單打手、俱樂部員工
 -- order-shots/<club_id>/topups/<customer_id>/...  儲值付款截圖：本人、會計、老闆
+-- public-media/<club_id>/music/...                背景音樂：老闆。bucket 與 policy 寫在 migrations/33，不要在這裡重複建
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
   ('public-images', 'public-images', true,  2097152, array['image/jpeg','image/png','image/webp']),
   ('order-shots',   'order-shots',   false, 2097152, array['image/jpeg','image/png','image/webp'])

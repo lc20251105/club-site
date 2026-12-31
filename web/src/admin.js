@@ -248,7 +248,7 @@ UI.actions['new-order'] = () => {
       <label class="f">預約日期<input type="date" id="no-date" value="${today}"></label>
       <label class="f">開始時間<select id="no-start">${options(Orders.hoursList().map(h => hourLabel(h)), hourLabel(Orders.hoursList()[16] || Orders.hoursList()[0]))}</select></label>
       <label class="f">付款方式<select id="no-method">${options(methods.map(m => [m.id, m.name]), methods[0] && methods[0].id)}</select></label>
-      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="small" id="no-flash"></p><p class="err" id="no-limit"></p><p class="err" id="no-err" role="alert"></p>`,
+      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="small" id="no-flash"></p><p class="err" id="no-limit"></p><label class="check" id="no-override-wrap" hidden><input type="checkbox" id="no-override">不受限購限制（老闆）</label><p class="err" id="no-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="no-ok">建立訂單</button>',
     onMount: m => {
       let auto = null, seq = 0;
@@ -269,17 +269,21 @@ UI.actions['new-order'] = () => {
         $('#no-hourly', m).hidden = !hourly;
         try {
           /* 一口價：只有「顧客指定」的位置才帶打手進去算指定費 */
-          const quote = await quoteRpc({ plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map((id, k) => (id && (hourly || f.designate[k]) ? id : null)), addon_ids: [], ...(cid ? { customer_id: cid } : {}) });
+          const quote = await quoteRpc({ plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map((id, k) => (id && (hourly || f.designate[k]) ? id : null)), addon_ids: [], customer_id: cid || null, customer_phone: cid ? '' : $('#no-phone', m).value });
           if (mine !== seq) return;
           [0, 1].forEach(k => { $(`#no-fee-${k}`, m).textContent = quote.fees[k] ? `　+${money(quote.fees[k])}` : ''; });
           $('#no-due', m).value = auto = quote.due;
-          $('#no-flash', m).innerHTML = quote.flash ? `${flashTag(quote.flash.label)} 目前用特價（原價合計 ${money(quote.flash.list_total)}）。自己改應收金額的話，這張單就不算用特價、不占名額。` : '';
-          $('#no-limit', m).textContent = cid && quote.limit && !quote.limit.available ? quote.limit.reason : '';
+          const over = !!(quote.limit && !quote.limit.available);
+          $('#no-override-wrap', m).hidden = !(over && role() === 'boss');
+          if (!over) $('#no-override', m).checked = false;
+          $('#no-flash', m).innerHTML = quote.flash_used_up ? '這位顧客已用過本次特價，這次以原價計算。' : quote.flash ? `${flashTag(quote.flash.label)} 目前用特價（原價合計 ${money(quote.flash.list_total)}）。自己改應收金額的話，這張單就不算用特價、不占名額。` : '';
+          $('#no-limit', m).textContent = over ? quote.limit.reason : '';
         } catch (e) { if (mine === seq) $('#no-err', m).textContent = errText(e); }
       };
       if (duoDef) $('#no-sub', m).addEventListener('change', () => { $('#no-team', m).value = '2'; });   // 換項目回到預設雙護
       ['#no-cust', '#no-sub', '#no-team', '#no-player-0', '#no-player-1', '#no-dg-0', '#no-dg-1'].forEach(x => $(x, m).addEventListener('change', price));
       $('#no-qty', m).addEventListener('change', price);
+      $('#no-phone', m).addEventListener('change', price);
       price();
       $('#no-ok', m).addEventListener('click', async () => {
         const err = t => { $('#no-err', m).textContent = t; };
@@ -294,7 +298,8 @@ UI.actions['new-order'] = () => {
         const due = toMoney($('#no-due', m).value);
         const input = { plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map(x => x || null), designate: f.designate, addon_ids: [], date, start,
           pay_method_id: $('#no-method', m).value, note: $('#no-note', m).value.trim(),
-          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null ? { expected_total: auto } : {}), ...(auto != null && due !== auto ? { due_override: due } : {}) };
+          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null ? { expected_total: auto } : {}), ...(auto != null && due !== auto ? { due_override: due } : {}),
+          ...(!$('#no-override-wrap', m).hidden && $('#no-override', m).checked ? { override_limit: true } : {}) };
         let made;
         if (await act(async () => { made = await rpc('create_order', { p_club: clubId(), p_input: input }); }, '', $('#no-err', m))) { after(); UI.toast(`已建立 ${made.order_no}`); }
         else if ($('#no-err', m).textContent.includes('價格已更新')) price();   // 換上新價格讓員工再確認

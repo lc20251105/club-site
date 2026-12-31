@@ -11,6 +11,7 @@ const qtyStepper = (unit, qty, act) => `<div class="row qty"><b>數量（${esc(u
 const radioCard = (on, attrs, title, desc, right = '') => `<button type="button" class="pick radio${on ? ' on' : ''}" role="radio" aria-checked="${on}" ${attrs}><span class="mark" aria-hidden="true">✓</span><span class="grow"><b>${title}</b>${desc ? `<br><span class="small muted">${desc}</span>` : ''}</span>${right ? `<span class="right">${right}</span>` : ''}</button>`;
 const addonChecks = (plan, chosen, attr) => (plan.addons.length ? `<h4 style="margin-top:16px">加購（可複選）</h4>${plan.addons.map(a => `<label class="check opt"><input type="checkbox" ${attr} value="${esc(a.id)}"${chosen.includes(a.id) ? ' checked' : ''}><span class="grow">${esc(a.name)}</span><b>+${money(a.price)}</b></label>`).join('')}` : '');
 
+const FLASH_USED = '你已用過本次特價，這次以原價計算';
 /* 方案彈窗：選子方案、加購、數量，再帶進預約 */
 const quoteRpc = input => rpc('quote_order', { p_club: Store.settings().clubId, p_input: input });
 const quoteCached = input => Store.query(`quote:${Store.me ? Store.me.userId : ''}:${JSON.stringify(input)}`, () => quoteRpc(input));
@@ -18,13 +19,13 @@ const freeTag = sub => (sub.freeDesignate && feat('designate') ? '<span class="t
 UI.actions.plan = btn => {
   const p = Store.get('plans', btn.dataset.id);
   if (!p || !p.subs.length) return;
-  const sel = { sub: 0, qty: 1, addons: [] };
+  const sel = { sub: firstOpenSub(p), qty: 1, addons: [] };
   UI.modal({
     title: p.name,
-    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(!i, `data-sub="${i}"`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}<br>${teamLine(p, s)} ${freeTag(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
+    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(i === sel.sub, `data-sub="${i}"${soldOut(s) ? ' disabled' : ''}`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}<br>${teamLine(p, s)} ${freeTag(s)}${limitLine(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
       <div id="pm-rules"></div>
       ${p.billing === 'hourly' ? `<p class="small muted" style="margin-top:10px">${HOURLY_NOTE}。未指定用上面的基本時薪。${Orders.duoDefault() ? '雙護是兩位打手的時薪相加。' : ''}</p>` : ''}
-      <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="err" id="pm-limit" role="status"></p>`,
+      <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="small" id="pm-flash-used" role="status"></p><p class="err" id="pm-limit" role="status"></p>`,
     foot: `<div class="subtotal">小計 <b class="price" id="pm-total">…</b></div><button class="btn" data-book>預約這個方案</button>`,
     onMount: m => {
       let seq = 0;
@@ -38,6 +39,7 @@ UI.actions.plan = btn => {
           $('#pm-total', m).textContent = money(quote.due);
           const no = quote.limit && !quote.limit.available;
           $('#pm-limit', m).textContent = no ? quote.limit.reason : '';
+          $('#pm-flash-used', m).textContent = quote.flash_used_up ? FLASH_USED : '';
           $('[data-book]', m).disabled = no;
         } catch (e) { if (mine === seq) { $('#pm-total', m).textContent = '—'; $('#pm-limit', m).textContent = errText(e); } }
       };
@@ -45,10 +47,11 @@ UI.actions.plan = btn => {
         const r = e.target.closest('[data-sub]'), qq = e.target.closest('[data-q]');
         if (r) {
           sel.sub = +r.dataset.sub;
+          sel.qty = Math.min(sel.qty, qtyMax(p.subs[sel.sub]));
           $$('[data-sub]', m).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-checked', String(x === r)); });
           draw();
         }
-        if (qq) { sel.qty = Math.min(rule('qty_max_customer'), Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
+        if (qq) { sel.qty = Math.min(qtyMax(p.subs[sel.sub]), Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
       });
       m.addEventListener('change', e => {
         if (!e.target.matches('[data-addon]')) return;
@@ -114,18 +117,19 @@ function summaryHTML() {
     ${qt ? qt.amounts.map((a, i) => `<div class="kv"><span>${qt.team_size === 2 ? `位置 ${i + 1}` : '打手'}・${esc(playerName(s.players[i]))}</span><b data-amount="${i}">${money(a - qt.fees[i])}</b></div>${qt.fees[i] ? `<div class="kv fee"><span>指定費（${esc(playerName(s.players[i]))}）</span><b>+${money(qt.fees[i])}</b></div>` : ''}`).join('') : ''}
     ${addonNames.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
     ${fl ? `<div class="kv flash-sum" id="sum-flash"><span>${flashTag(fl.label)}</span><b><s class="was">${money(fl.list_total)}</s> ${money(fl.total)}</b></div><p class="small muted" style="margin:2px 0">${fl.remaining != null ? `剩 ${esc(fl.remaining)} 單・` : ''}到 ${esc(flashTime(fl.ends_at))} 截止，以送出預約的時間為準。</p>` : ''}
+    ${qt && qt.flash_used_up ? `<p class="small" id="sum-flash-used" style="margin:2px 0">${FLASH_USED}</p>` : ''}
     ${p && s.teamSize === 1 && Orders.duoDefault() && flashOn(p, sb) ? '<p class="small muted" id="sum-solo-noflash" style="margin:2px 0">限時特價僅限雙護，單護照單護價。</p>' : ''}
     <div class="kv"><span>時間</span><b>${s.hour != null ? `${esc(fmtDate(s.date))} ${hourLabel(s.hour)}` : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>時數</span><b id="sum-dur">${durText(Booking.duration(), sb.hoursMin)}</b></div>${Booking.isLong() ? `<p class="small">${LONG_NOTE}。</p>` : ''}` : ''}
     <div class="kv total"><span>應付金額</span><span class="price" id="due">${qt ? money(qt.due) : p ? '計算中…' : money(0)}</span></div>
     ${p && sb.rules ? ruleBox(sb.rules) : ''}
-    ${qt && qt.limit && !qt.limit.available ? `<p class="err" id="limit-reason">${esc(qt.limit.reason)}，請改選其他方案。</p>` : ''}</aside>`;
+    ${qt && qt.limit && !qt.limit.available ? `<p class="err" id="limit-reason">${esc(qt.limit.reason)}${qt.limit.remaining ? '。' : '，請改選其他方案。'}</p>` : ''}</aside>`;
 }
 
 function stepPlan() {
   const s = Booking.s, p = Booking.plan();
   return `<h3>1. 選方案</h3><div class="picks">${activePlans().map(x => `<button class="pick${x.id === s.planId ? ' on' : ''}" data-act="bplan" data-id="${esc(x.id)}"><span class="pic">${icon(x.icon)}</span><span class="grow"><b>${esc(x.name)}</b><br><span class="small muted">${Orders.duoDefault() ? `雙護${x.billing === 'hourly' ? '每位' : ''} ` : ''}${money(minPrice(x))} 起</span></span></button>`).join('')}</div>
-  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}${flashLine(p, x)}`, `<b class="price">${Orders.duoDefault() ? subPrice(p, x) : priceHTML(p, x)}</b>`)).join('')}</div>
+  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"${soldOut(x) ? ' disabled' : ''}`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}${limitLine(x)}${flashLine(p, x)}`, `<b class="price">${Orders.duoDefault() ? subPrice(p, x) : priceHTML(p, x)}</b>`)).join('')}</div>
   <div style="margin-top:14px">${qtyStepper(Booking.subPlan().unit, s.qty, 'data-act="bqty"')}<span class="small muted" id="bk-dur">${durText(Booking.duration(), Booking.subPlan().hoursMin)}</span></div>
   ${Booking.isLong() ? `<p class="small" id="bk-long">${LONG_NOTE}。</p>` : ''}
   ${addonChecks(p, s.addons, 'data-change="baddon"')}` : ''}`;
@@ -220,9 +224,9 @@ UI.pages.booking = el => {
 };
 const bUpdate = fn => { fn(Booking.s); UI.refresh(); };
 const bGo = n => { Booking.s.step = n; UI.render(); window.scrollTo(0, 0); };
-UI.actions.bplan = b => bUpdate(s => { if (s.planId !== b.dataset.id) { s.planId = b.dataset.id; s.sub = 0; s.qty = 1; s.addons = []; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; } });
+UI.actions.bplan = b => bUpdate(s => { if (s.planId !== b.dataset.id) { s.planId = b.dataset.id; s.sub = firstOpenSub(Store.get('plans', b.dataset.id)); s.qty = 1; s.addons = []; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; } });
 UI.actions.bsub = b => bUpdate(s => { s.sub = +b.dataset.i; s.qty = 1; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; });
-UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(rule('qty_max_customer'), Math.max(1, s.qty + +b.dataset.d)); });
+UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(qtyMax(Booking.subPlan()), Math.max(1, s.qty + +b.dataset.d)); });
 UI.changes.baddon = b => bUpdate(s => { s.addons = s.addons.filter(x => x !== b.value); if (b.checked) s.addons.push(b.value); });
 UI.actions.bteam = b => bUpdate(s => { s.teamSize = +b.dataset.n; s.pos = 0; s.hour = null; });
 UI.actions.bpos = b => bUpdate(s => { s.pos = +b.dataset.i; });

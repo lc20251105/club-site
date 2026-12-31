@@ -11,13 +11,14 @@ const priceNow = (plan, sub) => { const f = flashOn(plan, sub); return f ? f.pri
 const duoNow = (plan, sub) => { if (Orders.duoDefault()) return priceNow(plan, sub); const f = flashOn(plan, sub); return f ? Math.min(sub.priceDuo, Math.max(f.price, sub.priceDuo - (sub.price - f.price))) : sub.priceDuo; };
 const flashTime = iso => { const s = tpeStamp(iso); return `${fmtDate(s)} ${s.slice(11, 16)}`; };
 const flashTag = label => `<span class="tag flash">${esc(label)}</span>`;
+const flashPerText = f => (f.perCount ? `每個帳號${periodWord(f.perPeriod)}限用特價 ${f.perCount} 次` : '');
 const flashInfo = f => (flashState(f) === 'on'
   ? `${f.remaining != null ? `<b class="flash-left">剩 ${esc(f.remaining)} 單</b>・` : ''}<span class="flash-end">到 ${esc(flashTime(f.endsAt))} 截止</span>`
   : `<span class="flash-end">${esc(flashTime(f.startsAt))} 開始特價</span>`);
 /* 預設雙護又開放單護的子方案：講清楚特價不含單護 */
 const flashDuoOnly = (plan, sub) => (Orders.duoDefault() && Orders.soloOk(plan, sub) ? '<span class="small flash-duo-only">（特價僅限雙護）</span>' : '');
 /* 子方案列裡的一行 */
-const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
+const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}${f.perCount ? `・${flashPerText(f)}` : ''}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
 const priceHTML = (plan, sub) => (flashOn(plan, sub) ? `<s class="was">${money(sub.price)}</s> <span class="now">${money(priceNow(plan, sub))}</span>` : money(sub.price));
 /* 方案卡片：挑一個最該讓顧客看到的（進行中裡最便宜的，沒有就最早開始的） */
 const flashCard = plan => {
@@ -45,7 +46,7 @@ const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `�
 function flashList() {
   const rank = f => (flashOpen(f) ? 0 : 1);
   const all = [...Store.list('flashSales')].sort((a, b) => rank(a) - rank(b) || Date.parse(b.startsAt) - Date.parse(a.startsAt));
-  return `<h3 style="margin-top:24px">限時特價清單</h3>${feat('flash') ? '' : '<p class="small muted" id="fs-paused">「限時特價」功能已關閉：下單一律照原價，下面的特價暫停中。到「設定」打開就恢復。</p>'}<div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div></td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
+  return `<h3 style="margin-top:24px">限時特價清單</h3>${feat('flash') ? '' : '<p class="small muted" id="fs-paused">「限時特價」功能已關閉：下單一律照原價，下面的特價暫停中。到「設定」打開就恢復。</p>'}<div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div>${f.perCount ? `<div class="small muted">${flashPerText(f)}</div>` : ''}</td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
     <td class="nowrap">${f.subId && feat('flash') ? `<button class="btn sm soft" data-act="flash-edit" data-id="${esc(f.id)}">編輯</button> ` : ''}${f.subId && (feat('flash') || f.active) ? `<button class="btn sm soft" data-act="flash-toggle" data-id="${esc(f.id)}">${f.active ? '停用' : '啟用'}</button> ` : ''}${f.used ? '' : `<button class="btn sm danger" data-act="flash-del" data-id="${esc(f.id)}">刪除</button>`}</td></tr>`), '還沒有設定過限時特價')}</div>`;
 }
 /* datetime-local 的值一律當台灣時間 */
@@ -66,7 +67,7 @@ UI.actions['flash-edit'] = b => {
   const found = findSub(old ? old.subId : b.dataset.sub);
   if (!found) return;
   const { plan, sub } = found;
-  const f = old || { price: '', startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), quota: null, label: '限時特價', active: true };
+  const f = old || { price: '', startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), quota: null, label: '限時特價', active: true, perCount: null, perPeriod: 'forever' };
   UI.modal({
     title: `限時特價：${plan.name}・${sub.name}`,
     body: `<p class="small muted" style="margin-top:0">${Orders.duoDefault() ? '雙護原價' : '原價'} <b>${money(sub.price)}</b>／${esc(sub.unit)}。${Orders.duoDefault() ? '特價只換雙護價，單護一律收單護價。' : ''}下單時間落在期間內、而且名額還有，就用特價；其他時候自動用原價。一張訂單算一個名額（不論數量），取消的單會把名額還回來。指定費與加購照原價。${sub.allowDuo && sub.priceDuo != null && sub.priceDuo !== sub.price ? '雙護總價會折掉和單人一樣的金額。' : ''}</p>
@@ -76,7 +77,9 @@ UI.actions['flash-edit'] = b => {
       <label class="f">開始（台灣時間）*<input id="fs-start" type="datetime-local" value="${esc(tpeStamp(f.startsAt))}"></label>
       <label class="f">結束（台灣時間）*<input id="fs-end" type="datetime-local" value="${esc(tpeStamp(f.endsAt))}"></label>
       <label class="f">標籤<input id="fs-label" maxlength="20" placeholder="限時特價" value="${esc(f.label)}"></label>
-      <label class="check"><input type="checkbox" id="fs-on"${f.active ? ' checked' : ''}>啟用</label></div><p class="err" id="fs-err" role="alert"></p>`,
+      <label class="f">每個帳號可用特價次數（空白＝不限）<input id="fs-per" type="number" min="1" step="1" value="${f.perCount == null ? '' : esc(f.perCount)}"></label>
+      <label class="f">次數的計算期間<select id="fs-period">${options(PERIODS, f.perPeriod || 'forever')}</select></label>
+      <label class="check"><input type="checkbox" id="fs-on"${f.active ? ' checked' : ''}>啟用</label></div><p class="small muted">用完次數的顧客仍可下單，改收原價。每天／每週（週一起）／每月 1 號重新計算，沒用完不累積；一張訂單算一次。</p><p class="err" id="fs-err" role="alert"></p>`,
     foot: `${old && !old.used ? '<button class="btn danger" id="fs-del">刪除</button>' : ''}<button class="btn soft" data-close>取消</button><button class="btn" id="fs-save">儲存特價</button>`,
     onMount: (m, close) => {
       if ($('#fs-del', m)) $('#fs-del', m).addEventListener('click', async () => { if (await flashDelete(old)) close(); });
@@ -89,8 +92,10 @@ UI.actions['flash-edit'] = b => {
         if (!start || !end) return err('請填開始與結束時間');
         if (tpeIso(end) <= tpeIso(start)) return err('結束時間要晚於開始時間');
         if (quota != null && (!Number.isInteger(quota) || quota < 1)) return err('限量單數至少 1，不限量請留空');
+        const per = $('#fs-per', m).value === '' ? null : Number($('#fs-per', m).value);
+        if (per != null && (!Number.isInteger(per) || per < 1)) return err('每個帳號可用次數至少 1，不限請留空');
         err('');
-        const args = { p_club: clubId(), p_id: old ? old.id : null, p_sub: sub.id, p_price: price, p_starts: tpeIso(start), p_ends: tpeIso(end), p_quota: quota, p_label: $('#fs-label', m).value.trim(), p_active: on };
+        const args = { p_club: clubId(), p_id: old ? old.id : null, p_sub: sub.id, p_price: price, p_starts: tpeIso(start), p_ends: tpeIso(end), p_quota: quota, p_label: $('#fs-label', m).value.trim(), p_active: on, p_per_account: per, p_period: $('#fs-period', m).value };
         if (await act(() => rpc('save_flash_sale', args), '限時特價已儲存', $('#fs-err', m))) close();
       });
     }

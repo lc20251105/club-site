@@ -362,6 +362,8 @@ const UI = {
     u.title = u.textContent;
     const dark = document.documentElement.dataset.theme === 'dark';
     $('#themebtn').innerHTML = icon(dark ? 'sun' : 'moon');
+    Music.sync();
+    $('#musicbtn').hidden = Music.mode() === 'off';
     $('#musicbtn').innerHTML = icon(Music.playing ? 'music' : 'mute');
     $('#musicbtn').classList.toggle('playing', Music.playing);
     $('#musicbtn').setAttribute('aria-pressed', String(Music.playing));

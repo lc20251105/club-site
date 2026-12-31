@@ -1,6 +1,6 @@
-/* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片 */
+/* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片、背景音樂 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '' };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50 };
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
   const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
   const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7', 'grid-pink': '#f7c3d2' };
@@ -101,7 +101,8 @@ const Look = (() => {
   async function save(patch) {
     const l = get();
     const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '',
-      bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '', ...patch };
+      bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '',
+      music_mode: l.musicMode, music_path: l.musicPath || '', music_volume: l.musicVolume, ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
@@ -133,6 +134,33 @@ const ownBackground = look => `<div class="lk-own"><h4>自己的背景圖</h4><p
   <label class="f">上傳自己的背景圖<input type="file" accept="image/*" id="lk-bgimage" data-change="lk-bgimage"></label>
   ${look.bgImagePath ? '<button class="btn sm soft" data-act="lk-bgimage-clear" style="margin-top:10px">移除背景圖</button>' : ''}</div>`;
 
+/* ---------- 背景音樂 ---------- */
+const AUDIO_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav' };
+const AUDIO_MAX = 8 * 1024 * 1024;
+const musicCard = look => `<div class="card" data-look="music"><h3>背景音樂</h3><p class="muted small">顧客按右上角的音樂鈕才會播放（瀏覽器不允許自動播放），會一直重複。<b>請使用自己有權使用的音樂。</b></p>
+  <div class="row" role="group" aria-label="背景音樂">${[['內建音樂', 'builtin'], ['自己上傳', 'upload'], ['不要音樂', 'off']].map(([n, v]) => `<button class="swatch${look.musicMode === v ? ' on' : ''}" data-act="lk-music" data-v="${v}" aria-pressed="${look.musicMode === v}">${n}</button>`).join('')}</div>
+  <p class="small muted">${look.musicMode === 'off' ? '目前前台沒有音樂按鈕，也沒有點擊音效。' : ''}</p>
+  <label class="f">上傳音樂（mp3、m4a、ogg、wav，最大 8 MB）<input type="file" id="lk-music-file" accept=".mp3,.m4a,.ogg,.wav,audio/*" data-change="lk-music-file"></label><p class="err" id="lk-music-err" role="alert"></p>
+  ${look.musicPath ? `<div class="small muted">已上傳的音樂（試聽）</div><audio id="lk-audio" controls preload="none" src="${esc(look.musicUrl)}" style="width:100%"></audio>` : ''}
+  <label class="f"><span>音量（<span id="lk-volume-n">${esc(look.musicVolume)}</span>）</span><input type="range" min="0" max="100" step="5" id="lk-volume" data-change="lk-volume" value="${esc(look.musicVolume)}"></label>
+  <p class="small muted">iPhone 不讓網頁調音樂檔的音量，會照手機音量播放。</p>
+  ${look.musicMode === 'builtin' ? '' : '<button class="btn sm soft" data-act="lk-music" data-v="builtin">換回內建</button>'}</div>`;
+UI.actions['lk-music'] = b => {
+  if (!can('look')) return;
+  if (b.dataset.v === 'upload' && !Look.get().musicPath) return UI.toast('請先在下面上傳音樂檔', 'bad');
+  act(() => Look.save({ music_mode: b.dataset.v }), '背景音樂已更新');
+};
+UI.changes['lk-music-file'] = b => {
+  const f = b.files[0];
+  if (!can('look') || !f) return;
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  const bad = !AUDIO_TYPES[ext] || (f.type && !/^(audio\/|video\/(mp4|ogg)$)/.test(f.type)) ? '只能上傳 mp3、m4a、ogg、wav 音樂檔' : f.size > AUDIO_MAX ? '音樂檔太大了，最大 8 MB' : '';
+  $('#lk-music-err').textContent = bad;
+  if (bad) { b.value = ''; return UI.toast(bad, 'bad'); }
+  act(async () => Look.save({ music_path: await Files.uploadAudio(`${Store.settings().clubId}/music`, f, ext, AUDIO_TYPES[ext]), music_mode: 'upload' }), '音樂已上傳並套用');
+};
+UI.changes['lk-volume'] = b => { if (can('look')) act(() => Look.save({ music_volume: Number(b.value) }), '音量已套用'); };
+
 PANELS.look = el => {
   const look = Look.get(), plans = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   const sample = plans.find(p => p.on && p.image) || plans.find(p => p.on) || plans[0];
@@ -145,6 +173,7 @@ PANELS.look = el => {
     ${swatches('bg', '背景色', Look.BG, look.bg)}
     <div class="card" data-look="pattern"><h3>背景花樣</h3><p class="muted small">選了花樣就會蓋過上面的背景色；深色模式不顯示花樣。</p><div class="row">${Look.PATTERN.map(([n, v]) => `<button class="swatch${(look.pattern || '') === v ? ' on' : ''}" data-act="lk-color" data-k="pattern" data-v="${v}" aria-pressed="${(look.pattern || '') === v}">${n}</button>`).join('')}</div>${ownBackground(look)}</div>
     <p class="muted small" style="margin-top:-8px">背景色可以自選任何顏色；選得太深時會自動調淡，確保文字看得清楚。深色模式會換成同色調的深底。</p>
+    ${musicCard(look)}
     <div class="card"><h3>方案圖片</h3><p class="muted small">有圖片的方案，卡片和介紹視窗上方會顯示橫幅。</p>${plans.map(p => `<div class="lk-plan" data-planimg="${esc(p.id)}"><div class="lk-mini">${safeImage(p.image) ? `<img src="${p.image}" alt="">` : icon(p.icon)}</div><b>${esc(p.name)}</b>
       <label class="f"><span class="small">上傳</span><input type="file" accept="image/*" id="lk-plan-${esc(p.id)}" data-change="lk-plan" data-id="${esc(p.id)}"></label>${p.image ? `<button class="btn sm soft" data-act="lk-plan-clear" data-id="${esc(p.id)}">移除</button>` : ''}</div>`).join('')}</div>
     <div><button class="btn danger" data-act="lk-reset">全部恢復預設外觀</button></div></div>

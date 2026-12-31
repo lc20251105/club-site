@@ -156,6 +156,9 @@ textarea{min-height:84px;resize:vertical}
 .kv.total{border:0;font-size:1.15rem;align-items:center}
 .pick{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:2px solid var(--line);background:var(--card);border-radius:18px;padding:10px 14px;cursor:pointer;font:inherit;color:var(--ink);min-height:60px;min-width:0}
 .pick.on{border-color:var(--green);background:color-mix(in srgb,var(--sky) 40%,var(--card));box-shadow:0 0 0 2px var(--green) inset}
+.pick:disabled{opacity:.55;cursor:not-allowed}
+.limit-box{gap:10px;align-items:flex-end}
+.limit-next{white-space:nowrap}
 .pick .grow{flex:1;min-width:0}
 .pick .ava svg{width:100%;height:100%}
 .picks{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr))}
