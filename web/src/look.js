@@ -1,9 +1,10 @@
 /* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '' };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '' };
   const PRIMARY = [['深綠', ''], ['海軍藍', '#24456b'], ['莓紅', '#a8325a'], ['紫', '#5b3f8c'], ['焦糖棕', '#8a5424'], ['墨黑', '#26262b']];
   const ACCENT = [['奶黃', ''], ['櫻粉', '#ffd0da'], ['天藍', '#cbe6f7'], ['薄荷', '#cdeed8']];
-  const BASE = { primary: '#2f4a3a', accent: '#ffe7a3' };
+  const BG = [['米色', ''], ['粉紅', '#fde6ee'], ['淡藍', '#e6f0fa'], ['薄荷', '#e6f4ea'], ['淡紫', '#efe8fa'], ['純白', '#f7f7f7']];
+  const BASE = { primary: '#2f4a3a', accent: '#ffe7a3', bg: '#f6efe2' };
 
   const hex = v => /^#[0-9a-fA-F]{6}$/.test(v || '');
   const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -18,12 +19,23 @@ const Look = (() => {
   function vars(look) {
     const light = {}, dark = {};
     const P = hex(look.primary) ? look.primary : '', A = hex(look.accent) ? look.accent : '';
+    /* 自選的背景色太深或太鮮豔時，自動往白色調淡到文字看得清楚為止（色調保留） */
+    let B = hex(look.bg) ? look.bg.toLowerCase() : '';
+    if (B) { const raw = B; for (let t = 0; t <= 1.001 && lum(B) < 0.72; t += 0.04) B = mix(raw, '#ffffff', t); }
+    /* 主色要在哪些底色上看得清楚 */
+    const L = B ? { bg: B, bg2: mix(B, '#000000', 0.06), card: mix(B, '#ffffff', 0.86), line: mix(B, '#000000', 0.13) } : { bg: '#f6efe2', bg2: '#efe5d1', card: '#fffdf7', line: '#e6dcc6' };
+    const D = B ? { bg: mix(B, '#000000', 0.9), bg2: mix(B, '#000000', 0.86), card: mix(B, '#000000', 0.82), line: mix(B, '#000000', 0.7) } : { bg: '#171c19', bg2: '#1e2521', card: '#232b26', line: '#38433c' };
+    if (B) {
+      Object.assign(light, L, { muted: until('#6d6759', [L.bg, L.bg2, L.card], '#000000') });
+      Object.assign(dark, D, { muted: until('#b0ab99', [D.bg, D.bg2, D.card], '#ffffff') });
+      if (!P) { light.green = until(BASE.primary, [L.bg2, L.card], '#000000'); dark.green = until('#9fcfb1', [D.card, D.bg2, D.bg], '#ffffff'); dark.fill = dark.green; }
+    }
     if (P) {
-      const green = until(P, ['#efe5d1', '#fffdf7'], '#000000');
+      const green = until(P, [L.bg2, L.card], '#000000');
       const brand = until(P, ['#fdf8ea'], '#000000', 7);
-      const night = until(mix(P, '#ffffff', 0.35), ['#232b26', '#1e2521', '#171c19'], '#ffffff');
-      Object.assign(light, { fill: P, green, green2: mix(green, '#ffffff', 0.12), 'on-green': onColor(P), sky: mix(P, '#fffdf7', 0.72), brand, brand2: mix(brand, '#ffffff', 0.08), 'bubble-ink': brand });
-      Object.assign(dark, { fill: night, green: night, green2: mix(night, '#000000', 0.08), 'on-green': onColor(night), sky: mix(P, '#232b26', 0.6) });
+      const night = until(mix(P, '#ffffff', 0.35), [D.card, D.bg2, D.bg], '#ffffff');
+      Object.assign(light, { fill: P, green, green2: mix(green, '#ffffff', 0.12), 'on-green': onColor(P), sky: mix(P, L.card, 0.72), brand, brand2: mix(brand, '#ffffff', 0.08), 'bubble-ink': brand });
+      Object.assign(dark, { fill: night, green: night, green2: mix(night, '#000000', 0.08), 'on-green': onColor(night), sky: mix(P, D.card, 0.6) });
     }
     if (A) {
       let ink = until(mix(A, '#000000', 0.65), [A], '#000000');
@@ -54,14 +66,14 @@ const Look = (() => {
   /* 寫進雲端：look = {logo_path, cover_path, primary, accent} */
   async function save(patch) {
     const l = get();
-    const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', ...patch };
+    const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
   const setPlanImage = (id, path) => q(sb.from('plans').update({ image_path: path }).eq('id', id));
   /* 選檔 → 縮圖 → 上傳到公開空間，回傳路徑 */
   const uploadPublic = data => Files.upload('public-images', Store.settings().clubId, data);
-  return { DEFAULT, PRIMARY, ACCENT, BASE, contrast, css, vars, get, apply, save, setPlanImage, uploadPublic };
+  return { DEFAULT, PRIMARY, ACCENT, BG, BASE, contrast, css, vars, get, apply, save, setPlanImage, uploadPublic };
 })();
 
 /* 有上傳 Logo 就用圖片，否則用鼠鼠 */
@@ -77,8 +89,8 @@ const lookImage = (k, title, hint, src, fallback) => `<div class="card" data-loo
   <div class="lk-thumb">${safeImage(src) ? `<img src="${src}" alt="目前的${title}">` : fallback}</div>
   <label class="f">上傳圖片<input type="file" accept="image/*" id="lk-${k}" data-change="lk-file" data-k="${k}"></label>
   <button class="btn sm soft" data-act="lk-clear" data-k="${k}" style="margin-top:10px">恢復預設</button></div>`;
-const swatches = (k, title, list, cur) => `<div class="card" data-look="${k}"><h3>${title}</h3><div class="row">${list.map(([n, v]) => `<button class="swatch${cur === v ? ' on' : ''}" data-act="lk-color" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}"><i style="background:${v || Look.BASE[k]}"></i>${n}</button>`).join('')}
-  <label class="check">自訂<input type="color" id="lk-${k}" value="${esc(cur || Look.BASE[k])}" data-change="lk-custom" data-k="${k}"></label></div></div>`;
+const swatches = (k, title, list, cur, custom = true) => `<div class="card" data-look="${k}"><h3>${title}</h3><div class="row">${list.map(([n, v]) => `<button class="swatch${cur === v ? ' on' : ''}" data-act="lk-color" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}"><i style="background:${v || Look.BASE[k]}"></i>${n}</button>`).join('')}
+  ${custom ? `<label class="check">自訂<input type="color" id="lk-${k}" value="${esc(cur || Look.BASE[k])}" data-change="lk-custom" data-k="${k}"></label>` : ''}</div></div>`;
 
 PANELS.look = el => {
   const look = Look.get(), plans = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
@@ -89,6 +101,8 @@ PANELS.look = el => {
     ${lookImage('cover', '首頁封面', '取代首頁的插圖，建議橫式照片。', look.cover, heroArt())}
     ${swatches('primary', '主色', Look.PRIMARY, look.primary)}
     ${swatches('accent', '點綴色', Look.ACCENT, look.accent)}
+    ${swatches('bg', '背景色', Look.BG, look.bg)}
+    <p class="muted small" style="margin-top:-8px">背景色可以自選任何顏色；選得太深時會自動調淡，確保文字看得清楚。深色模式會換成同色調的深底。</p>
     <div class="card"><h3>方案圖片</h3><p class="muted small">有圖片的方案，卡片和介紹視窗上方會顯示橫幅。</p>${plans.map(p => `<div class="lk-plan" data-planimg="${esc(p.id)}"><div class="lk-mini">${safeImage(p.image) ? `<img src="${p.image}" alt="">` : icon(p.icon)}</div><b>${esc(p.name)}</b>
       <label class="f"><span class="small">上傳</span><input type="file" accept="image/*" id="lk-plan-${esc(p.id)}" data-change="lk-plan" data-id="${esc(p.id)}"></label>${p.image ? `<button class="btn sm soft" data-act="lk-plan-clear" data-id="${esc(p.id)}">移除</button>` : ''}</div>`).join('')}</div>
     <div><button class="btn danger" data-act="lk-reset">全部恢復預設外觀</button></div></div>
@@ -117,6 +131,6 @@ UI.actions['lk-reset'] = async () => {
   if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、顏色和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
   act(async () => {
     await q(sb.from('plans').update({ image_path: '' }).eq('club_id', Store.settings().clubId));
-    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '' });
+    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '' });
   }, '已恢復預設外觀');
 };

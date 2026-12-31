@@ -48,3 +48,6 @@ select md5(c.slug || ':item:' || i.key)::uuid, c.id, md5(c.slug || ':plan:' || i
 from public.clubs c cross join seed_items i where c.slug in ('lc','mami')
 on conflict (id) do nothing;
 commit;
+
+-- 兩家預設背景色：粉紅（老闆可在外觀設定改）
+update public.club_settings s set look = s.look || '{"bg":"#fde6ee"}'::jsonb from public.clubs c where c.id = s.club_id and c.slug in ('lc','mami') and coalesce(s.look->>'bg','') = '';

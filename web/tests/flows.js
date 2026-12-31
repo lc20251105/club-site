@@ -361,6 +361,30 @@ test('B8 外觀設定（Logo、主色）在全新瀏覽器仍然生效', async (
   return 'Logo 與主色存在雲端';
 });
 
+test('B8b 外觀設定：背景色選粉紅後訪客看到粉紅底，選回米色恢復', async () => {
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'look');
+  await boss.click('[data-act="lk-color"][data-k="bg"][data-v="#fde6ee"]'); await idle(boss);
+  eq((await one('select look from club_settings where club_id = $1', [club('lc')])).look.bg, '#fde6ee', '背景色存檔');
+  const guest = await open({ view: 'mobile' });
+  await guest.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(253, 230, 238)');
+  await shot(guest, 'bg-pink-mobile');
+  await guest.click('#themebtn'); await guest.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert(await guest.evaluate(() => getComputedStyle(document.body).backgroundColor !== 'rgb(253, 230, 238)'), '深色模式不該是粉紅底');
+  await shot(guest, 'bg-pink-dark');
+  const other = await open({ slug: 'mami' });
+  eq(await other.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(246, 239, 226)', '另一家不受影響');
+  /* 自選很深的顏色：會被調淡，內文對比仍 ≥ 4.5 */
+  await boss.evaluate(() => Look.save({ bg: '#7a0030' })); await idle(boss);
+  await guest.click('#themebtn'); await reload(guest);
+  const c = await guest.evaluate(() => { const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(); return [Look.contrast(v('--ink'), v('--bg')), Look.contrast(v('--muted'), v('--bg2')), Look.contrast(v('--green'), v('--bg2'))]; });
+  assert(Math.min(...c) >= 4.5, '深色自選背景的對比 ' + c.map(x => x.toFixed(1)).join(' '));
+  await shot(guest, 'bg-custom-deep');
+  await boss.click('[data-act="lk-color"][data-k="bg"][data-v=""]'); await idle(boss);
+  eq((await one('select look from club_settings where club_id = $1', [club('lc')])).look.bg, '', '改回米色');
+  return '背景色存在雲端、兩家各自獨立';
+});
+
 test('B9 陪陪評分表：雙人單只評一位→前台只見平均、老闆客服見意見、打手與訪客拿不到意見', async () => {
   const P = players(), SECRET = '聲音很好聽但集合慢了一點-QX7';
   const c1 = await open({ user: 'c1', view: 'mobile' });
