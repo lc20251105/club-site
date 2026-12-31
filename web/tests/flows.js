@@ -2216,6 +2216,346 @@ test('D1 預設雙護：老闆勾可單護並定單護價→卡片兩個價錢�
   }
 });
 
+/* ---------- N. 開放給老闆調整的規則與名稱 ---------- */
+const saveSettings = async boss => {
+  await boss.click('[data-act="save-settings"]');
+  await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+  await idle(boss);
+};
+const resetRules = () => sql("update club_settings set rules = '{}' where club_id = $1", [club('lc')]);
+const textOf = (p, sel) => p.$$eval(sel, list => list.map(x => x.innerText).join('\n'));
+
+test('N1 名稱與用語：老闆把打手／老闆／客服改名→選單、頁面、後台都跟著換；打手自己打的字與另一家不變；清空後復原', async () => {
+  const lc = club('lc'), P = players(), who = await newCustomer('改名客');
+  const before = (await one('select bio from players where id = $1', [P.p1])).bio;
+  await sql("update players set bio = '我是最會帶老闆的打手' where id = $1", [P.p1]);
+  try {
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    await boss.click('.btn[data-tab="texts"]');
+    await boss.waitForSelector('#panel[data-panel="texts"]');
+    for (const [k, v] of [['role.player', '陪陪'], ['role.customer', '闆闆'], ['role.cs', '小幫手'], ['status.待確認', '等安排'], ['btn.book', '送出闆單']]) await boss.fill(`[data-tx="${k}"] [data-f]`, v);
+    await boss.click('[data-act="tx-save"]');
+    await boss.waitForSelector('#toasts .toast:has-text("文字已儲存")');
+    await idle(boss);
+    eq((await one('select texts from club_settings where club_id = $1', [lc])).texts['role.player'], '陪陪', '沒存到');
+    await reload(boss);
+    await tab(boss, 'texts');
+    eq(await boss.inputValue('[data-tx="role.player"] [data-f]'), '陪陪', '設定頁自己的欄位不能被換字');
+    assert((await boss.textContent('[data-tx="role.player"]')).includes('預設：打手'), '預設值要照原字顯示');
+    await tab(boss, 'players');
+    const adminText = (await textOf(boss, '#app')).replace(/[男女]打手/g, '');   // 打手分類是老闆自己取的名字，不換
+    assert(adminText.includes('陪陪') && !adminText.includes('打手'), '老闆後台沒換字：' + adminText.slice(0, 300));
+
+    const c = await open({ user: who });
+    await go(c, 'players');
+    const chrome = await textOf(c, '#topnav, #tabbar');
+    assert(chrome.includes('陪陪名冊') && !chrome.includes('打手'), '選單：' + chrome);
+    assert((await c.textContent('#app h2')).includes('陪陪名冊'), '頁面標題');
+    await c.click(`[data-act="player"][data-id="${P.p1}"]`).catch(() => {});
+    await c.waitForTimeout(200);
+    assert((await textOf(c, 'body')).includes('我是最會帶老闆的打手'), '打手自己寫的簡介不能被改字');
+    await closeModals(c);
+
+    const no = await book(c, { sub: 0, day: 5 });
+    await go(c, 'me');
+    const mine = await textOf(c, '#app');
+    assert(mine.includes(no) && mine.includes('等安排') && !mine.includes('待確認'), '狀態名稱：' + mine.slice(0, 200));
+    eq((await orderByNo('lc', no)).status, '待確認', '資料庫裡的狀態值不變');
+
+    const mami = await open({ slug: 'mami' });
+    await go(mami, 'players');
+    assert((await textOf(mami, '#topnav')).includes('打手名冊'), '另一家不受影響');
+
+    const cs = await open({ user: 'cs', admin: true });
+    await tab(cs, 'orders');
+    const head = await textOf(cs, '#userbtn, #app');
+    assert(head.includes('小幫手') && !head.includes('客服'), '客服後台沒換字：' + head.slice(0, 200));
+    assert((await cs.$$eval('#app select[name="status"] option', o => o.map(x => `${x.value}=${x.textContent}`))).includes('待確認=等安排'), '狀態篩選：值不變、字換掉');
+
+    await sql("update club_settings set texts = '{}' where club_id = $1", [lc]);
+    await reload(c); await go(c, 'players');
+    assert((await textOf(c, '#topnav')).includes('打手名冊'), '清空後要復原');
+  } finally {
+    await sql("update club_settings set texts = '{}' where club_id = $1", [lc]);
+    await sql('update players set bio = $2 where id = $1', [P.p1, before]);
+  }
+  return '打手→陪陪、老闆→闆闆、客服→小幫手、待確認→等安排';
+});
+
+test('N2 訂單規則：老闆在設定改數量上限、未付款上限、可預約天數、單號開頭→畫面跟著變、超過時有清楚訊息', async () => {
+  const who = await newCustomer('上限客');
+  try {
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    eq([await boss.inputValue('#st-r-qty_max_customer'), await boss.inputValue('#st-r-unpaid_max'), await boss.inputValue('#st-r-order_prefix')].join(), '8,3,A', '預設值');
+    await saveSettings(boss);
+    eq(JSON.stringify((await one('select rules from club_settings where club_id = $1', [club('lc')])).rules), '{}', '沒改就不存任何鍵');
+    await tab(boss, 'settings');
+    await boss.fill('#st-r-qty_max_customer', '2');
+    await boss.fill('#st-r-unpaid_max', '1');
+    await boss.fill('#st-r-booking_days', '3');
+    await boss.fill('#st-r-order_prefix', 'LC');
+    await saveSettings(boss);
+
+    const c = await open({ user: who });
+    const pl = await plan('lc', '絕密護航單');
+    await go(c, 'plans');
+    await c.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    for (let i = 0; i < 4; i++) await c.click('.modal [data-q][data-d="1"]');
+    eq((await c.textContent('.modal .qtyn')).trim(), '2', '數量停在上限');
+    await c.click('.modal [data-book]');
+    await c.waitForSelector('[data-act="bteam"]');
+    await c.click('#bnext');
+    eq(await c.locator('[data-act="bdate"]').count(), 3, '只列 3 天');
+    await closeModals(c);
+    const no = await book(c, { sub: 0, day: 1 });
+    assert(/^LC\d{8}-/.test(no), '單號開頭：' + no);
+    await c.click('[data-act="bagain"]');
+    c.allow.push(/400/);
+    let message = '';
+    try { await book(c, { sub: 0, day: 2 }); } catch (e) { message = await textOf(c, '#app, #toasts'); }
+    assert(message.includes('你已經有 1 筆尚未完成付款的訂單'), '第二張要擋並說明：' + message.slice(-200));
+  } finally { await resetRules(); }
+  return '上限 2 單、未付款 1 張、3 天、單號 LC';
+});
+
+test('N3 打手與取消規則：關掉自行退單、看不到聯絡方式、免截圖；客服可退款並取消', async () => {
+  const P = players(), who = await newCustomer('規則客');
+  try {
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    for (const k of ['player_can_quit', 'player_sees_contact', 'report_shot_required']) await boss.selectOption(`#st-r-${k}`, 'no');
+    await boss.selectOption('#st-r-cs_refund', 'yes');
+    await saveSettings(boss);
+
+    const c = await open({ user: who });
+    const no = await book(c, { sub: 0, players: [P.p1], day: 6 });
+    const o = await orderByNo('lc', no);
+    await payFor(who, o.id);
+
+    const p1 = await open({ user: 'p1', admin: true });
+    await p1.evaluate(id => OrderUI.detail(id), o.id);
+    await p1.waitForSelector('.modal [data-op="start"]');
+    eq(await p1.$('.modal [data-op="quit"]'), null, '退單按鈕收起');
+    eq((await textOf(p1, '.modal')).includes('遊戲 ID'), false, '聯絡方式收起');
+    await p1.click('.modal [data-op="start"]');
+    await p1.waitForSelector('.modal [data-op="done"]');
+    await p1.click('.modal [data-op="done"]');
+    assert((await textOf(p1, '.modal')).includes('選填，最多 3 張'), '截圖改成選填');
+    await p1.click('#dn-ok');
+    await p1.waitForSelector('#dn-ok', { state: 'detached' });
+    await idle(p1);
+    eq((await orderByNo('lc', no)).status, '待顧客確認', '沒附截圖也能回報');
+
+    const no2 = await book(await open({ user: who }), { sub: 0, day: 4 });
+    const o2 = await orderByNo('lc', no2);
+    await payFor(who, o2.id);
+    const cs = await open({ user: 'cs', admin: true });
+    await cs.evaluate(id => OrderUI.detail(id), o2.id);
+    await cs.click('.modal [data-op="refund"]');
+    await cs.click('#rf-ok');
+    await cs.waitForSelector('#rf-ok', { state: 'detached' });
+    await idle(cs);
+    const after = await orderByNo('lc', no2);
+    eq([after.status, after.pay_status, after.received].join(), '已取消,已退款,0', '客服退款並取消');
+  } finally { await resetRules(); }
+  return '打手規則生效、客服退款';
+});
+
+test('Q1 最精簡整合：只用開關→顧客下單→客服派單→會計確認收款→客服直接結單（打手完全不用登入）→薪資有分潤', async () => {
+  const lc = club('lc'), P = players(), who = await newCustomer('精簡客');
+  const off = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel'];
+  const was = await one('select * from club_settings where club_id = $1', [lc]);
+  await sql(`update club_settings set ${off.map(k => `feat_${k} = false`).join(', ')}, payment_report_enabled = false, customer_confirm_required = false, default_duo = false where club_id = $1`, [lc]);
+  try {
+    const share = async () => {
+      const acc = await open({ user: 'accountant', admin: true });
+      await tab(acc, 'payroll');
+      await acc.waitForSelector('#payroll-table');
+      const cell = await acc.$(`tr[data-player="${P.p3}"] td[data-col="share"]`);
+      const v = cell ? num(await cell.textContent()) : 0;
+      await close(acc);
+      return v;
+    };
+    const before = await share();
+    const c = await open({ user: who, view: 'mobile' });
+    const pl = await plan('lc', '絕密護航單');
+    await go(c, 'plans'); await c.click(`[data-act="plan"][data-id="${pl.id}"]`); await c.click('.modal [data-book]');
+    await c.waitForSelector('#bk-nopick');
+    await c.click('#bnext');
+    await c.locator('[data-act="bdate"]').nth(2).click();
+    await c.locator('.slot.ok').last().click();
+    await c.click('#bnext');
+    await c.click('#bsubmit');
+    await c.waitForSelector('#done-id', { timeout: 15000 });
+    const no = (await c.textContent('#done-id')).trim();
+    eq(await c.$('[data-act="report"]'), null, '沒有回報付款按鈕');
+    let o = await orderByNo('lc', no);
+
+    const cs = await open({ user: 'cs', admin: true });
+    await tab(cs, 'dispatch');
+    await cs.click(`#openlist article[data-order="${o.id}"] [data-op="assign"]`);
+    await cs.selectOption('#as-0', P.p3);
+    await cs.click('#as-ok');
+    await cs.waitForSelector('#as-ok', { state: 'detached' });
+    await idle(cs);
+
+    const acc = await open({ user: 'accountant', admin: true });
+    await tab(acc, 'pending');
+    await acc.click(`[data-act="confirm-pay"][data-id="${o.id}"]`);
+    await acc.waitForSelector(`[data-act="confirm-pay"][data-id="${o.id}"]`, { state: 'detached' });
+
+    await reload(cs);
+    await tab(cs, 'orders');
+    await cs.click(`tr[data-order="${o.id}"] [data-act="edit-order"]`);
+    await cs.click('.modal [data-q="close"]');
+    await cs.waitForSelector('.modal [data-q="close"]', { state: 'detached' });
+    await idle(cs);
+    o = await orderByNo('lc', no);
+    eq([o.status, o.pay_status].join(), '已結單,已收款', '結單');
+    const slot = (await slotsOf(o.id))[0];
+    assert(slot.player_share > 0, '要有分潤');
+    eq(await share() - before, slot.player_share, '薪資多出這張單的分潤');
+    return `${no}：分潤 $${slot.player_share}`;
+  } finally {
+    const keys = [...off.map(k => `feat_${k}`), 'payment_report_enabled', 'customer_confirm_required', 'default_duo'];
+    await sql(`update club_settings set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where club_id = $1`, [lc, ...keys.map(k => was[k])]);
+  }
+});
+
 module.exports = tests;
 
 
+
+/* ---------- 版面：打手卡片的價格標籤不重疊 ---------- */
+/* 同一頁上看得到的標籤兩兩不可相交（互為父子的不算） */
+const overlaps = p => p.evaluate(() => {
+  const els = [...document.querySelectorAll('#app .pill, #app .tag, #app .badge, #app .chip, #app .pcard .ava')].filter(e => e.offsetParent && e.getBoundingClientRect().width);
+  const bad = [];
+  els.forEach((a, i) => els.slice(i + 1).forEach(b => {
+    if (a.contains(b) || b.contains(a)) return;
+    const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+    if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > .5 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > .5) bad.push(`${a.textContent.trim()}｜${b.textContent.trim()}`);
+  }));
+  return bad.slice(0, 5);
+});
+test('D2 打手卡片：窄手機上價格、指定費、頭像、標籤不重疊；指定費 0 與空的擅長不顯示', async () => {
+  const P = players(), ids = [P.p1, P.p2];
+  const before = await sql('select id, hourly_rate, designate_fee, roles, bio, tags from players where id = any($1)', [ids]);
+  try {
+    await sql("update players set hourly_rate = 1200, designate_fee = 1000, roles = '{紅狼,蜂醫}', tags = '{聲音好聽,很會帶新手,不壓力,晚班常駐}' where id = $1", [P.p1]);
+    await sql("update players set designate_fee = 0, roles = '{}', bio = '' where id = $1", [P.p2]);
+    let n = 0;
+    for (const [width, height] of [[320, 700], [360, 800], [390, 844], [412, 915]]) {
+      const g = await open({ view: 'mobile' });
+      await g.setViewportSize({ width, height });
+      for (const r of ['home', 'players', 'plans']) {
+        await go(g, r); await g.waitForTimeout(800);
+        const bad = await overlaps(g);
+        assert(!bad.length, `${width} #${r} 重疊：${bad.join('、')}`);
+        if (r === 'plans') continue;
+        const card = id => g.locator(`.pcard[data-id="${id}"]`);
+        const long = card(P.p1), free = card(P.p2);
+        eq(await long.locator('.pill').allTextContents().then(x => x.join('|')), '$1,200／小時|指定費 +$1,000', `${width} 兩個標籤`);
+        const [ava, a, b, tag, box] = await Promise.all([long.locator('.ava'), long.locator('.pill').nth(0), long.locator('.pill').nth(1), long.locator('.tags'), long].map(x => x.boundingBox()));
+        assert(a.y >= ava.y + ava.height + 6, `${width} 價格貼到頭像`);
+        assert(b.y >= a.y + a.height + 6 || b.x >= a.x + a.width + 6, `${width} 兩個標籤沒有間距`);
+        assert(tag.y >= Math.max(a.y + a.height, b.y + b.height), `${width} 分類標籤壓到價格`);
+        for (const x of [a, b]) assert(x.x >= box.x && x.x + x.width <= box.x + box.width, `${width} 標籤超出卡片`);
+        eq(await free.locator('.pill').count(), 1, `${width} 指定費 0 不顯示`);
+        const text = await free.textContent();
+        assert(!text.includes('指定費') && !text.includes('擅長') && await free.locator('p').count() === 0, `${width} 空欄位還在：${text}`);
+        n++;
+      }
+      await go(g, 'players'); await g.waitForTimeout(800);
+      await shot(g, `players-${width}`, true);
+      await g.locator(`.pcard[data-id="${P.p2}"]`).click();
+      const modal = await g.textContent('.modal-body');
+      assert(!modal.includes('指定費') && !modal.includes('擅長'), '彈窗的空欄位還在：' + modal);
+      await close(g);
+    }
+    return `${n} 組卡片`;
+  } finally {
+    for (const x of before) await sql('update players set hourly_rate = $2, designate_fee = $3, roles = $4, bio = $5, tags = $6 where id = $1', [x.id, x.hourly_rate, x.designate_fee, x.roles, x.bio, x.tags]);
+  }
+});
+
+test('M2 顧客從選單修改資料：暱稱換到右上角與後台顧客頁；可清空 LINE；手機唯讀', async () => {
+  const key = await newCustomer('改名前');
+  const u = T.data.users[key];
+  const cid = (await one('select id from customers where club_id = $1 and user_id = $2', [club('lc'), u.id])).id;
+  const c = await open({ user: key, view: 'mobile' });
+  await c.click('#userbtn');
+  await c.click('.modal [data-profile]');
+  for (const id of ['me-nick', 'me-game', 'me-line']) {
+    eq(await c.getAttribute('#' + id, 'type'), 'text', id);
+    eq(await c.getAttribute('#' + id, 'autocomplete'), 'off', id);
+  }
+  eq(await c.locator('#me-form input').count(), 3, '沒有手機或密碼輸入框');
+  eq((await c.textContent('#me-phone')).replace(/\D/g, ''), u.phone, '手機顯示');
+  assert((await c.textContent('#me-form')).includes('手機號碼是登入帳號，不能自行修改；換號碼請聯絡客服'), '缺說明');
+  c.allow.push(/status of 400/);
+  await c.fill('#me-nick', L.PASSWORD);
+  await c.click('#me-ok');
+  await c.waitForFunction(() => document.querySelector('#me-err').textContent.includes('不能和密碼一樣'));
+  await c.fill('#me-nick', '改名後');
+  await c.fill('#me-line', '');
+  await c.click('#me-ok');
+  await c.waitForSelector('#me-form', { state: 'detached' });
+  eq(await c.textContent('#userbtn'), '改名後', '右上角');
+  await c.click('#userbtn');
+  assert((await c.textContent('.modal-head h3')).startsWith('改名後・'), '選單標題');
+  eq((await one('select line_id from customers where id = $1', [cid])).line_id, '', 'LINE ID 清空');
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'customers');
+  await boss.waitForSelector(`#clist tr[data-customer="${cid}"] button:has-text("改名後")`);
+  await boss.click('#userbtn');
+  eq(await boss.locator('.modal [data-profile]').count(), 1, '後台選單也有');
+});
+
+test('M3 老闆更換顧客手機號碼：新號碼＋原密碼登入看得到舊訂單；舊號碼不行；客服沒有按鈕', async () => {
+  const key = await newCustomer('換號碼的客人');
+  const u = T.data.users[key], fresh = '0977000111';
+  const cid = (await one('select id from customers where club_id = $1 and user_id = $2', [club('lc'), u.id])).id;
+  const c = await open({ user: key, view: 'mobile' });
+  const no = await book(c, { players: [''], day: 4 });
+  await close(c);
+  const openCustomer = async p => {
+    await tab(p, 'customers');
+    await p.click(`#clist tr[data-customer="${cid}"] button[data-act="customer"]`);
+    await p.waitForSelector('#cust-detail');
+  };
+  const cs = await open({ user: 'cs', admin: true });
+  await openCustomer(cs);
+  eq(await cs.locator('#cust-detail [data-w="phone"]').count(), 0, '客服沒有按鈕');
+  const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+  await openCustomer(boss);
+  await boss.click('#cust-detail [data-w="phone"]');
+  assert((await boss.textContent('.overlay:last-child .modal')).includes('這位顧客在本系統的所有俱樂部都會改用新號碼登入，密碼不變'), '缺警告');
+  await boss.fill('#cp-new', fresh);
+  await boss.fill('#cp-again', '0977000112');
+  await boss.click('#wf-ok');
+  eq(await boss.textContent('#wf-err'), '兩次輸入的號碼不一樣', '兩次不同');
+  boss.allow.push(/status of 400/);
+  for (const id of ['cp-new', 'cp-again']) await boss.fill('#' + id, T.data.users.c1.phone);
+  await boss.click('#wf-ok');
+  await boss.waitForFunction(() => document.querySelector('#wf-err').textContent.includes('已經有人註冊'));
+  for (const id of ['cp-new', 'cp-again']) await boss.fill('#' + id, '0977-000-111');
+  await boss.click('#wf-ok');
+  await boss.waitForSelector('.toast:has-text("通知顧客")');
+  await boss.waitForFunction(() => (document.querySelector('#cd-phone') || {}).textContent === '0977-000-111');
+
+  const g = await open({ view: 'mobile' });
+  g.allow.push(/status of 400/);
+  await g.click('#userbtn');
+  await g.fill('#lg-phone', u.phone);
+  await g.fill('#lg-pass', L.PASSWORD);
+  await g.click('#lg-ok');
+  await g.waitForFunction(() => document.querySelector('#lg-err').textContent === '手機號碼或密碼不對');
+  await closeModals(g);
+  await login(g, { phone: fresh, password: L.PASSWORD });
+  await go(g, 'me');
+  assert((await g.textContent('#app')).includes(no), '看不到舊訂單 ' + no);
+  return no;
+});

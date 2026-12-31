@@ -289,6 +289,70 @@ const FEATURES = [
   ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。']
 ];
 const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
+/* ---------- 可調規則（club_settings.rules）：範圍由資料庫再檢查一次 ---------- */
+const NOTIFY_ROLES = [['cs', '客服'], ['accountant', '會計'], ['owner', '老闆']];
+/* [鍵, 標題, 型別, 說明, 最小, 最大] */
+const RULE_FIELDS = [
+  ['訂單規則', [
+    ['qty_max_customer', '顧客一張單最多幾單／小時', 'int', '', 1, 50],
+    ['qty_max_staff', '員工代客下單最多幾單／小時', 'int', '', 1, 99],
+    ['unpaid_max', '每位顧客最多幾張未付款單', 'int', '0＝不限。', 0, 50],
+    ['booking_days', '顧客可預約幾天內', 'int', '含今天。0＝不限（網站列出 7 天）。', 0, 60],
+    ['min_lead_minutes', '最少要提前幾分鐘預約', 'int', '只限顧客自己下單。0＝不限。', 0, 10080],
+    ['notify_new_order', '新訂單通知誰', 'roles', ''],
+    ['notify_payment', '付款回報、儲值、小費通知誰', 'roles', ''],
+    ['issue_hours', '結單後幾小時內可回報問題', 'int', '「結單要顧客確認」關閉時用。', 1, 720],
+    ['issue_max', '每張單最多回報幾次問題', 'int', '', 1, 20]]],
+  ['取消與退款', [
+    ['self_cancel_hours', '開始前幾小時內顧客不能自己取消', 'int', '0＝不限。需開啟「顧客自行取消」。', 0, 168],
+    ['cs_cancel_closed', '客服可以取消已結單的訂單', 'bool', '會把打手在這張單的分潤移除。客服自己接的單仍不能處理。'],
+    ['cs_refund', '客服可以「退款並取消」', 'bool', '客服自己接的單仍不能處理。']]],
+  ['打手', [
+    ['relay_max', '一個位置最多幾位打手接力', 'int', '含原打手。', 2, 4],
+    ['extend_choices', '「繼續打」的時間選項（分鐘）', 'list', '用逗號分開，最多 6 個，每個 1–480。', 1, 480],
+    ['locked_pickable', '逾時中的打手顧客仍可指定', 'bool', '員工指派與打手接單照舊擋住。'],
+    ['player_can_quit', '打手可以自己退單', 'bool', ''],
+    ['player_sees_contact', '打手看得到顧客的遊戲 ID 與 LINE ID', 'bool', '手機號碼打手一律看不到。'],
+    ['report_shot_required', '回報打完一定要附截圖', 'bool', '']]],
+  ['評分與小費', [
+    ['tip_min', '小費下限（整筆）', 'int', '', 1, 1000000],
+    ['tip_max', '小費上限（整筆）', 'int', '0＝不限。', 0, 2000000],
+    ['tip_choices', '小費快選金額', 'list', '用逗號分開，最多 6 個。', 1, 1000000]]],
+  ['名稱與用語', [['order_prefix', '訂單編號開頭', 'text', '最多 4 個英文或數字，只影響之後的新訂單。']]]
+];
+const RULE_NOTES = {
+  '評分與小費': '<p class="small muted">評分表的四個題目與邀請文字在「網站文字」改。</p>',
+  '名稱與用語': '<p class="small muted">打手／客服等稱呼、訂單狀態名稱、選單與按鈕的字，在「網站文字」改。</p><button type="button" class="btn sm ghost" data-act="tab" data-tab="texts">前往網站文字</button>'
+};
+const ruleInput = ([k, label, type, help, min, max]) => {
+  const v = rule(k), note = help ? `<span class="small muted">${help}</span>` : '';
+  if (type === 'roles') return `<div class="f" id="st-r-${k}" role="group" aria-label="${label}">${label}${NOTIFY_ROLES.map(([r, t]) => `<label class="check"><input type="checkbox" value="${r}"${v.includes(r) ? ' checked' : ''}><span>${t}</span></label>`).join('')}${note}</div>`;
+  const field = type === 'bool' ? `<select id="st-r-${k}">${options([['yes', '是'], ['no', '否']], v ? 'yes' : 'no')}</select>`
+    : type === 'int' ? `<input type="number" id="st-r-${k}" min="${min}" max="${max}" step="1" value="${esc(v)}">`
+      : `<input id="st-r-${k}" maxlength="${type === 'text' ? 4 : 60}" value="${esc(type === 'list' ? v.join(', ') : v)}">`;
+  return `<label class="f">${label}${field}${note}</label>`;
+};
+const ruleSections = () => RULE_FIELDS.map(([title, fields]) => `<h3 style="margin-top:20px">${title}</h3><div class="form-grid" data-rules="${title}">${fields.map(ruleInput).join('')}</div>${RULE_NOTES[title] || ''}`).join('');
+/* 只回傳和預設不同的值；填錯就提示並回傳 null */
+function readRules() {
+  const out = {};
+  for (const [, fields] of RULE_FIELDS) for (const [k, label, type, , min, max] of fields) {
+    const el = $(`#st-r-${k}`), bad = why => { UI.toast(`「${label}」${why}`, 'bad'); return null; };
+    let v;
+    if (type === 'bool') v = el.value === 'yes';
+    else if (type === 'roles') { v = $$('input:checked', el).map(x => x.value); if (!v.length) return bad('至少要選一個'); }
+    else if (type === 'text') { v = el.value.trim(); if (!/^[A-Za-z0-9]{0,4}$/.test(v)) return bad('只能用英文或數字，最多 4 個'); }
+    else {
+      const list = (type === 'list' ? el.value.split(/[,，、\s]+/).filter(Boolean) : [el.value]).map(x => (x === '' ? NaN : Number(x)));
+      if (!list.length || list.length > 6 || !list.every(n => Number.isInteger(n) && n >= min && n <= max)) return bad(`請填 ${min}–${max} 的整數`);
+      v = type === 'list' ? list : list[0];
+    }
+    if (JSON.stringify(v) !== JSON.stringify(RULE_DEFAULTS[k])) out[k] = v;
+  }
+  if (out.tip_max && out.tip_max < (out.tip_min || 1)) { UI.toast('小費上限不能比下限低', 'bad'); return null; }
+  return out;
+}
+
 PANELS.settings = el => {
   const s = Store.settings();
   el.innerHTML = `<h2>設定</h2><div class="card"><div class="form-grid">
@@ -309,6 +373,7 @@ PANELS.settings = el => {
     <label class="f">結單要顧客確認<select id="st-confirm">${options([['no', '關閉（打手回報就結單）'], ['yes', '開啟（顧客確認才結單）']], s.confirmRequired ? 'yes' : 'no')}</select><span class="small muted">關閉：打手回報完成就結單，顧客的評分、小費只是回饋。開啟：回報後要等顧客確認，逾時才自動結單。</span></label>
     ${FEATURES.map(([k, label, help]) => `<label class="f">${label}<select id="st-f-${k}">${options([['yes', '開啟'], ['no', '關閉']], feat(k) ? 'yes' : 'no')}</select><span class="small muted">${help}</span></label>`).join('')}
     <label class="f">預設雙護<select id="st-duodef">${options([['yes', '開啟（預設 2 位，勾「可單護」的項目才能 1 位）'], ['no', '關閉（預設 1 位，開放雙護的項目才能選 2 位）']], s.defaultDuo ? 'yes' : 'no')}</select><span class="small muted">開啟時，子方案的價格是兩位合計的雙護價。切換會改變價格的意思，切換後請檢查方案價錢。</span><span class="small muted" id="st-duodef-off" hidden>「雙人單」關閉時用不到：每張單都是 1 位打手。</span></label></div>
+    ${ruleSections()}
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
     ${Wallet.settingsCard()}`;
@@ -351,7 +416,9 @@ UI.actions['save-settings'] = () => {
   const name = $('#st-name').value.trim() || Store.settings().name;
   const lineUrl = $('#st-lineurl').value.trim();
   if (lineUrl && !buildLineHref('', lineUrl)) return UI.toast('官方 LINE 連結請填 https://line.me/ 或 https://lin.ee/ 開頭，最多 200 字', 'bad');
-  const settings = { line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
+  const rules = readRules();
+  if (!rules) return;
+  const settings = { rules, line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
   FEATURES.forEach(([k]) => { settings['feat_' + k] = $(`#st-f-${k}`).value === 'yes'; });
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
   const old = Store.settings().payments, cid = clubId();

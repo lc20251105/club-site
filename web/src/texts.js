@@ -65,12 +65,120 @@ const Texts = (() => {
     ['rating.invite', '評分表邀請文字', '如果闆闆願意，可以幫我們填寫一下陪陪評分表～這能讓我們更直接的收到闆闆意見，便加以改進', true]
   ]);
   add('員工後台', [['admin.gate', '後台登入前的說明', '請用員工帳號登入。']]);
+  add('名稱與用語：身分名稱（改了之後全站都跟著換）', [
+    ['role.customer', '顧客', '顧客'], ['role.player', '打手', '打手'], ['role.cs', '客服', '客服'], ['role.accountant', '會計', '會計'], ['role.boss', '老闆', '老闆']
+  ]);
+  add('名稱與用語：訂單狀態（只改顯示的字）', ['待確認', '已排定', '進行中', '待顧客確認', '已結單', '有爭議', '已取消', '搶單中'].map(s => [`status.${s}`, s, s]));
+  add('名稱與用語：選單與按鈕', [
+    ['nav.plans', '上方選單：方案', '服務方案'], ['nav.players', '上方選單：打手', '打手名冊'], ['nav.reviews', '上方選單：評價', '顧客評價'], ['nav.pay', '上方選單：付款', '付款方式'], ['nav.me', '上方選單：訂單', '我的訂單'],
+    ['tab.home', '下方選單：首頁', '首頁'], ['tab.plans', '下方選單：方案', '方案'], ['tab.players', '下方選單：打手', '打手'], ['tab.booking', '下方選單：預約', '預約'], ['tab.me', '下方選單：訂單', '我的訂單'], ['tab.reviews', '下方選單：評價', '評價'], ['tab.pay', '下方選單：付款', '付款'],
+    ['btn.book', '按鈕：送出預約', '送出預約'], ['btn.reportPay', '按鈕：回報付款', '回報付款'], ['btn.reportDone', '按鈕：回報打完了', '回報打完了'], ['btn.confirm', '按鈕：確認完成', '確認完成'], ['btn.claim', '按鈕：我來接', '我來接']
+  ]);
+  add('名稱與用語：評分表與結單回報', [
+    ['rating.title', '評分表名稱', '陪陪評分表'], ['rating.name', '評分表的對象', '陪陪名稱'],
+    ['rating.skill', '評分第 1 項', '技術評價'], ['rating.voice', '評分第 2 項', '聲音評價'], ['rating.emotion', '評分第 3 項', '情緒價值'], ['rating.overall', '評分第 4 項', '總滿意度'],
+    ['report.valueLabel', '回報欄位 1', '實際撤離金額／保底數字'], ['report.valuePh', '回報欄位 1 的範例', '例如：750W'], ['report.redLabel', '回報欄位 2', '大紅數'], ['report.notePh', '回報備註的範例', '例如：出了一紅，老闆很開心'],
+    ['unit.contrib', '接力「打了多少」的單位', '萬']
+  ]);
   return { list, defaults: Object.fromEntries(list.map(x => [x.key, x.def])) };
 })();
 
 const T = key => { const v = (Store.settings().texts || {})[key]; return typeof v === 'string' && v.trim() ? v : Texts.defaults[key]; };
 /* vars 的值要是已經跳脫過的 HTML */
 const TH = (key, vars = {}) => esc(T(key)).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m));
+
+/* ---------- 身分名稱：老闆改了「打手」等稱呼後，把畫面上的字換掉（只換顯示；資料庫與顧客自己打的字不動） ---------- */
+const Names = (() => {
+  const ROLES = ['customer', 'player', 'cs', 'accountant', 'boss'];
+  /* 這幾句裡的「老闆」指的是顧客 */
+  const CUSTOMER_PHRASES = ['謝謝老闆', '老闆趕時間', '老闆很開心', '匿名老闆'];
+  /* 使用者自己打的欄位：裡面就算有「打手」也不能改 */
+  const USER_KEYS = new Set(['name', 'nick', 'intro', 'desc', 'bio', 'rules', 'note', 'reason', 'comment', 'tags', 'cat', 'cls', 'tagline', 'walletTerms', 'account', 'payReport', 'actual', 'gameId', 'line', 'label', 'rateNote', 'unit', 'texts', 'playerCats']);
+  const ATTRS = ['placeholder', 'title', 'aria-label'];
+  const texts = new WeakMap(), attrs = new WeakMap();
+  let map = {}, re = null, signature = '', safe = null, observer = null;
+
+  function userStrings() {
+    const out = new Set();
+    const walk = (v, mine) => {
+      if (typeof v === 'string') { if (mine && v.search(re) >= 0 && !map[v]) out.add(v); re.lastIndex = 0; return; }
+      if (Array.isArray(v)) return v.forEach(x => walk(x, mine));
+      if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { if (k !== 'timeline') walk(x, mine || USER_KEYS.has(k)); });
+    };
+    ['plans', 'players', 'reviews', 'orders', 'customers', 'expenses', 'accounts'].forEach(k => walk(Store.list(k), false));
+    walk(Store.settings(), false);
+    if (Store.me) walk(Store.me.customer, false);
+    return [...out].sort((a, b) => b.length - a.length);
+  }
+  const swap = s => s.replace(re, m => map[m]);
+  function convert(s) {
+    if (!re) return s;
+    safe = safe || userStrings();
+    const hit = safe.find(x => s.includes(x));
+    if (!hit) return swap(s);
+    return s.split(hit).map(convert).join(hit);
+  }
+  const skip = el => !el || !!el.closest('script,style,textarea,[data-noterm]');
+  function textNode(n) {
+    if (skip(n.parentElement)) return;
+    let rec = texts.get(n);
+    if (!rec || n.data !== rec.out) rec = { orig: n.data };
+    rec.out = convert(rec.orig);
+    texts.set(n, rec);
+    if (n.data !== rec.out) {
+      const p = n.parentElement;
+      if (p.tagName === 'OPTION' && !p.hasAttribute('value')) p.setAttribute('value', p.value);
+      n.data = rec.out;
+    }
+  }
+  function element(el) {
+    if (el.closest('[data-noterm]')) return;
+    for (const a of ATTRS) {
+      const v = el.getAttribute(a);
+      if (v == null) continue;
+      const all = attrs.get(el) || {};
+      const rec = all[a] && all[a].out === v ? all[a] : { orig: v };
+      rec.out = convert(rec.orig);
+      all[a] = rec;
+      attrs.set(el, all);
+      if (v !== rec.out) el.setAttribute(a, rec.out);
+    }
+  }
+  function walk(root) {
+    if (root.nodeType === 3) return textNode(root);
+    if (root.nodeType !== 1) return;
+    element(root);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) (n.nodeType === 3 ? textNode : element)(n);
+  }
+  function onMutations(list) {
+    if (!re) return;
+    safe = null;
+    for (const m of list) {
+      if (m.type === 'childList') m.addedNodes.forEach(walk);
+      else if (m.type === 'characterData') textNode(m.target);
+      else element(m.target);
+    }
+  }
+  /* 每次重畫後呼叫：名稱有改動才重掃整頁（改回預設時會還原） */
+  function sync() {
+    const pairs = ROLES.map(r => [Texts.defaults[`role.${r}`], T(`role.${r}`)]).filter(([a, b]) => a !== b);
+    const next = JSON.stringify(pairs);
+    safe = null;
+    if (next === signature) return;
+    signature = next;
+    map = Object.fromEntries(pairs);
+    if (pairs.length) CUSTOMER_PHRASES.forEach(x => { map[x] = x.replace('老闆', T('role.customer') === '顧客' ? '老闆' : T('role.customer')); });
+    const keys = Object.keys(map).sort((a, b) => b.length - a.length);
+    re = keys.length ? new RegExp(keys.join('|'), 'g') : null;
+    if (!observer) {
+      observer = new MutationObserver(onMutations);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    }
+    walk(document.body);
+  }
+  return { sync };
+})();
 
 /* ---------- 後台：網站文字（老闆） ---------- */
 const TextsPanel = (() => {
@@ -91,7 +199,7 @@ const TextsPanel = (() => {
   PANELS.texts = el => {
     const groups = [...new Set(Texts.list.map(x => x.group))];
     el.innerHTML = `<h2>網站文字</h2><p class="muted small">改好後按最下面的「儲存文字」，顧客就會看到。留空或按「恢復預設」會用原本的字（也要記得儲存）。</p>
-    <div class="stack tx-panel">${groups.map(g => `<div class="card"><h3>${esc(g)}</h3>${Texts.list.filter(x => x.group === g).map(item).join('')}</div>`).join('')}
+    <div class="stack tx-panel" data-noterm>${groups.map(g => `<div class="card"><h3>${esc(g)}</h3>${Texts.list.filter(x => x.group === g).map(item).join('')}</div>`).join('')}
       <p class="err" id="tx-err" role="alert"></p><div class="row between"><button class="btn" data-act="tx-save">儲存文字</button><button class="btn danger" data-act="tx-reset-all">全部恢復預設</button></div></div>`;
   };
   UI.actions['tx-reset'] = b => {

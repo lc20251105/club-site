@@ -11,6 +11,14 @@ const one = x => (Array.isArray(x) ? x[0] : x) || null;
 
 /* 功能開關：資料庫欄位是 club_settings.feat_<名稱>；沒讀到一律當開啟 */
 const FEATURE_KEYS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+const RULE_DEFAULTS = {
+  qty_max_customer: 8, qty_max_staff: 12, unpaid_max: 3, booking_days: 0, min_lead_minutes: 0, order_prefix: 'A',
+  notify_new_order: ['cs', 'owner'], notify_payment: ['accountant', 'owner'], issue_hours: 72, issue_max: 3,
+  self_cancel_hours: 0, cs_cancel_closed: false, cs_refund: false,
+  relay_max: 4, extend_choices: [30, 60, 120], locked_pickable: false, player_can_quit: true, player_sees_contact: true, report_shot_required: true,
+  tip_min: 1, tip_max: 0, tip_choices: [50, 100, 200]
+};
+const rule = k => Store.settings().rules[k];
 const Store = (() => {
   const PREF = `club.${CFG.clubSlug}.`;
   const POLL_MS = 3500;
@@ -18,7 +26,8 @@ const Store = (() => {
   const pref = k => { if (k in memPref) return memPref[k]; try { return window.localStorage.getItem(PREF + k); } catch (e) { return null; } };
   const setPref = (k, v) => { memPref[k] = v; try { window.localStorage.setItem(PREF + k, v); } catch (e) { /* 沒有 localStorage 就只記在記憶體 */ } };
 
-  const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
+  /* 老闆可調的規則（club_settings.rules，只存改過的鍵）；預設值要和資料庫 app.rule_defaults() 一樣 */
+  const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
     flashSales: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
@@ -141,7 +150,7 @@ const Store = (() => {
       rpc('flash_sale_list', { p_club: cid })
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });

@@ -30,12 +30,13 @@ const Overdue = (() => {
       <div class="row" style="margin-top:12px"><button class="btn sm danger" data-act="due-unlock" data-id="${esc(x.order_id)}" data-i="${x.idx}">解除鎖定</button><button class="btn sm soft" data-act="detail" data-id="${esc(x.order_id)}">查看訂單</button></div></article>`).join('')}</div></section>`;
   }
 
-  const CHOICES = [[30, '30 分鐘'], [60, '1 小時'], [120, '2 小時']];
+  const choices = () => rule('extend_choices').map(m => [m, m % 60 ? `${m} 分鐘` : `${m / 60} 小時`]);
   /* 選時間的彈窗；preset 是預先選好的分鐘數（打手的「繼續打」不預選） */
   function ask({ title, text, ok, preset, submit, done }) {
+    if (preset && !choices().some(c => c[0] === preset)) preset = choices()[0][0];
     UI.modal({
       title,
-      body: `<div class="stack"><p style="margin:0">${text}</p>${CHOICES.map(([v, t]) => `<label class="check"><input type="radio" name="due-min" value="${v}"${v === preset ? ' checked' : ''}><span>${t}</span></label>`).join('')}
+      body: `<div class="stack"><p style="margin:0">${text}</p>${choices().map(([v, t]) => `<label class="check"><input type="radio" name="due-min" value="${v}"${v === preset ? ' checked' : ''}><span>${t}</span></label>`).join('')}
         <label class="check"><input type="radio" name="due-min" value="custom"><span>自訂</span></label>
         <label class="f">自訂幾小時（最多 8）<input type="number" id="due-hours" min="0.5" max="8" step="0.5"></label><p class="err" id="due-err" role="alert"></p></div>`,
       foot: `<button class="btn soft" data-close>取消</button><button class="btn" id="due-ok">${ok}</button>`,

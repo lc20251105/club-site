@@ -328,6 +328,7 @@ const UI = {
     if (typing || UI.dirty) UI.renderChrome(); else UI.refresh();
   },
   renderChrome() {
+    Names.sync();
     const st = Store.settings();
     const s = UI.session();
     document.title = (APP === 'admin' ? '後台｜' : '') + st.name;
@@ -338,10 +339,10 @@ const UI = {
     $('#footname').textContent = T('footer.text').replace(/\{name\}/g, () => st.name);
     $('#logo').innerHTML = brandMark();
     if (APP === 'site') {
-      $('#topnav').innerHTML = link('plans', '服務方案') + link('players', '打手名冊') + (feat('ratings') ? link('reviews', '顧客評價') : '') + link('pay', '付款方式') +
-        (s ? link('me', '我的訂單') : '') + (UI.staffRoles().length ? out('admin/', '後台') : '');
-      $('#tabbar').innerHTML = link('home', '首頁', 'home') + link('plans', '方案', 'tag') + link('players', '打手', 'users') +
-        link('booking', '預約', 'cal') + link('me', '我的訂單', 'list', activeBadge()) + (feat('ratings') ? link('reviews', '評價', 'star') : '') + link('pay', '付款', 'wallet');
+      $('#topnav').innerHTML = link('plans', TH('nav.plans')) + link('players', TH('nav.players')) + (feat('ratings') ? link('reviews', TH('nav.reviews')) : '') + link('pay', TH('nav.pay')) +
+        (s ? link('me', TH('nav.me')) : '') + (UI.staffRoles().length ? out('admin/', '後台') : '');
+      $('#tabbar').innerHTML = link('home', TH('tab.home'), 'home') + link('plans', TH('tab.plans'), 'tag') + link('players', TH('tab.players'), 'users') +
+        link('booking', TH('tab.booking'), 'cal') + link('me', TH('tab.me'), 'list', activeBadge()) + (feat('ratings') ? link('reviews', TH('tab.reviews'), 'star') : '') + link('pay', TH('tab.pay'), 'wallet');
     } else {
       $('#topnav').innerHTML = out('../', '回前台網站');
       $('#tabbar').hidden = true;
@@ -376,6 +377,7 @@ const UI = {
         ${APP === 'site' && app && app.status === 'pending' ? `<p class="small center" id="apply-state" style="margin:0"><span class="badge warn">員工申請審核中</span></p>` : ''}
         ${APP === 'site' && !(app && app.status === 'pending') && !staff.includes('boss') ? b('data-apply', '申請成為員工', 'soft') : ''}
         ${APP === 'site' && app && app.status === 'rejected' ? '<p class="small muted center" style="margin:0">上一次的員工申請沒有通過。</p>' : ''}
+        ${me.customer.id ? b('data-profile', '修改資料', 'soft') : ''}
         ${b('data-password', '修改密碼', 'soft')}
         ${b('data-out', '登出', 'danger')}</div>`,
       onMount: (el, close) => {
@@ -385,7 +387,30 @@ const UI = {
         on('[data-apply]', () => { close(); Accounts.applyModal(); });
         on('[data-out]', () => { close(); UI.logout(); });
         on('[data-password]', () => { close(); UI.passwordModal(); });
+        on('[data-profile]', () => { close(); UI.profileModal(); });
       }
+    });
+  },
+
+  /* 顧客自己改暱稱／遊戲 ID／LINE ID（只改這家俱樂部的資料）。欄位一律文字框、關掉自動填入，避免手機把密碼填進暱稱 */
+  profileModal() {
+    if (!Store.me || !Store.me.customer.id) return;
+    const c = Store.me.customer;
+    const field = (id, label, v, max) => `<label class="f">${label}<input type="text" id="${id}" name="${id}" value="${esc(v || '')}" maxlength="${max}" autocomplete="off" autocapitalize="off"></label>`;
+    UI.modal({
+      title: '修改資料',
+      body: `<form class="stack" id="me-form" novalidate autocomplete="off">
+        <div class="kv"><span>手機號碼</span><b id="me-phone">${esc(c.phone ? fmtPhone(c.phone) : '—')}</b></div>
+        <p class="small muted" style="margin:0">手機號碼是登入帳號，不能自行修改；換號碼請聯絡客服</p>
+        ${field('me-nick', '暱稱 *（顧客與員工都看得到，不要填密碼）', c.nick, 30)}${field('me-game', '遊戲 ID', c.gameId, 40)}${field('me-line', 'LINE ID', c.line, 40)}
+        <p class="err" id="me-err" role="alert"></p><button class="btn block" id="me-ok">儲存</button></form>`,
+      onMount: (el, close) => $('#me-form', el).addEventListener('submit', async e => {
+        e.preventDefault();
+        const v = id => $('#' + id, el).value.trim();
+        if (!v('me-nick')) { $('#me-err', el).textContent = '請填暱稱'; return; }
+        const args = { p_club: Store.settings().clubId, p_nick: v('me-nick'), p_game_id: v('me-game'), p_line_id: v('me-line') };
+        if (await act(() => rpc('update_my_customer', args), '資料已更新', $('#me-err', el))) close();
+      })
     });
   },
 

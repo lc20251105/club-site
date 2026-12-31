@@ -44,7 +44,7 @@ const Accounts = (() => {
     const apps = Store.list('applications').filter(a => a.status === 'pending');
     const unbound = Store.list('players').filter(p => !p.userId);
     const audit = Store.list('audit'), self = Store.list('selfLog');
-    const ACT = { set_roles: '設定身分', activate: '啟用', deactivate: '停用', reset_password: '重設密碼', link_walkin: '合併來客', update_customer: '修改顧客資料' };
+    const ACT = { set_roles: '設定身分', activate: '啟用', deactivate: '停用', reset_password: '重設密碼', link_walkin: '合併來客', update_customer: '修改顧客資料', change_phone: '更換手機號碼' };
     const SELF = { assign: '派單給自己', create_order: '代客下單指定自己', claim_own_bounty: '接了自己發的懸賞' };
     el.innerHTML = `<h2>帳號管理</h2>
     ${boss ? `<section id="applications"><h3>待審申請（${apps.length}）</h3><div class="grid">${apps.map(a => `<article class="card stripe application" style="--stripe:#e2a93f" data-app="${esc(a.id)}" data-user="${esc(a.user_id)}">

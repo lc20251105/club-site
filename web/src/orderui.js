@@ -17,16 +17,16 @@ function canView(o) {
 const myRating = (orderId, pid) => Store.list('reviews').find(r => r.orderId === orderId && r.playerId === pid);
 /* 這張單上還沒評分的打手 */
 const toRate = o => (feat('ratings') && o.status === '已結單' ? Orders.holders(o).filter(pid => !myRating(o.id, pid)) : []);
-const myRatingsHTML = o => Orders.holders(o).map(pid => myRating(o.id, pid)).filter(Boolean).map(r => `<div class="card my-rating"><b>${esc(Orders.pname(r.playerId))}</b>${SCORES.map(([k, label]) => kv(label, esc(r[k]))).join('')}${r.comment ? `<p class="small" style="margin:6px 0 0">${esc(r.comment)}</p>` : ''}</div>`).join('');
-const rateForm = pid => `<fieldset class="rate stack" data-rate="${esc(pid)}"><legend>陪陪名稱：<b>${esc(Orders.pname(pid))}</b></legend>
-  <div class="form-grid">${SCORES.map(([k, label]) => `<label class="f">${label}<select data-k="${k}"><option value="">未填</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} 分</option>`).join('')}</select></label>`).join('')}</div>
+const myRatingsHTML = o => Orders.holders(o).map(pid => myRating(o.id, pid)).filter(Boolean).map(r => `<div class="card my-rating"><b>${esc(Orders.pname(r.playerId))}</b>${scoreItems().map(([k, label]) => kv(esc(label), esc(r[k]))).join('')}${r.comment ? `<p class="small" style="margin:6px 0 0">${esc(r.comment)}</p>` : ''}</div>`).join('');
+const rateForm = pid => `<fieldset class="rate stack" data-rate="${esc(pid)}"><legend>${TH('rating.name')}：<b>${esc(Orders.pname(pid))}</b></legend>
+  <div class="form-grid">${scoreItems().map(([k, label]) => `<label class="f">${esc(label)}<select data-k="${k}"><option value="">未填</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} 分</option>`).join('')}</select></label>`).join('')}</div>
   <label class="f">意見給予（可不填寫）<textarea maxlength="500"></textarea></label></fieldset>`;
 const shots = (images, label) => (images && images.length ? `<div class="shots">${images.map((path, i) => `<button class="shot" data-act="zoom" data-label="${esc(label)} ${i + 1}"><img data-shot="${esc(path)}" alt="${esc(label)} ${i + 1}"></button>`).join('')}</div>` : '');
 UI.actions.zoom = b => { const src = $('img', b).src; UI.modal({ title: b.dataset.label, wide: true, body: '<img class="zoomed" alt="">', onMount: m => { $('.zoomed', m).src = src; } }); };
 const after = id => { UI.closeAll(); if (id) OrderUI.detail(id); };
 const kv = (k, v, cls = '') => `<div class="kv ${cls}"><span>${k}</span><b>${v}</b></div>`;
-const RESULT_FIELDS = { actual_value: '實際撤離金額／保底數字', big_red: '大紅數' };
-const reportResult = r => Object.entries(RESULT_FIELDS).map(([k, label]) => (r.result[k] === undefined || r.result[k] === '' ? '' : kv(label, esc(r.result[k])))).join('');
+const RESULT_FIELDS = { actual_value: 'report.valueLabel', big_red: 'report.redLabel' };
+const reportResult = r => Object.entries(RESULT_FIELDS).map(([k, key]) => (r.result[k] === undefined || r.result[k] === '' ? '' : kv(TH(key), esc(r.result[k])))).join('');
 const uploadShots = (orderId, images) => Promise.all(images.map(u => Files.upload('order-shots', `${Store.settings().clubId}/${orderId}`, u)));
 
 const OrderUI = {
@@ -54,8 +54,8 @@ const OrderUI = {
     const btn = (op, label, cls = '') => `<button class="btn sm ${cls}" data-op="${op}">${label}</button>`;
     const acts = [];
     if (r === 'customer') {
-      if (o.status === '待顧客確認') acts.push(btn('confirm', '確認完成'), btn('problem', '有問題，找客服', 'danger'));
-      if (reportOn() && owes(o)) acts.push(btn('pay', '回報付款'));
+      if (o.status === '待顧客確認') acts.push(btn('confirm', TH('btn.confirm')), btn('problem', '有問題，找客服', 'danger'));
+      if (reportOn() && owes(o)) acts.push(btn('pay', TH('btn.reportPay')));
       if (!reportOn() && owes(o)) acts.push(lineCta(slipText(o)));
       if (reportOn() && o.payStatus === '已回報' && lineHref()) acts.push(lineLink(slipText(o), '開啟官方 LINE', 'btn sm soft'));
       if (o.status === '已結單') { if (toRate(o).length) acts.push(btn('review', '填評分表', 'cream')); if (feat('tips') && o.slots.some(s => s.playerId)) acts.push(btn('tip', '給小費', 'cream')); }
@@ -65,15 +65,15 @@ const OrderUI = {
       if (mine && o.status === '已排定') acts.push(btn('start', '開始'));
       const late = mine && mine.holder && Overdue.due(o.id, mine.idx);
       if (late) acts.push(btn('extend', '還沒打完，繼續打', 'ghost'));
-      if (mine && mine.holder && (o.status === '進行中' || (late && o.status === '已排定'))) acts.push(btn('done', '回報打完了', 'cream'));
-      if (mine && mine.holder && !mine.relayed && !late && ['待確認', '已排定'].includes(o.status)) acts.push(btn('quit', '退單', 'danger'));
+      if (mine && mine.holder && (o.status === '進行中' || (late && o.status === '已排定'))) acts.push(btn('done', TH('btn.reportDone'), 'cream'));
+      if (rule('player_can_quit') && mine && mine.holder && !mine.relayed && !late && ['待確認', '已排定'].includes(o.status)) acts.push(btn('quit', '退單', 'danger'));
     } else {
       if (o.status === '待確認' && o.slots.some(s => !s.playerId)) acts.push(btn('assign', '直接指派'), ...(!feat('hall') ? [] : [o.bounty ? btn('withdraw', '收回懸賞', 'danger') : btn('bounty', '發到搶單大廳', 'cream')]));
       if (r !== 'accountant') {
         if (o.status === '有爭議') acts.push(btn('resolve', '裁定爭議'));
         acts.push(btn('edit', '編輯訂單', 'soft'));
       }
-      if (r === 'boss' && OrderUI.refundable(o)) acts.push(btn('refund', '退款並取消', 'danger'));
+      if (OrderUI.canRefund(o)) acts.push(btn('refund', '退款並取消', 'danger'));
       if (r === 'boss' && OrderUI.deletable(o)) acts.push(btn('delete', '刪除訂單', 'danger'));
     }
     const state = r === 'customer' && Orders.isBounty(o) ? badge('待確認', ORDER_BADGE) : statusBadge(o);
@@ -81,13 +81,13 @@ const OrderUI = {
       title: `訂單 ${o.no}`, wide: true,
       body: `<div class="row between"><b>${esc(o.planName)}</b><span class="row" style="gap:4px">${longBadge(o.isLong)}${state}</span></div>
         ${o.status === '待顧客確認' ? `<p class="small auto-note">打手回報打完了，顧客 ${esc(Store.settings().autoHours)} 小時沒動作會自動完成。</p>` : ''}
-        ${r === 'customer' ? rateInvite(o) + paidNote(o) : ''}
+        ${r === 'customer' ? rateInvite(o) + paidNote(o) + lateNote(o) : ''}
         ${kv('子方案', `${esc(o.subName)} × ${esc(o.qty)}${esc(o.unit)}`)}${kv('時間', `${esc(startText(o))}・${r === 'customer' ? durText(o.hours, o.hoursMin) : staffDur(o)}`)}
         ${o.isLong ? `<p class="small">${r === 'customer' ? `${LONG_NOTE}。` : '長單：目前只保留第一段時段，後續場次請客服與顧客另外約。'}</p>` : ''}
         ${o.flash && r !== 'player' ? kv('優惠', flashPaid(o)) : ''}
         ${ruleBox(o.rules)}
         ${r === 'customer' ? '' : kv('顧客', esc(c.nick))}
-        ${r === 'customer' || (r === 'player' && !contactOk) ? '' : `${kv('遊戲 ID', esc(c.gameId))}${kv('LINE ID', esc(c.line || '—'))}`}
+        ${r === 'customer' || (r === 'player' && (!contactOk || !rule('player_sees_contact'))) ? '' : `${kv('遊戲 ID', esc(c.gameId))}${kv('LINE ID', esc(c.line || '—'))}`}
         ${isStaff() ? kv('手機', esc(fmtPhone(c.phone))) : ''}
         ${o.note && r !== 'player' ? kv('備註', esc(o.note)) : ''}
         <h4 class="sec">打手（${esc(o.teamSize)} 人）</h4><div class="team">${team}</div>
@@ -134,11 +134,11 @@ const OrderUI = {
       if (op === 'assign') return Dispatch.assign(id);
       if (op === 'bounty') return Dispatch.post(id);
       if (op === 'withdraw') { if (await act(() => rpc('recall_from_hall', { p_order: id }), '已收回懸賞')) after(id); return; }
+      if (op === 'refund') return OrderUI.refund(id);
       if (r === 'accountant') return;
       if (op === 'edit') return Admin.edit(id);
       if (op === 'resolve') return OrderUI.resolve(id);
       if (op === 'delete') return OrderUI.remove(id);
-      if (op === 'refund') return OrderUI.refund(id);
     }
   },
 
@@ -157,11 +157,12 @@ const OrderUI = {
     });
   },
 
-  /* 只是決定要不要顯示按鈕；誰能退由資料庫決定（只有老闆） */
+  /* 只是決定要不要顯示按鈕；誰能退由資料庫決定（老闆；老闆打開 cs_refund 後客服也行） */
+  canRefund: o => OrderUI.refundable(o) && (roleNow() === 'boss' || (roleNow() === 'cs' && rule('cs_refund') && (o.status !== '已結單' || rule('cs_cancel_closed')))),
   refundable: o => o.status !== '已取消' && (['已回報', '已收款'].includes(o.payStatus) || o.received > 0 || (o.wallet && !o.walletRefunded)),
   async refund(id) {
     const o = Orders.get(id);
-    if (roleNow() !== 'boss' || !o || !OrderUI.refundable(o)) return;
+    if (!o || !OrderUI.canRefund(o)) return;
     let paid;
     try { paid = (await rpc('refund_preview', { p_order: id })).paid; } catch (e) { return UI.toast(errText(e), 'bad'); }
     const tips = sumOf(o.tips.filter(t => t.status === '已收款'), 'amount');
@@ -225,17 +226,17 @@ const OrderUI = {
     UI.modal({
       title: '回報打完了',
       body: `<div class="stack">${ruleBox(o.rules)}${confirmRequired() ? '' : `<p class="small auto-note" style="margin:0">送出後訂單會直接結單，不需顧客確認。${Relay.missing(o) ? '這張是接力單，還有人沒填「打了多少」，請先填好再送出。' : ''}</p>`}<label class="f">實際局數／時數 *<input id="dn-actual" maxlength="30" value="${esc(`${o.qty} ${o.unit}`)}"></label>
-        <label class="f">實際撤離金額／保底數字（選填）<input id="dn-value" maxlength="40" placeholder="例如：750W"></label>
-        <label class="f">大紅數（選填）<input id="dn-red" type="number" min="0" max="999" step="1"></label>
-        <label class="f">備註<textarea id="dn-note" maxlength="200" placeholder="例如：出了一紅，老闆很開心"></textarea></label>
-        <label class="f">結算畫面截圖（必填，1–3 張）<input type="file" accept="image/*" multiple id="dn-file"></label><div class="picked"></div><p class="err" id="dn-err" role="alert"></p></div>`,
+        <label class="f">${TH('report.valueLabel')}（選填）<input id="dn-value" maxlength="40" placeholder="${TH('report.valuePh')}"></label>
+        <label class="f">${TH('report.redLabel')}（選填）<input id="dn-red" type="number" min="0" max="999" step="1"></label>
+        <label class="f">備註<textarea id="dn-note" maxlength="200" placeholder="${TH('report.notePh')}"></textarea></label>
+        <label class="f">結算畫面截圖（${rule('report_shot_required') ? '必填，1–3 張' : '選填，最多 3 張'}）<input type="file" accept="image/*" multiple id="dn-file"></label><div class="picked"></div><p class="err" id="dn-err" role="alert"></p></div>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="dn-ok">送出回報</button>',
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#dn-ok', m).addEventListener('click', async () => {
           const actual = $('#dn-actual', m).value.trim();
           if (!actual) { $('#dn-err', m).textContent = '請填實際局數或時數'; return; }
-          if (!images.length) { $('#dn-err', m).textContent = '請至少上傳 1 張結算畫面截圖'; return; }
+          if (rule('report_shot_required') && !images.length) { $('#dn-err', m).textContent = '請至少上傳 1 張結算畫面截圖'; return; }
           const result = {}, value = $('#dn-value', m).value.trim(), red = $('#dn-red', m).value;
           if (value) result.actual_value = value;
           if (red !== '') result.big_red = Math.max(0, Math.round(+red));
@@ -302,10 +303,10 @@ const OrderUI = {
     tip = tip && feat('tips') && names.length > 0 && methods.length > 0;
     if (!review && !tip) return;
     const duo = names.length >= 2;
-    const reviewHTML = review ? `<p class="invite pl" style="margin:0">${TH('rating.invite')}</p><h4 style="margin:0">陪陪評分表（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
+    const reviewHTML = review ? `<p class="invite pl" style="margin:0">${TH('rating.invite')}</p><h4 style="margin:0">${TH('rating.title')}（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
     const tipHTML = tip ? `<div class="tipbox stack"><div><b>給小費（全額給打手，不抽成）</b></div>
       ${duo ? `<div class="chips" style="margin:0"><button class="chip on" data-mode="even">${names.length === 2 ? '兩位平分' : '大家平分'}</button><button class="chip" data-mode="each">各自金額</button></div>` : ''}
-      <div id="tp-even"><div class="chips" style="margin:0">${[[0, '不給'], [50, '$50'], [100, '$100'], [200, '$200'], [-1, '自訂']].map(([v, t], i) => `<button class="chip${i ? '' : ' on'}" data-amt="${v}">${t}</button>`).join('')}</div><label class="f" id="tp-custom-wrap" hidden>自訂金額<input type="number" min="1" id="tp-custom"></label></div>
+      <div id="tp-even"><div class="chips" style="margin:0">${[[0, '不給'], ...rule('tip_choices').map(v => [v, money(v)]), [-1, '自訂']].map(([v, t], i) => `<button class="chip${i ? '' : ' on'}" data-amt="${v}">${t}</button>`).join('')}</div><label class="f" id="tp-custom-wrap" hidden>自訂金額<input type="number" min="1" id="tp-custom"></label></div>
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>

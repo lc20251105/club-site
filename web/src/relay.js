@@ -39,7 +39,7 @@ const Relay = (() => {
 
   function slotHTML(o, slot, idx) {
     const r = roleNow(), manage = r === 'boss' || r === 'cs';
-    const addable = feat('relay') && manage && slot.playerId && OPEN.includes(o.status) && slot.relay.length < 4;
+    const addable = feat('relay') && manage && slot.playerId && OPEN.includes(o.status) && slot.relay.length < rule('relay_max');
     if (!slot.relay.length) {
       return addable ? `<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-op="relay-add" data-slot="${idx}">加入接手打手${o.teamSize === 2 ? `（位置 ${idx + 1}）` : ''}</button></div>` : '';
     }
@@ -47,7 +47,7 @@ const Relay = (() => {
     if (r === 'player' && !mine) return '';
     const warn = warning(slot), editable = slot.relay.some(m => canEdit(o, m));
     const rows = slot.relay.map((m, k) => `<div class="relay-row" data-member="${esc(m.playerId)}"><div class="row between"><b>${esc(Orders.pname(m.playerId))}</b><span class="small muted">${k ? '接手' : '原打手'}${m.note && r !== 'player' ? `・${esc(m.note)}` : ''}</span></div>
-      <label class="f">打了多少（萬）<input type="number" min="0" step="0.01" inputmode="decimal" data-contrib="${esc(m.playerId)}" data-old="${m.contribution == null ? '' : esc(fmtNum(m.contribution))}" value="${m.contribution == null ? '' : esc(fmtNum(m.contribution))}"${canEdit(o, m) ? '' : ' disabled'} placeholder="未填"></label>
+      <label class="f">打了多少（${TH('unit.contrib')}）<input type="number" min="0" step="0.01" inputmode="decimal" data-contrib="${esc(m.playerId)}" data-old="${m.contribution == null ? '' : esc(fmtNum(m.contribution))}" value="${m.contribution == null ? '' : esc(fmtNum(m.contribution))}"${canEdit(o, m) ? '' : ' disabled'} placeholder="未填"></label>
       <div class="small muted" data-est></div></div>`).join('');
     const money_ = seesMoney() ? `<div class="small">${slot.relay.map(m => `<div class="kv relay-money"><span>${esc(Orders.pname(m.playerId))}・抽 ${esc(m.commissionPct)}%</span><b>${m.got ? `分到 ${money(m.got)}・分潤 ${money(m.playerShare)}` : '待收款'}</b></div>`).join('')}</div>` : '';
     return `<div class="relay" data-relay="${idx}"><h4 class="sec">接力分配${o.teamSize === 2 ? `・位置 ${idx + 1}` : ''}</h4>

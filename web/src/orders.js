@@ -1,6 +1,8 @@
 /* 訂單的「顯示用」判斷。金額、抽成、接單資格一律由資料庫決定，這裡只幫畫面挑選項。 */
 const STATUSES = ['待確認', '已排定', '進行中', '待顧客確認', '已結單', '有爭議', '已取消'];
 const PAY_STATES = ['未付款', '已回報', '已收款', '已退款'];
+/* 狀態的顯示名稱（老闆可改）；資料庫裡的值不變 */
+const statusName = s => T(`status.${s}`);
 const sumOf = (arr, f) => arr.reduce((n, x) => n + (typeof f === 'function' ? f(x) : x[f]), 0);
 
 const Orders = (() => {
@@ -42,11 +44,13 @@ const Orders = (() => {
   /* 公開的已訂時段（不含任何顧客資料）；還沒查到時回傳 undefined */
   const busy = date => Store.query(`busy:${date}`, () => rpc('busy_hours', { p_club: Store.settings().clubId, p_date: date }));
   const busyHit = (rows, pid, from, to) => rows.some(b => b.player_id === pid && from < b.to_hour && b.from_hour < to);
-  /* ok / past / off / full / short / wait */
+  /* ok / past / soon / off / full / short / wait */
   function slotState(pid, date, h, dur = 1) {
     const at = parseYmd(date);
     at.setHours(Math.floor(h), (h % 1) * 60);
     if (at <= nowTpe()) return 'past';
+    /* 本店要求提前幾分鐘（只限顧客自己下單） */
+    if (APP === 'site' && at - nowTpe() < rule('min_lead_minutes') * 60e3) return 'soon';
     if (!pid) return 'ok';
     const rows = busy(date);
     if (!rows) return 'wait';
@@ -62,7 +66,7 @@ const Orders = (() => {
     const list = pids.filter(Boolean);
     if (!list.length) return slotState('', date, h, dur);
     const states = list.map(p => slotState(p, date, h, dur));
-    return ['past', 'wait', 'off', 'full', 'short'].find(s => states.includes(s)) || 'ok';
+    return ['past', 'soon', 'wait', 'off', 'full', 'short'].find(s => states.includes(s)) || 'ok';
   }
   /* 員工看得到全部訂單，可直接比對撞單 */
   const clash = (o, pid) => all().some(x => x.id !== o.id && x.date === o.date && x.status !== '已取消' && busyIn(x, pid) && o.startHour < x.startHour + x.reservedHours && x.startHour < o.startHour + o.reservedHours);

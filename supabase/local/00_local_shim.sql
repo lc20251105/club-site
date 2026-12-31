@@ -7,7 +7,23 @@ create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text unique,              -- 正式版登入帳號：<電話>@phone.invalid
   encrypted_password text,
-  phone text unique
+  phone text unique,
+  raw_user_meta_data jsonb not null default '{}',
+  email_change text default '',
+  email_change_token_new text default '',
+  email_change_token_current text default '',
+  updated_at timestamptz default now()
+);
+-- 正式版 GoTrue 另外存的登入身分（email 是由 identity_data 產生的欄位）；只模擬用得到的欄位
+create table auth.identities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users on delete cascade,
+  provider text not null,
+  provider_id text not null,
+  identity_data jsonb not null,
+  email text generated always as (lower(identity_data ->> 'email')) stored,
+  updated_at timestamptz default now(),
+  unique (provider_id, provider)
 );
 create function auth.uid() returns uuid language sql stable as
 $$ select nullif(nullif(current_setting('request.jwt.claims', true), '')::json ->> 'sub', '')::uuid $$;

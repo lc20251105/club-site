@@ -48,7 +48,7 @@ UI.actions.plan = btn => {
           $$('[data-sub]', m).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-checked', String(x === r)); });
           draw();
         }
-        if (qq) { sel.qty = Math.min(8, Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
+        if (qq) { sel.qty = Math.min(rule('qty_max_customer'), Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
       });
       m.addEventListener('change', e => {
         if (!e.target.matches('[data-addon]')) return;
@@ -151,12 +151,12 @@ function stepPlayer() {
   <p class="small muted">${hourly ? HOURLY_NOTE : sb.freeDesignate ? '這個子方案可免費指定打手。' : '指定打手會加收該打手的指定費；交給客服安排免指定費。'}</p>
   ${s.teamSize === 2 ? `<div class="positions">${[0, 1].map(i => `<button class="pos${s.pos === i ? ' on' : ''}" data-act="bpos" data-i="${i}" aria-pressed="${s.pos === i}"><span class="small">位置 ${i + 1}</span><b>${s.players[i] ? esc(Orders.pname(s.players[i])) : '客服安排'}</b></button>`).join('')}</div><p class="small muted">點上面切換位置，再從下面挑人。兩個位置不能選同一位。</p>` : ''}
   <div class="picks">${card('', `<span class="ava sm">${brandMark()}</span>`, '不指定，由客服安排', '最快排到人', hourly ? `<span class="right rate">${money(sb.price)}／時</span>` : '<span class="right small muted">免指定費</span>')}
-  ${activePlayers().map(x => card(x.id, `<span class="ava sm">${avatarSVG(x)}</span>`, esc(x.name), `${x.score && feat('ratings') ? `★ ${x.score.overall.toFixed(1)}・` : ''}${esc(x.cat)}・${esc(x.cls)}`, hourly ? `<span class="right rate">${money(x.hourlyRate)}／時</span>` : sb.freeDesignate ? '<span class="right small muted">免指定費</span>' : `<span class="right rate small">指定費<br>+${money(x.designateFee)}</span>`)).join('')}</div>`;
+  ${activePlayers().map(x => card(x.id, `<span class="ava sm">${avatarSVG(x)}</span>`, esc(x.name), `${x.score && feat('ratings') ? `★ ${x.score.overall.toFixed(1)}・` : ''}${esc(x.cat)}・${esc(x.cls)}`, hourly ? `<span class="right rate">${money(x.hourlyRate)}／時</span>` : sb.freeDesignate ? '<span class="right small muted">免指定費</span>' : x.designateFee > 0 ? `<span class="right rate small">指定費<br>+${money(x.designateFee)}</span>` : '')).join('')}</div>`;
 }
 function stepTime() {
   const s = Booking.s, dur = Booking.reserved(), team = Booking.team().filter(Boolean);
-  const days = Array.from({ length: 7 }, (_, i) => { const d = nowTpe(); d.setDate(d.getDate() + i); return d; });
-  const label = { ok: '可預約', past: '已過', off: '沒上班', full: '已滿', short: '時間不足', wait: '查詢中' };
+  const days = Array.from({ length: rule('booking_days') || 7 }, (_, i) => { const d = nowTpe(); d.setDate(d.getDate() + i); return d; });
+  const label = { ok: '可預約', past: '已過', soon: '來不及', off: '沒上班', full: '已滿', short: '時間不足', wait: '查詢中' };
   return `<h3>3. 選日期與時間 <span class="tag cream">必填</span></h3>
   <div class="days">${days.map((d, i) => `<button class="day${ymd(d) === s.date ? ' on' : ''}" data-act="bdate" data-v="${ymd(d)}">${i ? `週${WEEK[d.getDay()]}` : '今天'}<b>${d.getDate()}</b><span class="small">${d.getMonth() + 1}月</span></button>`).join('')}</div>
   <p class="small muted">${team.length ? `${team.map(id => esc(Orders.pname(id))).join('、')} ${team.length > 1 ? '兩位都有空' : ''}的可預約時段（本單需連續 ${dur} 小時）` : '客服安排：營業時段內都可以選'}，凌晨時段算在前一天的營業日。</p>
@@ -215,14 +215,14 @@ UI.pages.booking = el => {
   <div class="book"><div class="card">${body}
     <p class="err" id="berr" role="alert">${esc(s.error)}</p>
     <div class="row between" style="margin-top:14px">${s.step > 1 ? '<button class="btn soft" data-act="bprev">上一步</button>' : '<span></span>'}
-    ${s.step < 4 ? `<button class="btn" data-act="bnext" id="bnext"${blocked ? ' disabled' : ''}>下一步</button>` : Store.me ? `<button class="btn" data-act="bsubmit" id="bsubmit"${blocked ? ' disabled' : ''}>送出預約</button>` : '<span></span>'}</div></div>${summaryHTML()}</div>`;
+    ${s.step < 4 ? `<button class="btn" data-act="bnext" id="bnext"${blocked ? ' disabled' : ''}>下一步</button>` : Store.me ? `<button class="btn" data-act="bsubmit" id="bsubmit"${blocked ? ' disabled' : ''}>${TH('btn.book')}</button>` : '<span></span>'}</div></div>${summaryHTML()}</div>`;
   s.error = '';
 };
 const bUpdate = fn => { fn(Booking.s); UI.refresh(); };
 const bGo = n => { Booking.s.step = n; UI.render(); window.scrollTo(0, 0); };
 UI.actions.bplan = b => bUpdate(s => { if (s.planId !== b.dataset.id) { s.planId = b.dataset.id; s.sub = 0; s.qty = 1; s.addons = []; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; } });
 UI.actions.bsub = b => bUpdate(s => { s.sub = +b.dataset.i; s.qty = 1; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; });
-UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(8, Math.max(1, s.qty + +b.dataset.d)); });
+UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(rule('qty_max_customer'), Math.max(1, s.qty + +b.dataset.d)); });
 UI.changes.baddon = b => bUpdate(s => { s.addons = s.addons.filter(x => x !== b.value); if (b.checked) s.addons.push(b.value); });
 UI.actions.bteam = b => bUpdate(s => { s.teamSize = +b.dataset.n; s.pos = 0; s.hour = null; });
 UI.actions.bpos = b => bUpdate(s => { s.pos = +b.dataset.i; });

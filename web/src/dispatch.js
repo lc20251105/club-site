@@ -93,7 +93,7 @@ function playerHallCard(h) {
   else if (h.mine) acts = `<span class="small muted">你已接下，等隊友</span>${b('op-quit', '退單', 'danger')}`;
   else if (free <= 0) acts = '<span class="small muted">位置已滿或邀請中</span>';
   else if (h.blocked) acts = `<button class="btn sm" disabled>${esc(h.blocked)}</button>`;
-  else if (h.team_size === 1) acts = b('claim', '我來接');
+  else if (h.team_size === 1) acts = b('claim', TH('btn.claim'));
   else if (free === 2) acts = b('claim', '我先接，等隊友') + b('claim-mate', '帶隊友一起接', 'ghost') + (h.solo ? b('claim-solo', `我單獨接整單（可拿 ${money(h.solo_take_home)}）`, 'cream') : '');
   else acts = b('claim', '我來補位');
   const when = startText({ date: h.play_date, start: hourLabel(h.start_hour) });

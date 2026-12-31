@@ -157,6 +157,8 @@ const Wallet = (() => {
     return { c: list.find(r => r.customer_id === id), orders, txns };
   };
   const canEditCustomer = () => role() === 'boss' || role() === 'cs';
+  /* 只有老闆、只有註冊過帳號的純顧客。對方是不是別家的員工由資料庫擋 */
+  const canChangePhone = c => role() === 'boss' && !!c.user_id && !Store.list('accounts').some(a => a.user_id === c.user_id && a.roles.some(r => r !== 'customer'));
   async function detail(id) {
     if (!can('customers')) return;
     let d;
@@ -166,7 +168,7 @@ const Wallet = (() => {
     const staff = seesMoney();
     UI.modal({
       title: `顧客・${c.nick || '（未命名）'}`, wide: true,
-      body: `<div id="cust-detail"><div class="kv"><span>手機</span><b>${esc(c.phone ? fmtPhone(c.phone) : '—')}</b></div><div class="kv"><span>遊戲 ID</span><b>${esc(c.game_id || '—')}</b></div>
+      body: `<div id="cust-detail"><div class="kv"><span>手機</span><b><span id="cd-phone">${esc(c.phone ? fmtPhone(c.phone) : '—')}</span>${canChangePhone(c) ? ' <button class="btn sm soft" data-w="phone">更換手機號碼</button>' : ''}</b></div><div class="kv"><span>遊戲 ID</span><b>${esc(c.game_id || '—')}</b></div>
         <div class="kv"><span>累計消費（${c.order_count} 單）</span><b id="cd-spent">${money(c.spent)}</b></div><div class="kv"><span>小費合計</span><b id="cd-tips">${money(c.tips)}</b></div>
         <div class="kv"><span>儲值餘額（本金／贈送金）</span><b id="cd-balance">${money(c.principal + c.bonus)}（${money(c.principal)}／${money(c.bonus)}）</b></div>
         <div class="kv"><span>有效期限</span><b id="cd-expiry">${c.expired ? `${expiredBadge} ${lastDay(c.expires_at).replace(/-/g, '/')}` : expiryText(c.expires_at)}</b></div>
@@ -196,6 +198,7 @@ const Wallet = (() => {
       return;
     }
     if (op === 'edit') return editCustomer(c);
+    if (op === 'phone') return changePhone(c);
     if (!seesMoney()) return;
     const num = (i, label, v = '', min = ' min="0"') => `<label class="f">${label}<input type="number" step="1"${min} id="${i}" value="${v}"></label>`;
     const val = (m, i) => Math.round(Number($(`#${i}`, m).value) || 0);
@@ -224,6 +227,19 @@ const Wallet = (() => {
       form('調整餘額', `<p class="small muted" style="margin:0">填正數增加、負數減少。</p>${num('wf-principal', '本金', 0, '')}${num('wf-bonus', '贈送金', 0, '')}<label class="f">原因 *<input id="wf-note" maxlength="200"></label>`, '調整', m =>
         run(m, () => rpc('wallet_adjust', { p_club: cid, p_customer: id, p_principal: val(m, 'wf-principal'), p_bonus: val(m, 'wf-bonus'), p_note: $('#wf-note', m).value }), '已調整'));
     }
+  }
+
+  function changePhone(c) {
+    if (!canChangePhone(c)) return;
+    const field = (i, label) => `<label class="f">${label}<input type="text" inputmode="numeric" id="${i}" name="${i}" maxlength="16" placeholder="09xx-xxx-xxx" autocomplete="off"></label>`;
+    form('更換手機號碼', `<p class="small" style="margin:0"><b>這位顧客在本系統的所有俱樂部都會改用新號碼登入，密碼不變</b></p><p class="small muted" style="margin:0">送出前請先確認對方是本人。目前號碼：${esc(c.phone ? fmtPhone(c.phone) : '—')}</p>${field('cp-new', '新手機號碼')}${field('cp-again', '再輸入一次新手機號碼')}`, '確認更換', m => {
+      const err = t => { $('#wf-err', m).textContent = t; };
+      const phone = $('#cp-new', m).value, again = $('#cp-again', m).value;
+      if (!validPhone(phone)) return err('請輸入 09 開頭的 10 碼手機號碼');
+      if (normPhone(phone) !== normPhone(again)) return err('兩次輸入的號碼不一樣');
+      err('');
+      act(() => rpc('change_account_phone', { p_club: clubId(), p_user: c.user_id, p_new_phone: normPhone(phone) }), '已更換，請通知顧客改用新號碼登入', $('#wf-err', m)).then(ok => ok && reopen(c.customer_id));
+    });
   }
 
   function editCustomer(c) {

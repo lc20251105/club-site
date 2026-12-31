@@ -2,7 +2,7 @@
 const PAY_BADGE = { 未付款: 'bad', 已回報: 'warn', 已收款: 'ok', 已退款: 'dim' };
 const ORDER_BADGE = { 待確認: 'warn', 已排定: 'info', 進行中: 'info', 待顧客確認: 'warn', 已結單: 'ok', 有爭議: 'bad', 已取消: 'dim', 搶單中: 'bad' };
 const statusBadge = o => (Orders.isBounty(o) ? badge('搶單中', ORDER_BADGE) : badge(o.status, ORDER_BADGE));
-const badge = (v, map) => `<span class="badge ${map[v] || 'dim'}">${esc(v)}</span>`;
+const badge = (v, map) => `<span class="badge ${map[v] || 'dim'}">${esc(map === ORDER_BADGE ? statusName(v) : v)}</span>`;
 const activePlans = () => Store.list('plans').filter(p => p.on && p.subs.length).sort((a, b) => a.sort - b.sort);
 const activePlayers = () => Store.list('players').filter(p => p.on);
 const playerName = id => (id ? Orders.pname(id) : '客服安排');
@@ -14,8 +14,13 @@ const longBadge = isLong => (isLong ? '<span class="badge warn long">長單</spa
 const LONG_NOTE = '此單時間較長，可分次進行，實際時段由客服與你約定';
 /* 員工看的時數：長單另外寫只先保留幾小時 */
 const staffDur = o => `${durText(o.hours, o.hoursMin)}${o.isLong ? `（先保留 ${o.reservedHours} 小時）` : ''}`;
-const rateTag = p => `<span class="rate">${money(p.hourlyRate)}／小時</span>`;
-const feeTag = p => `<span class="rate">指定費 +${money(p.designateFee)}</span>`;
+const rateTag = p => `<span class="pill">${money(p.hourlyRate)}／小時</span>`;
+const feeTag = p => `<span class="pill">指定費 +${money(p.designateFee)}</span>`;
+/* 指定費是 0 或俱樂部沒開指定功能，就整個不顯示 */
+const showFee = p => feat('designate') && p.designateFee > 0;
+/* 空的欄位不要留下「擅長：」這種只有標題的行 */
+const filled = list => (list || []).filter(v => String(v == null ? '' : v).trim());
+const tagList = list => filled(list).map(t => `<span class="tag">${esc(t)}</span>`).join('');
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
 /* 指定費明細列（訂單） */
 const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(Orders.slotMembers(s)[0]))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
@@ -27,7 +32,7 @@ const reportOn = () => Store.settings().reportOn;
 /* 「結單要顧客確認」：關閉時打手回報就結單 */
 const confirmRequired = () => Store.settings().confirmRequired;
 /* 只是決定要不要顯示按鈕；能不能回報由資料庫決定（結單後 72 小時內） */
-const canReportIssue = o => !confirmRequired() && o.status === '已結單' && !!o.closedIso && Date.now() - Date.parse(o.closedIso) < 72 * 3600e3;
+const canReportIssue = o => !confirmRequired() && o.status === '已結單' && !!o.closedIso && Date.now() - Date.parse(o.closedIso) < rule('issue_hours') * 3600e3;
 const rateInvite = o => (!confirmRequired() && o.report && toRate(o).length ? '<p class="small rate-invite" style="margin:10px 0 0"><b>打手已回報完成，歡迎留下評分</b>（選填）</p>' : '');
 const sendSlip = key => `<p class="small pl send-slip" style="margin:10px 0 0">${TH(key, { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p>`;
 const owes = o => o.payStatus === '未付款' && o.status !== '已取消';
@@ -35,7 +40,10 @@ const owes = o => o.payStatus === '未付款' && o.status !== '已取消';
 const paidLock = o => o.payStatus !== '未付款' || o.wallet || o.moneyReceived;
 const paidNote = o => (paidLock(o) && ['待確認', '已排定'].includes(o.status)
   ? `<div class="paid-note" style="margin-top:10px"><p class="small" style="margin:0 0 6px">已付款的訂單如需取消請聯絡客服</p>${lineLink(`訂單 ${o.no}，想取消訂單`, '開啟官方 LINE', 'btn sm soft') || (Store.settings().lineId ? `<button class="btn sm soft" data-act="copy" data-text="${esc(Store.settings().lineId)}">複製 LINE ID</button>` : '')}</div>` : '');
-const canSelfCancel = o => feat('self_cancel') && o.status === '待確認' && !paidLock(o);
+/* 離開始太近（本店設定的時數內）就要找客服；能不能取消仍由資料庫決定 */
+const tooLate = o => rule('self_cancel_hours') > 0 && Orders.startsAt(o) - nowTpe() < rule('self_cancel_hours') * 3600e3;
+const lateNote = o => (feat('self_cancel') && o.status === '待確認' && !paidLock(o) && tooLate(o) ? `<p class="small late-note" style="margin:10px 0 0">開始前 ${esc(rule('self_cancel_hours'))} 小時內要取消請聯絡客服。</p>` : '');
+const canSelfCancel = o => feat('self_cancel') && o.status === '待確認' && !paidLock(o) && !tooLate(o);
 /* 開啟官方 LINE 時幫顧客預先打好的字 */
 const slipText = o => `訂單 ${o.no}，應付 ${money(o.due)}，已匯款，附上明細`;
 /* 顧客看的付款狀態：關閉回報時，「已收款」寫成「已付款」 */
@@ -61,18 +69,17 @@ const planCard = (p, i) => `<article class="card stripe lift plan-card" style="-
 
 const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">
   <div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><h3>${esc(p.name)}</h3>
-  <div>${starText(p)} <span class="small muted">${esc(p.age)} 歲・${esc(p.cls)}</span></div>
+  <div>${starText(p)} <span class="small muted">${esc(filled([p.age && `${p.age} 歲`, p.cls]).join('・'))}</span></div>
   <div class="small"><span class="dot${onToday(p) ? '' : ' off'}"></span>${onToday(p) ? '今天有上班' : '今天休假'}</div></div></div>
-  <div>${rateTag(p)} <span class="small muted">計時單</span></div>
-  ${feat('designate') ? `<div class="small">${feeTag(p)}</div>` : ''}
-  <div class="tags"><span class="tag green">${esc(p.cat)}</span>${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
-  <p class="small clamp" style="margin:0">${esc(p.bio)}</p>
-  <div class="small muted">擅長：${p.roles.map(esc).join('、')}</div></article>`;
+  <div class="pills"><span class="pill-pair">${rateTag(p)}<span class="small muted">計時單</span></span>${showFee(p) ? feeTag(p) : ''}</div>
+  <div class="tags">${p.cat ? `<span class="tag green">${esc(p.cat)}</span>` : ''}${tagList(p.tags)}</div>
+  ${p.bio && p.bio.trim() ? `<p class="small clamp" style="margin:0">${esc(p.bio)}</p>` : ''}
+  ${filled(p.roles).length ? `<div class="small muted skills">擅長：${filled(p.roles).map(esc).join('、')}</div>` : ''}</article>`;
 
 /* 陪陪評分表的四個項目 */
-const SCORES = [['skill', '技術評價'], ['voice', '聲音評價'], ['emotion', '情緒價值'], ['overall', '總滿意度']];
+const scoreItems = () => ['skill', 'voice', 'emotion', 'overall'].map(k => [k, T(`rating.${k}`)]);
 const starText = p => (!feat('ratings') ? '' : p.score ? `<span class="star">★ ${p.score.overall.toFixed(1)}</span> <span class="small muted">（${p.score.count}）</span>` : '<span class="small muted">尚無評分</span>');
-const scoreRows = sc => SCORES.map(([k, label]) => `<div class="kv" data-score-row="${k}"><span>${label}</span><b>${sc[k].toFixed(1)}</b></div>`).join('') + `<div class="kv total"><span>四項平均</span><b data-score-row="average">${sc.average.toFixed(1)}</b></div>`;
+const scoreRows = sc => scoreItems().map(([k, label]) => `<div class="kv" data-score-row="${k}"><span>${esc(label)}</span><b>${sc[k].toFixed(1)}</b></div>`).join('') + `<div class="kv total"><span>四項平均</span><b data-score-row="average">${sc.average.toFixed(1)}</b></div>`;
 const ratedPlayers = () => (!feat('ratings') ? [] : activePlayers()).filter(p => p.score).sort((a, b) => b.score.overall - a.score.overall || b.score.count - a.score.count);
 const scoreCard = p => `<article class="card stripe score-card" style="--stripe:#e2a93f" data-score="${esc(p.id)}"><div class="row between"><b>${esc(p.name)}</b><span class="small muted">${p.score.count} 份評分</span></div>${scoreRows(p.score)}</article>`;
 
@@ -158,9 +165,10 @@ UI.actions.player = btn => {
   UI.modal({
     title: `打手介紹：${p.name}`,
     body: `<div class="center"><div class="ava lg" style="margin:0 auto 10px">${avatarSVG(p)}</div>
-      <div>${starText(p)} ${esc(p.age)} 歲・${esc(p.cat)}・${esc(p.cls)}</div><div>計時單 ${rateTag(p)}</div>${feat('designate') ? `<div>${feeTag(p)} <span class="small muted">（一般方案指定時加收）</span></div>` : ''}
-      <div class="tags" style="justify-content:center;margin:8px 0">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>
-      <p>${esc(p.bio)}</p><p class="small muted">擅長角色：${p.roles.map(esc).join('、')}</p>
+      <div>${starText(p)} ${esc(filled([p.age && `${p.age} 歲`, p.cat, p.cls]).join('・'))}</div>
+      <div class="pills center"><span class="pill-pair"><span class="small muted">計時單</span>${rateTag(p)}</span>${showFee(p) ? `<span class="pill-pair">${feeTag(p)}<span class="small muted">（一般方案指定時加收）</span></span>` : ''}</div>
+      <div class="tags" style="justify-content:center;margin:8px 0">${tagList(p.tags)}</div></div>
+      ${p.bio && p.bio.trim() ? `<p>${esc(p.bio)}</p>` : ''}${filled(p.roles).length ? `<p class="small muted">擅長角色：${filled(p.roles).map(esc).join('、')}</p>` : ''}
       <h4>本週可上班時段</h4>${week.map((d, i) => { const sh = p.shifts[parseYmd(d).getDay()]; return `<div class="kv"><span>${i ? esc(fmtDate(d)) : '今天'}</span><b>${sh ? `${esc(sh.s)} – ${esc(sh.e)}` : '<span class="muted">休假</span>'}</b></div>`; }).join('')}
       ${feat('ratings') ? `<h4 style="margin-top:18px">顧客評分（${p.score ? p.score.count : 0} 份）</h4><div id="pl-score">${p.score ? scoreRows(p.score) : '<p class="muted">還沒有評分，當第一個吧！</p>'}</div>` : ''}`,
     foot: feat('designate') ? `<button class="btn block" data-book>指定此打手下單</button>` : '',
