@@ -1049,7 +1049,7 @@ test('R5 時段與取消規則、客服代客下單、LINE 來客要由客服合
   await rejects(order(A, { qty: 9 }), /數量/);
   const paid = await order(A, { players: ['p7'] });
   await rpc(A.acct, 'confirm_payment', paid.id);
-  await rejects(rpc(A.c1, 'cancel_order', paid.id), /不能取消/);
+  await rejects(rpc(A.c1, 'cancel_order', paid.id), /已付款的訂單不能自行取消/);
   await rpc(A.cs, 'cancel_order', paid.id);
   const manual = await rpc(A.cs, 'create_order', A.id, { ...input(A, { date: await freshDay(), players: ['p1'] }), customer_nick: 'LINE老客', customer_phone: '0911-222-333', due_override: 500 });
   const m = await O(manual.id);
@@ -1587,10 +1587,11 @@ test('14e 取消與退款：原拆分退回，任何路徑都只退一次；退�
   const A = F.A, u = await member(A, 'customer', '儲值五');
   await topup(A, u, 500, 500);
   const refunds = async id => (await su("select principal_delta p, bonus_delta b from wallet_txns where order_id = $1 and type = 'refund_to_wallet'", [id]));
-  /* 顧客自己取消 */
+  /* 取消：儲值付款的單顧客不能自己取消，由客服取消 */
   let o = await walletOrder(A, { by: u });
   assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 400 });
-  await rpc(u, 'cancel_order', o.id);
+  await rejects(rpc(u, 'cancel_order', o.id), /已付款的訂單不能自行取消/);
+  await rpc(A.cs, 'cancel_order', o.id);
   assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
   assert.deepEqual(await refunds(o.id), [{ p: 500, b: 100 }]);
   await rejects(rpc(A.cs, 'cancel_order', o.id), /已經取消/);
@@ -2371,7 +2372,7 @@ test('23d 限時特價：expected_total 不符就不成立；雙護分攤；儲�
   const w = await order(A, { sub, by: u, extra: { pay_with_wallet: true, expected_total: 401 } });
   assert.deepEqual(await wallet(A, u), { principal: 599, bonus: 0 });
   assert.equal((await O(w.id)).received, 401);
-  await rpc(u, 'cancel_order', w.id);
+  await rpc(A.cs, 'cancel_order', w.id);
   assert.deepEqual(await wallet(A, u), { principal: 1000, bonus: 0 });
   await ledgerConsistent();
   /* 代客下單：照樣用特價；員工自己改了應收就不算用特價 */
@@ -2817,6 +2818,107 @@ test('28k 雙人單關閉：顧客與代客下單都不能開雙人；單人照�
   await order(D, { team: 2 });
   await setF(C, 'duo', true);
   await order(C, { team: 2 });
+});
+
+/* ---------- 29 已付款不能自行取消、老闆退款並取消 ---------- */
+const PAID_MSG = /已付款的訂單不能自行取消，請聯絡客服/;
+const notes = async (C, uid, id) => (await su("select text from notifications where user_id = $1 and order_id = $2 order by id", [uid, id])).map(r => r.text);
+const refundEvents = async id => su('select actor, text from order_events where order_id = $1 order by id', [id]);
+const revenue = async C => (await rpc(C.owner, 'revenue_summary', C.id, await month()));
+
+test('29a 顧客只能取消完全沒付款的單；已回報、已收款、儲值、部分收款都擋；客服老闆照舊', async () => {
+  const [C] = await pair('paidcancel');
+  const unpaid = await order(C);
+  await rpc(C.c1, 'cancel_order', unpaid.id);
+  const reported = await order(C);
+  await rpc(C.c1, 'report_payment', reported.id, '12345', []);
+  const confirmed = await order(C);
+  await rpc(C.acct, 'confirm_payment', confirmed.id);
+  const assigned = await order(C, { players: ['p1'] });
+  await rpc(C.acct, 'confirm_payment', assigned.id);
+  await topup(C, C.c1, 2000, 0);
+  const byWallet = await walletOrder(C);
+  const partial = await order(C);
+  await rpc(C.acct, 'update_order_finance', partial.id, { received: 100 });
+  assert.equal((await O(partial.id)).pay_status, '未付款');
+  assert.equal((await as(C.c1, 'select money_received from order_bills where order_id = $1', [partial.id]))[0].money_received, true, '顧客看得到有收款');
+  for (const [o, what] of [[reported, '已回報'], [confirmed, '已收款'], [assigned, '已排定'], [byWallet, '儲值'], [partial, '部分收款']]) {
+    await rejects(rpc(C.c1, 'cancel_order', o.id), PAID_MSG, what);
+    assert.notEqual((await O(o.id)).status, '已取消', what);
+  }
+  await rpc(C.acct, 'update_order_finance', partial.id, { received: 0 });
+  await rpc(C.c1, 'cancel_order', partial.id);
+  await rpc(C.cs, 'cancel_order', reported.id);
+  await rpc(C.cs, 'cancel_order', confirmed.id);
+  await rpc(C.owner, 'cancel_order', assigned.id);
+  await rpc(C.owner, 'cancel_order', byWallet.id);
+});
+
+test('29b 退款並取消只限該店老闆；沒收款、已取消、原因過長都擋；匯款單取消＋已退款、營收歸零、有事件與通知', async () => {
+  const [C, D] = await pair('refund');
+  const o = await order(C, { players: ['p1'] });
+  await rpc(C.acct, 'confirm_payment', o.id);
+  assert.equal((await revenue(C)).revenue, 750);
+  for (const [uid, who] of [[C.cs, '客服'], [C.acct, '會計'], [C.p1u, '打手'], [C.c1, '顧客'], [D.owner, '別家老闆']]) {
+    await rejects(rpc(uid, 'refund_and_cancel', o.id, ''), DENIED, who);
+    await rejects(rpc(uid, 'refund_preview', o.id), DENIED, who + ' preview');
+  }
+  await rejects(rpc(null, 'refund_and_cancel', o.id, ''), /permission denied|沒有權限/, '未登入');
+  await rejects(rpc(C.owner, 'refund_and_cancel', o.id, '長'.repeat(101)), /最多 100/);
+  assert.equal((await O(o.id)).status, '已排定');
+  assert.deepEqual(await rpc(C.owner, 'refund_and_cancel', o.id, ' 打手臨時有事 '), { paid: [] });
+  const r = await O(o.id);
+  assert.deepEqual([r.status, r.pay_status, r.received, r.cut, r.share], ['已取消', '已退款', 0, 0, 0]);
+  assert.match(r.note, /已退款，原收 \$750/);
+  const sum = await revenue(C);
+  assert.deepEqual([sum.revenue, sum.cut, sum.share, sum.unpaid], [0, 0, 0, 0]);
+  assert.ok((await refundEvents(o.id)).some(e => e.actor === '老闆' && e.text === '退款並取消（原因：打手臨時有事）'));
+  assert.ok((await notes(C, C.c1, o.id)).some(t => /已退款並取消.*打手臨時有事/.test(t)));
+  await rejects(rpc(C.owner, 'refund_and_cancel', o.id, ''), /已經取消/);
+  const unpaid = await order(C);
+  await rejects(rpc(C.owner, 'refund_and_cancel', unpaid.id, ''), /沒有收款紀錄/);
+  /* 只有回報、部分收款：同樣可以 */
+  await rpc(C.c1, 'report_payment', unpaid.id, '12345', []);
+  await rpc(C.owner, 'refund_and_cancel', unpaid.id, '');
+  assert.equal((await O(unpaid.id)).pay_status, '已退款');
+  const partial = await order(C);
+  await rpc(C.acct, 'update_order_finance', partial.id, { received: 100 });
+  await rpc(C.owner, 'refund_and_cancel', partial.id, '');
+  assert.deepEqual([(await O(partial.id)).received, (await O(partial.id)).pay_status], [0, '已退款']);
+});
+
+test('29c 儲值單退款並取消：餘額只退一次', async () => {
+  const [C] = await pair('refundwallet');
+  await topup(C, C.c1, 1000, 100);
+  const o = await walletOrder(C);
+  assert.deepEqual(await wallet(C, C.c1), { principal: 400, bonus: 100 });
+  await rpc(C.owner, 'refund_and_cancel', o.id, '');
+  await rejects(rpc(C.owner, 'refund_and_cancel', o.id, ''), /已經取消/);
+  assert.deepEqual(await wallet(C, C.c1), { principal: 1000, bonus: 100 });
+  assert.equal((await su("select 1 from wallet_txns where order_id = $1 and type = 'refund_to_wallet'", [o.id])).length, 1);
+  const r = await O(o.id);
+  assert.deepEqual([r.status, r.pay_status, r.received], ['已取消', '已退款', 0]);
+  assert.ok((await notes(C, C.c1, o.id)).some(t => /退回儲值餘額/.test(t)));
+  await ledgerConsistent();
+});
+
+test('29d 已結單退款並取消：分潤從薪資移除、已發薪會提醒且發薪紀錄不改；特價名額退回', async () => {
+  const [C] = await pair('refundclosed');
+  const f = await rpc(C.owner, 'save_flash_sale', C.id, null, C.subB, 500, new Date(Date.now() - 60000), new Date(Date.now() + 3600000), 1);
+  const o = await order(C, { players: ['p1'] });
+  const used = async () => (await one('select app.flash_used($1) n', [f])).n;
+  assert.equal(await used(), 1);
+  await toReported(C, o.id, 'p1');
+  await rpc(C.c1, 'confirm_done', o.id);
+  const before = await payrollOf(C, C.p1);
+  assert.ok(before.share > 0 && before.order_count === 1);
+  await rpc(C.owner, 'mark_paid', C.id, await month(), C.p1, null);
+  assert.deepEqual(await rpc(C.owner, 'refund_preview', o.id), { paid: ['紅狼'] });
+  await rejects(rpc(C.cs, 'cancel_order', o.id), DENIED, '已結單客服不能取消');
+  assert.deepEqual(await rpc(C.owner, 'refund_and_cancel', o.id, ''), { paid: ['紅狼'] });
+  const after = await payrollOf(C, C.p1);
+  assert.deepEqual([after.share, after.order_count, after.total, after.paid, after.remain], [0, 0, 0, before.share, -before.share]);
+  assert.equal(await used(), 0, '特價名額退回');
 });
 
 (async () => {

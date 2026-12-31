@@ -48,7 +48,7 @@ PANELS.dispatch = el => {
   const open = all.filter(o => o.status === '待確認' && o.slots.some(s => !s.playerId)).sort(byStart);
   const disputes = all.filter(o => o.status === '有爭議').sort(byStart);
   const waiting = all.filter(o => o.status === '待顧客確認').sort(byStart);
-  const det = o => `<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button>`;
+  const det = o => `<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button>${refundBtn(o)}`;
   const act = (op, o, label, cls = '') => `<button class="btn sm ${cls}" data-act="op" data-op="${op}" data-id="${esc(o.id)}">${label}</button>`;
   const head = o => `<div class="kv"><span>時間</span><b>${longBadge(o.isLong)} ${esc(startText(o))}・${staffDur(o)}</b></div><div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)}</b></div><div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div>`;
   const unfilled = all.filter(Relay.missing).sort(byStart);

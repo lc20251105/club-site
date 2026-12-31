@@ -2051,6 +2051,69 @@ test('S2 全部開關都關：各角色每個畫面照常開得起來，顧客�
   }
 });
 
+test('R1 已付款不能自行取消（顧客只看到說明與官方 LINE）→客服看到退款提示→老闆「退款並取消」→顧客看到已取消、已退款', async () => {
+  const who = await newCustomer('退款客');
+  const c = await open({ user: who, view: 'mobile' });
+  const no = await book(c, { sub: 0, day: 4 });
+  const o = await orderByNo('lc', no);
+  await go(c, 'me');
+  assert(await c.$(card(c, o.id, '[data-op="cancel"]')), '未付款要有取消按鈕');
+  eq(await c.$(card(c, o.id, '.paid-note')), null, '未付款不該有說明');
+  await payFor(who, o.id);
+  await reload(c); await go(c, 'me');
+  eq(await c.$(card(c, o.id, '[data-op="cancel"]')), null, '付款後不該有取消按鈕');
+  assert((await c.textContent(card(c, o.id, '.paid-note'))).includes('已付款的訂單如需取消請聯絡客服'), '卡片說明');
+  const href = await c.getAttribute(card(c, o.id, '.paid-note a.line-open'), 'href');
+  assert(decodeURIComponent(href).includes(no), 'LINE 連結要帶訂單編號：' + href);
+  await c.click(card(c, o.id, '[data-act="detail"]'));
+  eq(await c.$('.modal [data-op="cancel"]'), null, '詳情不該有取消按鈕');
+  assert(await c.$('.modal .paid-note a.line-open'), '詳情的說明與連結');
+  await closeModals(c);
+  await noOverflow(c, '顧客已付款');
+
+  const openEdit = async p => { await tab(p, 'orders'); await p.click(`tr[data-order="${o.id}"] [data-act="edit-order"]`); await p.waitForSelector('#eo-pay'); };
+  const cs = await open({ user: 'cs', admin: true, view: 'mobile' });
+  await openEdit(cs);
+  eq((await cs.textContent('#eo-refund-hint')).trim(), '退款請切換到老闆身分，或請老闆處理', '客服提示');
+  eq(await cs.$('#eo-refund, [data-q="refund"], [data-q="asboss"]'), null, '客服不該有退款按鈕');
+  await closeModals(cs);
+
+  /* 同一帳號也有老闆身分：提示可以點一下切換 */
+  const csId = T.data.users.cs.id, before = (await one('select roles from memberships where club_id = $1 and user_id = $2', [club('lc'), csId])).roles;
+  try {
+    await sql("update memberships set roles = '{customer,cs,owner}' where club_id = $1 and user_id = $2", [club('lc'), csId]);
+    await reload(cs);
+    await role(cs, 'cs');
+    await openEdit(cs);
+    await cs.click('.modal [data-q="asboss"]');
+    await cs.waitForSelector('#eo-refund');
+  } finally { await sql('update memberships set roles = $3 where club_id = $1 and user_id = $2', [club('lc'), csId, before]); }
+
+  const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+  await openEdit(boss);
+  const box = await boss.locator('#eo-refund').boundingBox();
+  assert(box && box.y >= 0 && box.y + box.height <= 844 && box.x >= 0 && box.x + box.width <= 390, '退款按鈕要不用捲動就看得到：' + JSON.stringify(box));
+  eq(await boss.$eval('.modal-body', el => el.scrollTop), 0, '沒有捲動');
+  await shot(boss, 'refund-edit-mobile');
+  await boss.click('#eo-refund');
+  await boss.waitForSelector('#rf-steps');
+  assert((await boss.textContent('#rf-steps')).includes('匯款的款項請自行轉回給顧客'), '匯款提醒');
+  await boss.fill('#rf-reason', '打手臨時有事');
+  await shot(boss, 'refund-confirm-mobile');
+  await boss.click('#rf-ok');
+  await boss.waitForSelector('.toast:has-text("已退款並取消")');
+  await idle(boss);
+  const done = await orderByNo('lc', no);
+  eq(done.status, '已取消', '狀態'); eq(done.pay_status, '已退款', '付款狀態'); eq(done.received, 0, '實收');
+  eq(await boss.$('.modal [data-op="refund"]'), null, '退款後不再有按鈕');
+
+  await reload(c); await go(c, 'me');
+  const text = await c.textContent(card(c, o.id));
+  assert(text.includes('已取消') && text.includes('已退款'), '顧客看到的狀態：' + text);
+  eq(await c.$(card(c, o.id, '.paid-note')), null, '取消後不再顯示說明');
+  return `${no} 老闆退款並取消`;
+});
+
 module.exports = tests;
 
 

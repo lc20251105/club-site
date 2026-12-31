@@ -90,7 +90,7 @@ const Store = (() => {
       addons: bill ? bill.addons : [], addonTotal: bill ? bill.addon_total : 0, due: bill ? bill.due : null, payMethod: bill ? bill.pay_method_id || '' : '',
       flash: bill && bill.flash_price != null ? { label: bill.flash_label, price: bill.flash_price, list: bill.flash_list_price } : null,
       payStatus: bill ? bill.pay_status : '', wallet: !!(bill && bill.wallet), walletPrincipal: bill ? bill.wallet_principal : 0, walletBonus: bill ? bill.wallet_bonus : 0,
-      walletRefunded: !!(bill && bill.wallet_refunded_at), payReport: bill ? bill.pay_report : '', payImages: bill ? bill.pay_images : [], note: bill ? bill.note : '',
+      walletRefunded: !!(bill && bill.wallet_refunded_at), moneyReceived: !!(bill && bill.money_received), payReport: bill ? bill.pay_report : '', payImages: bill ? bill.pay_images : [], note: bill ? bill.note : '',
       baseRate: fin ? Number(fin.base_rate) : null, received: fin ? fin.received : 0, cut: fin ? fin.cut : 0, share: fin ? fin.share : 0, bonus: fin ? fin.bonus : slots.reduce((n, s) => n + (s.playerId ? s.bonus : 0), 0),
       custTip: fin ? fin.cust_tip : 0, tip: fin ? fin.tip : 0,
       slots, bounty: bounty ? { amount: bounty.amount, note: bounty.note, solo: bounty.solo } : null,

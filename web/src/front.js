@@ -31,6 +31,11 @@ const canReportIssue = o => !confirmRequired() && o.status === '已結單' && !!
 const rateInvite = o => (!confirmRequired() && o.report && toRate(o).length ? '<p class="small rate-invite" style="margin:10px 0 0"><b>打手已回報完成，歡迎留下評分</b>（選填）</p>' : '');
 const sendSlip = key => `<p class="small pl send-slip" style="margin:10px 0 0">${TH(key, { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p>`;
 const owes = o => o.payStatus === '未付款' && o.status !== '已取消';
+/* 付過款（含已回報、儲值、部分收款）的單顧客不能自己取消；能不能取消仍由資料庫決定 */
+const paidLock = o => o.payStatus !== '未付款' || o.wallet || o.moneyReceived;
+const paidNote = o => (paidLock(o) && ['待確認', '已排定'].includes(o.status)
+  ? `<div class="paid-note" style="margin-top:10px"><p class="small" style="margin:0 0 6px">已付款的訂單如需取消請聯絡客服</p>${lineLink(`訂單 ${o.no}，想取消訂單`, '開啟官方 LINE', 'btn sm soft') || (Store.settings().lineId ? `<button class="btn sm soft" data-act="copy" data-text="${esc(Store.settings().lineId)}">複製 LINE ID</button>` : '')}</div>` : '');
+const canSelfCancel = o => feat('self_cancel') && o.status === '待確認' && !paidLock(o);
 /* 開啟官方 LINE 時幫顧客預先打好的字 */
 const slipText = o => `訂單 ${o.no}，應付 ${money(o.due)}，已匯款，附上明細`;
 /* 顧客看的付款狀態：關閉回報時，「已收款」寫成「已付款」 */

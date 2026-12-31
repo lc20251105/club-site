@@ -156,7 +156,7 @@ Admin.edit = id => {
   UI.closeAll();
   UI.modal({
     title: `編輯訂單 ${o.no}`, wide: true,
-    body: `<div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div>
+    body: `${boss && OrderUI.refundable(o) ? '<button class="btn danger block" data-q="refund" id="eo-refund" style="margin-bottom:12px">退款並取消</button>' : ''}<div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div>
       <div class="kv"><span>內容</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}${o.addons.length ? `＋${o.addons.map(a => esc(a.name)).join('、')}` : ''}</b></div>
       <div class="kv"><span>預約</span><b>${longBadge(o.isLong)} ${esc(startText(o))}・${staffDur(o)}</b></div>
       ${feeLines(o, '（含在應收內）')}<div class="kv"><span>應收</span><b>${money(o.due)}</b></div>
@@ -166,6 +166,7 @@ Admin.edit = id => {
       <label class="f">訂單狀態<select id="eo-status">${options(STATUSES, o.status)}</select></label>
       ${boss ? `<label class="f">實收金額<input type="number" min="0" step="1" id="eo-received" value="${o.received}"${o.wallet ? ' disabled' : ''}></label>
       <label class="f">加給合計（不抽成）<input type="number" min="0" step="1" id="eo-tip" value="${o.tip}"></label>` : ''}
+      ${boss ? '' : `<div class="full" id="eo-refund-hint">${UI.staffRoles().includes('boss') ? '<button type="button" class="linkbtn" data-q="asboss">退款請切換到老闆身分，或請老闆處理（點這裡切換）</button>' : '<p class="small muted" style="margin:0">退款請切換到老闆身分，或請老闆處理</p>'}</div>`}
       <label class="f">付款狀態<select id="eo-pay"${lock}>${options(payChoices(o), o.payStatus)}</select></label>
       <label class="f">付款方式<select id="eo-method"${o.wallet ? ' disabled' : lock}>${options(o.wallet ? [['', '儲值餘額']] : Store.settings().payments.map(m => [m.id, m.name]), o.payMethod)}</select></label>
       <label class="f full">備註<input id="eo-note" value="${esc(o.note)}" maxlength="200"${lock}></label></div><p class="err" id="eo-err" role="alert"></p>
@@ -203,17 +204,20 @@ Admin.edit = id => {
       $$('[data-q]', m).forEach(btn => btn.addEventListener('click', async () => {
         const k = btn.dataset.q;
         if (k === 'delete') OrderUI.remove(o.id);
+        if (k === 'refund') OrderUI.refund(o.id);
+        if (k === 'asboss') { UI.switchRole('boss'); Admin.edit(o.id); }
         if (k === 'paid') save({ payStatus: '已收款' }, '已標記收款');
         if (k === 'close') {
           if (players().some(p => !p)) { UI.toast('請先指派打手再結單', 'bad'); return; }
           save({ status: '已結單' }, '已結單');
         }
-        if (k === 'cancel' && await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${o.wallet ? '款項會自動退回顧客的儲值餘額。' : '已收款項請另外把付款狀態改為「已退款」。'}`, ok: '取消訂單', danger: true })) save({ status: '已取消' }, '訂單已取消');
+        if (k === 'cancel' && await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${o.wallet ? '款項會自動退回顧客的儲值餘額。' : boss ? '要退款請改用「退款並取消」；直接取消不會把款項標記為已退款。' : '已收款的訂單退款請老闆處理。'}`, ok: '取消訂單', danger: true })) save({ status: '已取消' }, '訂單已取消');
       }));
     }
   });
 };
 UI.actions['edit-order'] = b => Admin.edit(b.dataset.id);
+const refundBtn = o => (role() === 'boss' && OrderUI.refundable(o) ? `<button class="btn sm danger" data-act="op" data-op="refund" data-id="${esc(o.id)}">退款並取消</button>` : '');
 const toMoney = v => Math.max(0, Math.round(Number(v) || 0));
 
 UI.actions['new-order'] = () => {
@@ -379,7 +383,7 @@ PANELS.pending = el => {
   <div class="grid">${os.map(o => `<article class="card stripe" style="--stripe:#e2a93f" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${o.status === '已取消' ? badge(o.status, ORDER_BADGE) : badge(o.payStatus, PAY_BADGE)}</div>
   <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>方案</span><b>${esc(o.planName)}</b></div><div class="kv"><span>付款方式</span><b>${esc(methodName(o.payMethod))}</b></div>
   ${o.payStatus === '已回報' ? `<div class="kv"><span>回報內容</span><b>${esc(o.payReport)}</b></div>` : ''}${shots(o.payImages, '付款截圖')}<div class="kv"><span>應收</span><b class="price">${money(o.due)}</b></div>
-  <button class="btn block" style="margin-top:12px" data-act="confirm-pay" data-id="${esc(o.id)}">確認已收款</button></article>`).join('')}
+  <button class="btn block" style="margin-top:12px" data-act="confirm-pay" data-id="${esc(o.id)}">確認已收款</button>${role() === 'boss' && OrderUI.refundable(o) ? `<div class="row" style="margin-top:8px">${refundBtn(o)}</div>` : ''}</article>`).join('')}
   ${tips.map(({ o, t }) => `<article class="card stripe" style="--stripe:#d98a74" data-tip="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="tag cream">顧客小費</span></div>
   <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>給</span><b>${(t.playerIds || o.slots.map(s => s.playerId)).map((pid, i) => (t.parts[i] ? `${esc(Orders.pname(pid))} ${money(t.parts[i])}` : '')).filter(Boolean).join('、')}</b></div>
   <div class="kv"><span>付款方式</span><b>${esc(methodName(t.method))}</b></div>${t.report ? `<div class="kv"><span>回報內容</span><b>${esc(t.report)}</b></div>` : ''}<div class="kv"><span>小費</span><b class="price">${money(t.amount)}</b></div>

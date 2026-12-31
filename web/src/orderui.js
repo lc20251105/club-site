@@ -60,7 +60,7 @@ const OrderUI = {
       if (reportOn() && o.payStatus === '已回報' && lineHref()) acts.push(lineLink(slipText(o), '開啟官方 LINE', 'btn sm soft'));
       if (o.status === '已結單') { if (toRate(o).length) acts.push(btn('review', '填評分表', 'cream')); if (feat('tips') && o.slots.some(s => s.playerId)) acts.push(btn('tip', '給小費', 'cream')); }
       if (canReportIssue(o)) acts.push(btn('issue', '回報問題', 'soft'));
-      if (feat('self_cancel') && o.status === '待確認') acts.push(btn('cancel', '取消訂單', 'danger'));
+      if (canSelfCancel(o)) acts.push(btn('cancel', '取消訂單', 'danger'));
     } else if (r === 'player') {
       if (mine && o.status === '已排定') acts.push(btn('start', '開始'));
       const late = mine && mine.holder && Overdue.due(o.id, mine.idx);
@@ -73,6 +73,7 @@ const OrderUI = {
         if (o.status === '有爭議') acts.push(btn('resolve', '裁定爭議'));
         acts.push(btn('edit', '編輯訂單', 'soft'));
       }
+      if (r === 'boss' && OrderUI.refundable(o)) acts.push(btn('refund', '退款並取消', 'danger'));
       if (r === 'boss' && OrderUI.deletable(o)) acts.push(btn('delete', '刪除訂單', 'danger'));
     }
     const state = r === 'customer' && Orders.isBounty(o) ? badge('待確認', ORDER_BADGE) : statusBadge(o);
@@ -80,7 +81,7 @@ const OrderUI = {
       title: `訂單 ${o.no}`, wide: true,
       body: `<div class="row between"><b>${esc(o.planName)}</b><span class="row" style="gap:4px">${longBadge(o.isLong)}${state}</span></div>
         ${o.status === '待顧客確認' ? `<p class="small auto-note">打手回報打完了，顧客 ${esc(Store.settings().autoHours)} 小時沒動作會自動完成。</p>` : ''}
-        ${r === 'customer' ? rateInvite(o) : ''}
+        ${r === 'customer' ? rateInvite(o) + paidNote(o) : ''}
         ${kv('子方案', `${esc(o.subName)} × ${esc(o.qty)}${esc(o.unit)}`)}${kv('時間', `${esc(startText(o))}・${r === 'customer' ? durText(o.hours, o.hoursMin) : staffDur(o)}`)}
         ${o.isLong ? `<p class="small">${r === 'customer' ? `${LONG_NOTE}。` : '長單：目前只保留第一段時段，後續場次請客服與顧客另外約。'}</p>` : ''}
         ${o.flash && r !== 'player' ? kv('優惠', flashPaid(o)) : ''}
@@ -118,9 +119,8 @@ const OrderUI = {
       if (op === 'issue') return OrderUI.issue(id);
       if (op === 'review') return OrderUI.feedback(id, { tip: false });
       if (op === 'tip') return OrderUI.feedback(id, { review: false });
-      if (op === 'cancel' && o.status === '待確認') {
-        const paid = !o.wallet && (o.payStatus === '已收款' || o.payStatus === '已回報');
-        if (await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${o.wallet ? '款項會退回你的儲值餘額。' : paid ? '已付款項請聯絡客服退款。' : reportOn() ? '' : '如果已經匯款，請聯絡客服退款。'}`, ok: '取消訂單', danger: true })) { await act(() => rpc('cancel_order', { p_order: id }), '訂單已取消'); after(); }
+      if (op === 'cancel' && o.status === '待確認' && !paidLock(o)) {
+        if (await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${reportOn() ? '' : '如果已經匯款，請聯絡客服退款。'}`, ok: '取消訂單', danger: true })) { await act(() => rpc('cancel_order', { p_order: id }), '訂單已取消'); after(); }
       }
     } else if (r === 'player') {
       if (op === 'start') { if (await act(() => rpc('start_order', { p_order: id }), '出發！')) after(id); return; }
@@ -138,6 +138,7 @@ const OrderUI = {
       if (op === 'edit') return Admin.edit(id);
       if (op === 'resolve') return OrderUI.resolve(id);
       if (op === 'delete') return OrderUI.remove(id);
+      if (op === 'refund') return OrderUI.refund(id);
     }
   },
 
@@ -152,6 +153,32 @@ const OrderUI = {
       foot: '<button class="btn soft" data-close>先不要</button><button class="btn danger" id="del-ok">刪除訂單</button>',
       onMount: m => $('#del-ok', m).addEventListener('click', async () => {
         if (await act(() => rpc('delete_order', { p_order: id, p_reason: $('#del-reason', m).value }), '訂單已刪除', $('#del-err', m))) { UI.closeAll(); UI.refresh(); }
+      })
+    });
+  },
+
+  /* 只是決定要不要顯示按鈕；誰能退由資料庫決定（只有老闆） */
+  refundable: o => o.status !== '已取消' && (['已回報', '已收款'].includes(o.payStatus) || o.received > 0 || (o.wallet && !o.walletRefunded)),
+  async refund(id) {
+    const o = Orders.get(id);
+    if (roleNow() !== 'boss' || !o || !OrderUI.refundable(o)) return;
+    let paid;
+    try { paid = (await rpc('refund_preview', { p_order: id })).paid; } catch (e) { return UI.toast(errText(e), 'bad'); }
+    const tips = sumOf(o.tips.filter(t => t.status === '已收款'), 'amount');
+    const steps = ['訂單改為「已取消」，付款狀態改為「已退款」，這張單不再計入營收、抽成與打手分潤。',
+      o.wallet ? `儲值付款：<b>${money(o.due)}</b> 會自動退回顧客的儲值餘額，不用另外轉帳。` : '系統只做紀錄，不會自動轉帳。<b>匯款的款項請自行轉回給顧客</b>。'];
+    if (!o.wallet && o.payStatus === '已回報') steps.push('顧客回報已付款、還沒確認收款，請先查帳確認錢有沒有進來。');
+    if (o.status === '已結單') steps.push('這張單已經結單，<b>打手在這張單的分潤會從薪資移除</b>。');
+    if (tips) steps.push(`顧客小費 ${money(tips)} 也會一起從打手薪資移除，要不要退給顧客請自行處理。`);
+    UI.closeAll();
+    UI.modal({
+      title: `退款並取消 ${o.no}`,
+      body: `<div class="stack"><ul id="rf-steps" style="margin:0;padding-left:1.2em">${steps.map(t => `<li>${t}</li>`).join('')}</ul>
+        ${paid.length ? `<p class="err" id="rf-paid">注意：${esc(paid.join('、'))} 這個月的薪資已標記發放，發放紀錄不會自動更改，薪資頁可能顯示「多發」，請自行核對差額。</p>` : ''}
+        <label class="f">原因（選填，最多 100 個字，顧客看得到）<input type="text" id="rf-reason" maxlength="100" autocomplete="off"></label><p class="err" id="rf-err" role="alert"></p></div>`,
+      foot: '<button class="btn soft" data-close>先不要</button><button class="btn danger" id="rf-ok">確定退款並取消</button>',
+      onMount: m => $('#rf-ok', m).addEventListener('click', async () => {
+        if (await act(() => rpc('refund_and_cancel', { p_order: id, p_reason: $('#rf-reason', m).value }), '已退款並取消', $('#rf-err', m))) after(id);
       })
     });
   },
@@ -400,11 +427,11 @@ UI.pages.me = el => {
     <div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div><div class="kv"><span>打手</span><b>${esc(teamNames(o))}</b></div>
     <div class="kv"><span>時間</span><b>${esc(startText(o))}</b></div><div class="kv"><span>時數</span><b>${durText(o.hours, o.hoursMin)}</b></div>${feeLines(o)}<div class="kv"><span>${o.slots.some(s => s.designateFee) ? '金額（含指定費）' : '金額'}</span><b>${money(o.due)}</b></div>
     ${o.status === '待顧客確認' && o.report ? `<p class="small" style="margin:10px 0 4px"><b>打手回報打完了</b>，請確認（${esc(Store.settings().autoHours)} 小時沒動作會自動完成）</p>${shots(o.report.images, '結算畫面')}` : ''}
-    ${rateInvite(o)}
+    ${rateInvite(o)}${paidNote(o)}
     ${!reportOn() && owes(o) ? sendSlip('pay.intro') : ''}
     <div class="row" style="margin-top:12px">${o.status === '待顧客確認' ? b('confirm', o.id, '確認完成') + b('problem', o.id, '有問題，找客服', 'danger') : ''}
     ${reportOn() && owes(o) ? b('pay', o.id, '回報付款') : ''}${!reportOn() && owes(o) ? lineCta(slipText(o)) : ''}
-    ${feat('self_cancel') && o.status === '待確認' ? b('cancel', o.id, '取消訂單', 'danger') : ''}
+    ${canSelfCancel(o) ? b('cancel', o.id, '取消訂單', 'danger') : ''}
     ${o.status === '已結單' ? (toRate(o).length ? b('review', o.id, '填評分表', 'cream') : '') + (feat('tips') && o.slots.some(s => s.playerId) ? b('tip', o.id, '給小費', 'cream') : '') : ''}
     ${canReportIssue(o) ? b('issue', o.id, '回報問題', 'soft') : ''}
     <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`;
