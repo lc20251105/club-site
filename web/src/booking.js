@@ -166,7 +166,7 @@ function stepDone() {
   const o = Orders.get(Booking.s.doneId);
   const m = o.wallet ? { name: payText(o) } : Store.settings().payments.find(x => x.id === o.payMethod) || {};
   return `<div class="card center" style="max-width:560px;margin:0 auto"><div class="success-badge">${brandMark()}</div>
-    <h2>預約送出啦！</h2><p>訂單編號</p><div class="bigid" id="done-id">${esc(o.no)}</div>
+    <h2>${TH('booking.doneTitle')}</h2><p>訂單編號</p><div class="bigid" id="done-id">${esc(o.no)}</div>
     <div style="text-align:left;margin:18px 0"><div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div>
     <div class="kv"><span>打手（${esc(o.teamSize)} 位）</span><b>${esc(teamNames(o))}</b></div><div class="kv"><span>時間</span><b>${esc(startText(o))}</b></div><div class="kv"><span>時數</span><b>${durText(o.hours, o.hoursMin)}</b></div>${o.isLong ? `<p class="small">${LONG_NOTE}。</p>` : ''}
     ${slotLines(o)}${feeLines(o)}${o.addons.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
@@ -182,7 +182,7 @@ UI.pages.booking = el => {
   if (Booking.s.doneId && !Orders.get(Booking.s.doneId)) Booking.s = Booking.blank();
   if (Booking.s.doneId) { el.innerHTML = stepDone(); return; }
   if (!Store.settings().payments.some(m => m.on)) {
-    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>目前尚未開放線上下單</h3><p class="muted">俱樂部還在設定收款方式，想預約請先聯絡 LINE 客服 <b>${esc(Store.settings().lineId)}</b>。</p></div>`;
+    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>${TH('booking.notOpenTitle')}</h3><p class="muted pl">${TH('booking.notOpen', { line: `<b>${esc(Store.settings().lineId)}</b>` })}</p></div>`;
     return;
   }
   const s = Booking.s;

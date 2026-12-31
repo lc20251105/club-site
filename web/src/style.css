@@ -403,3 +403,14 @@ body.is-admin .tabbar{display:none}
 .rate legend{padding:0 6px}
 .invite{line-height:1.7}
 .rating-form .comment{overflow-wrap:anywhere;white-space:pre-wrap}
+/* 老闆自訂的文字保留換行 */
+.pl{white-space:pre-line}
+.tx-panel{max-width:760px}
+.tx-item{padding:12px 0;border-top:1px solid var(--line)}
+.tx-panel h3+.tx-item{border-top:0}
+.tx-foot{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;margin-top:6px}
+.tx-foot span{min-width:0;overflow-wrap:anywhere}
+.tx-foot .btn{flex:none}
+.lk-own{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.lk-own .row{margin-bottom:10px}
+.lk-own .lk-thumb{margin-bottom:10px}

@@ -87,28 +87,27 @@ UI.pages.home = el => {
   const top = [...activePlayers()].sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 4);
   el.innerHTML = `
   <section class="hero enter"><div>
-    <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}三角洲行動 護航陪玩</span>
-    <h1>跟緊打手<br><em>滿載撤離</em></h1>
+    <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}${TH('home.badge')}</span>
+    <h1>${TH('home.title1')}<br><em>${TH('home.title2')}</em></h1>
     <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
-    <div class="row"><a class="btn" href="#booking">立即預約</a><a class="btn ghost" href="#players">看看打手</a></div>
+    <div class="row"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
   <section class="card line-card">
     <span class="bubble">${icon('chat')}</span>
-    <div class="grow"><div class="small">LINE 官方客服・營業 ${esc(st.open)}–${esc(st.close)}</div><div class="id">${esc(st.lineId)}</div></div>
-    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">複製 ID</button>
+    <div class="grow"><div class="small">${TH('line.label', { open: esc(st.open), close: esc(st.close) })}</div><div class="id">${esc(st.lineId)}</div></div>
+    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">${TH('line.button')}</button>
   </section>
-  <section class="section">${sectionHead('三步驟開撤', 'paw')}
-    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['匯款完成', '明細截圖或拍照傳至官方 LINE，會計確認就排單。']]
-      .map(([t, d], i) => `<div class="card step"><div class="num">${i + 1}</div><h3>${t}</h3><p class="muted small" style="margin:0">${d}</p></div>`).join('')}</div></section>
-  <section class="section">${sectionHead('熱門方案', 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
-  <section class="section">${sectionHead('人氣打手', 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || '<p class="muted">打手資料整理中。</p>'}</div></section>
-  <section class="section">${sectionHead('打手評分', 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div></section>`;
+  <section class="section">${sectionHead(TH('home.stepsTitle'), 'paw')}
+    <div class="steps enter">${[1, 2, 3].map(n => `<div class="card step"><div class="num">${n}</div><h3>${TH(`home.step${n}t`)}</h3><p class="muted small pl" style="margin:0">${TH(`home.step${n}d`)}</p></div>`).join('')}</div></section>
+  <section class="section">${sectionHead(TH('home.plansTitle'), 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
+  <section class="section">${sectionHead(TH('home.playersTitle'), 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || `<p class="muted">${TH('home.playersEmpty')}</p>`}</div></section>
+  <section class="section">${sectionHead(TH('home.scoresTitle'), 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || `<p class="muted">${TH('home.scoresEmpty')}</p>`}</div></section>`;
 };
 
 /* ---------- 服務方案 ---------- */
 UI.pages.plans = el => {
-  el.innerHTML = `${sectionHead('服務方案', 'gift')}<p class="muted">點卡片看子方案、完成條件與加購項目。</p>
-  <div class="grid enter">${activePlans().map(planCard).join('') || '<p class="empty">目前沒有上架的方案</p>'}</div>`;
+  el.innerHTML = `${sectionHead(TH('plans.title'), 'gift')}<p class="muted pl">${TH('plans.intro')}</p>
+  <div class="grid enter">${activePlans().map(planCard).join('') || `<p class="empty">${TH('plans.empty')}</p>`}</div>`;
 };
 /* ---------- 打手名冊 ---------- */
 let playerFilter = '全部';
@@ -116,9 +115,9 @@ UI.pages.players = el => {
   const cats = Store.settings().playerCats || [];
   if (playerFilter !== '全部' && !cats.includes(playerFilter)) playerFilter = '全部';
   const list = activePlayers().filter(p => playerFilter === '全部' || p.cat === playerFilter);
-  el.innerHTML = `${sectionHead('打手名冊', 'users')}
+  el.innerHTML = `${sectionHead(TH('players.title'), 'users')}
   <div class="chips">${['全部', ...cats].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-  <div class="grid players enter">${list.map(playerCard).join('') || '<p class="empty">這個分類目前沒有人</p>'}</div>`;
+  <div class="grid players enter">${list.map(playerCard).join('') || `<p class="empty">${TH('players.empty')}</p>`}</div>`;
 };
 UI.actions.pfilter = b => { playerFilter = b.dataset.v; UI.refresh(); };
 UI.actions.player = btn => {
@@ -142,9 +141,9 @@ UI.actions.player = btn => {
 UI.pages.pay = el => {
   const st = Store.settings();
   const list = st.payments.filter(m => m.on);
-  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(st.lineId)}</b>。</p>
+  el.innerHTML = `${sectionHead(TH('pay.title'), 'wallet')}<p class="muted pl">${TH('pay.intro', { line: `<b>${esc(st.lineId)}</b>` })}</p>
   <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
-  <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || '<div class="card empty">俱樂部還沒有設定收款方式。</div>'}</div>`;
+  <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || `<div class="card empty">${TH('pay.empty')}</div>`}</div>`;
 };
 
 UI.pages.privacy = el => { el.innerHTML = `${sectionHead('隱私權說明', 'shield')}<div class="card">${PRIVACY_HTML()}</div>`; };
@@ -154,6 +153,6 @@ UI.pages.reviews = el => {
   const list = ratedPlayers();
   const count = list.reduce((n, p) => n + p.score.count, 0);
   const avg = count ? list.reduce((n, p) => n + p.score.overall * p.score.count, 0) / count : 0;
-  el.innerHTML = `${sectionHead('顧客評價', 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small">總滿意度・共 ${count} 份評分・已結單的顧客可在「我的訂單」填陪陪評分表</div></div></div>
-  <div class="grid enter">${list.map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div>`;
+  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
+  <div class="grid enter">${list.map(scoreCard).join('') || `<p class="muted">${TH('reviews.empty')}</p>`}</div>`;
 };

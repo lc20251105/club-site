@@ -435,6 +435,101 @@ test('B8c 打手分類：老闆改名、新增、刪除、排序；打手跟著�
   return '分類存在雲端、兩家各自獨立';
 });
 
+test('B8d 網站文字：老闆改字→新訪客看得到；當純文字顯示；恢復預設；另一家與非老闆不受影響', async () => {
+  const texts = async slug => (await one('select texts from club_settings where club_id = $1', [club(slug)])).texts;
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'texts');
+  const field = k => `[data-tx="${k}"] [data-f]`;
+  const save = async () => { await boss.click('[data-act="tx-save"]'); await idle(boss); };
+  const evil = '<img src=x onerror=alert(1)>';
+  await boss.fill(field('home.step3t'), '付好款了');
+  await boss.fill(field('pay.intro'), '轉帳後把明細傳給 {line}\n' + evil);
+  await boss.fill(field('home.badge'), evil);
+  await save();
+  eq(Object.keys(await texts('lc')).sort().join(','), 'home.badge,home.step3t,pay.intro', '只存改過的字');
+  await reload(boss); await tab(boss, 'texts'); await boss.evaluate(() => window.scrollTo(0, 0)); await boss.waitForTimeout(3000);
+  await shot(boss, 'admin-texts-desktop');
+  const guest = await open({});
+  eq(await guest.locator('.step h3').nth(2).textContent(), '付好款了', '步驟 3 標題');
+  eq((await guest.textContent('.hero .kicker')).trim(), evil, '標籤要原樣顯示');
+  await go(guest, 'pay');
+  const intro = guest.locator('#app p.muted.pl').first();
+  eq(await intro.textContent(), '轉帳後把明細傳給 @lc-demo\n' + evil, '付款說明');
+  eq(await intro.locator('b').textContent(), '@lc-demo', 'LINE ID 代入');
+  eq(await guest.locator('img[src="x"]').count(), 0, '不可以變成 HTML');
+  /* 單項恢復預設 */
+  await boss.click('[data-tx="home.step3t"] [data-act="tx-reset"]');
+  eq(await boss.inputValue(field('home.step3t')), '匯款完成', '欄位回到預設');
+  await save();
+  assert(!('home.step3t' in await texts('lc')), '預設值不該存');
+  await reload(guest); await go(guest, 'home');
+  eq(await guest.locator('.step h3').nth(2).textContent(), '匯款完成', '訪客看到預設');
+  const other = await open({ slug: 'mami', hash: 'pay' });
+  assert((await other.textContent('#app p.muted.pl')).startsWith('匯款完成後'), '另一家要是預設');
+  await go(other, 'home');
+  eq((await other.textContent('.hero .kicker')).trim(), '三角洲行動 護航陪玩', '另一家標籤');
+  const denied = await T.data.users.cs.sb.from('club_settings').update({ texts: { 'home.badge': '客服亂改' } }).eq('club_id', club('lc')).select('club_id');
+  eq((denied.data || []).length, 0, '客服改到的列數');
+  eq((await texts('lc'))['home.badge'], evil, '文字沒被客服改掉');
+  await boss.click('[data-act="tx-reset-all"]'); await boss.click('.modal [data-ok]'); await idle(boss);
+  eq(JSON.stringify(await texts('lc')), '{}', '全部恢復預設');
+  return '純文字顯示、兩家各自獨立、只有老闆能改';
+});
+
+test('B8e 自訂背景圖：上傳→訪客看得到、拼貼、文字對比、深色不顯示、移除回到原花樣', async () => {
+  const lookOf = async () => (await one('select look from club_settings where club_id = $1', [club('lc')])).look;
+  const original = await lookOf();
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'look');
+  await boss.click('[data-act="lk-color"][data-k="pattern"][data-v="grid-pink"]'); await idle(boss);
+  const sendFile = async file => {
+    const before = (await lookOf()).bg_image_path;
+    await file(); await boss.waitForFunction(p => { const x = Look.get().bgImagePath; return x && x !== p; }, before || ''); await idle(boss);
+  };
+  await sendFile(() => upload(boss, '#lk-bgimage'));
+  const look = await lookOf();
+  assert(look.bg_image_path && !look.bg_image_path.startsWith('data:'), '背景圖路徑 ' + look.bg_image_path);
+  assert(/^#[0-9a-f]{6}$/.test(look.bg_image_tone), '平均色 ' + look.bg_image_tone);
+  const before = (guest, prop) => guest.evaluate(p => getComputedStyle(document.body, '::before')[p], prop);
+  const guest = await open({ view: 'mobile' });
+  const image = await before(guest, 'backgroundImage');
+  assert(image.includes(look.bg_image_path) && image.includes('linear-gradient'), '背景圖沒鋪上：' + image);
+  eq(await guest.evaluate(async u => (await fetch(u)).status, image.match(/url\("([^"]+)"\)/)[1]), 200, '圖片網址');
+  /* 對比：底色，以及「圖是全黑」時淡色層的最深處 */
+  const contrasts = () => guest.evaluate(() => {
+    const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const [r, g, b, a] = getComputedStyle(document.body, '::before').backgroundImage.match(/rgba\(([^)]+)\)/)[1].split(',').map(Number);
+    const worst = '#' + [r, g, b].map(x => Math.round(x * a).toString(16).padStart(2, '0')).join('');
+    return [v('--bg'), worst].flatMap(bg => [Look.contrast(v('--ink'), bg), Look.contrast(v('--muted'), bg), Look.contrast(v('--green'), bg)]);
+  });
+  const check = async label => { const c = await contrasts(); assert(Math.min(...c) >= 4.5, `${label} 文字對比 ` + c.map(x => x.toFixed(1)).join(' ')); };
+  await check('紅圖');
+  await guest.waitForTimeout(900); await shot(guest, 'bg-own-mobile');
+  const wide = await open({}); await wide.waitForTimeout(900); await shot(wide, 'bg-own-desktop');
+  await boss.click('[data-act="lk-mode"][data-v="tile"]'); await idle(boss);
+  await reload(guest);
+  assert((await before(guest, 'backgroundRepeat')).split(', ').every(x => x === 'repeat'), '拼貼 ' + await before(guest, 'backgroundRepeat'));
+  await guest.click('#themebtn');
+  eq(await before(guest, 'content'), 'none', '深色模式不鋪圖');
+  await guest.click('#themebtn');
+  /* 全黑的圖也要看得清楚；不是圖片的檔案擋下 */
+  const black = Buffer.from(await boss.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(0, 0, 64, 64); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+  await sendFile(() => boss.setInputFiles('#lk-bgimage', { name: 'black.png', mimeType: 'image/png', buffer: black }));
+  await reload(guest); await check('黑圖');
+  const path = (await lookOf()).bg_image_path;
+  await boss.setInputFiles('#lk-bgimage', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await boss.waitForSelector('.toast:has-text("讀不出圖片")');
+  eq((await lookOf()).bg_image_path, path, '非圖片不該改到');
+  await boss.click('[data-act="lk-bgimage-clear"]'); await idle(boss);
+  const after = await lookOf();
+  eq(after.bg_image_path, '', '移除'); eq(after.pattern, 'grid-pink', '花樣保留');
+  await reload(guest);
+  eq(await before(guest, 'content'), 'none', '移除後沒有圖層');
+  assert(/linear-gradient/.test(await guest.evaluate(() => getComputedStyle(document.body).backgroundImage)), '格子沒回來');
+  await sql('update club_settings set look = $2 where club_id = $1', [club('lc'), JSON.stringify(original)]);
+  return '背景圖存在雲端，全黑的圖文字仍清楚';
+});
+
 test('B9 陪陪評分表：雙人單只評一位→前台只見平均、老闆客服見意見、打手與訪客拿不到意見', async () => {
   const P = players(), SECRET = '聲音很好聽但集合慢了一點-QX7';
   const c1 = await open({ user: 'c1', view: 'mobile' });

@@ -17,7 +17,6 @@ function canView(o) {
 const myRating = (orderId, pid) => Store.list('reviews').find(r => r.orderId === orderId && r.playerId === pid);
 /* 這張單上還沒評分的打手 */
 const toRate = o => (o.status === '已結單' ? Orders.members(o).filter(pid => !myRating(o.id, pid)) : []);
-const INVITE_TEXT = '如果闆闆願意，可以幫我們填寫一下陪陪評分表～這能讓我們更直接的收到闆闆意見，便加以改進';
 const myRatingsHTML = o => Orders.members(o).map(pid => myRating(o.id, pid)).filter(Boolean).map(r => `<div class="card my-rating"><b>${esc(Orders.pname(r.playerId))}</b>${SCORES.map(([k, label]) => kv(label, esc(r[k]))).join('')}${r.comment ? `<p class="small" style="margin:6px 0 0">${esc(r.comment)}</p>` : ''}</div>`).join('');
 const rateForm = pid => `<fieldset class="rate stack" data-rate="${esc(pid)}"><legend>陪陪名稱：<b>${esc(Orders.pname(pid))}</b></legend>
   <div class="form-grid">${SCORES.map(([k, label]) => `<label class="f">${label}<select data-k="${k}"><option value="">未填</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} 分</option>`).join('')}</select></label>`).join('')}</div>
@@ -123,9 +122,9 @@ const OrderUI = {
     const o = Orders.get(id);
     UI.modal({
       title: '回報付款',
-      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>，再按下面的按鈕通知會計。</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small pl" style="margin:0">${TH('report.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="rp-err" role="alert"></p></div>`,
-      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">我已匯款，通知會計</button>',
+      foot: `<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">${TH('report.button')}</button>`,
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#rp-ok', m).addEventListener('click', async () => {
@@ -219,14 +218,14 @@ const OrderUI = {
     tip = tip && names.length > 0 && methods.length > 0;
     if (!review && !tip) return;
     const duo = names.length === 2;
-    const reviewHTML = review ? `<p class="invite" style="margin:0">${INVITE_TEXT}</p><h4 style="margin:0">陪陪評分表（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
+    const reviewHTML = review ? `<p class="invite pl" style="margin:0">${TH('rating.invite')}</p><h4 style="margin:0">陪陪評分表（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
     const tipHTML = tip ? `<div class="tipbox stack"><div><b>給小費（全額給打手，不抽成）</b></div>
       ${duo ? '<div class="chips" style="margin:0"><button class="chip on" data-mode="even">兩位平分</button><button class="chip" data-mode="each">各自金額</button></div>' : ''}
       <div id="tp-even"><div class="chips" style="margin:0">${[[0, '不給'], [50, '$50'], [100, '$100'], [200, '$200'], [-1, '自訂']].map(([v, t], i) => `<button class="chip${i ? '' : ' on'}" data-amt="${v}">${t}</button>`).join('')}</div><label class="f" id="tp-custom-wrap" hidden>自訂金額<input type="number" min="1" id="tp-custom"></label></div>
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>
-      <p class="small muted" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE。</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
+      <p class="small muted pl" style="margin:0">${TH('tip.intro', { line: esc(Store.settings().lineId || '') })}</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
     UI.modal({
       title: review && tip ? '評分與小費' : review ? '填評分表' : '給小費',
       body: `<div class="stack">${reviewHTML}${tipHTML}<p class="err" id="fb-err" role="alert"></p></div>`,
@@ -322,7 +321,7 @@ UI.actions.bell = () => {
 UI.pages.me = el => {
   const me = Store.me;
   if (!me) {
-    el.innerHTML = `<div class="card center"><div class="success-badge">${brandMark()}</div><h2>我的訂單</h2><p class="muted">用手機號碼登入後就能看到自己的訂單。</p><button class="btn" data-act="login">登入</button></div>`;
+    el.innerHTML = `<div class="card center"><div class="success-badge">${brandMark()}</div><h2>我的訂單</h2><p class="muted pl">${TH('me.guest')}</p><button class="btn" data-act="login">登入</button></div>`;
     return;
   }
   const rank = o => (o.status === '待顧客確認' ? 0 : 1);
@@ -342,5 +341,5 @@ UI.pages.me = el => {
     ${o.payStatus === '未付款' && o.status !== '已取消' ? b('pay', o.id, '回報付款') : ''}
     ${o.status === '待確認' ? b('cancel', o.id, '取消訂單', 'danger') : ''}
     ${o.status === '已結單' ? (toRate(o).length ? b('review', o.id, '填評分表', 'cream') : '') + (o.slots.some(s => s.playerId) ? b('tip', o.id, '給小費', 'cream') : '') : ''}
-    <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`).join('') || '<p class="empty">還沒有訂單</p>'}</div>`;
+    <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`).join('') || `<p class="empty">${TH('me.empty')}</p>`}</div>`;
 };

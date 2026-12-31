@@ -2,10 +2,10 @@
 const TABS = {
   overview: ['總覽', 'chart'], accounts: ['帳號管理', 'users'], mypay: ['我的薪資', 'coin'], orders: ['訂單管理', 'list'], ledger: ['帳務表', 'sheet'], pending: ['待確認收款', 'check'], expenses: ['支出', 'wallet'], payroll: ['薪資', 'coin'], export: ['匯出', 'down'],
   ratings: ['評分', 'star'], customers: ['顧客', 'users'], dispatch: ['派單台', 'head'], hall: ['搶單大廳', 'grab'],
-  plans: ['方案管理', 'tag'], look: ['外觀設定', 'paw'], players: ['打手管理', 'users'], settings: ['設定', 'gear'], board: ['我的看板', 'chart'], mine: ['我的訂單', 'cal'], profile: ['我的資料', 'paw']
+  plans: ['方案管理', 'tag'], look: ['外觀設定', 'paw'], texts: ['網站文字', 'chat'], players: ['打手管理', 'users'], settings: ['設定', 'gear'], board: ['我的看板', 'chart'], mine: ['我的訂單', 'cal'], profile: ['我的資料', 'paw']
 };
 const ROLE_TABS = {
-  boss: ['overview', 'dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'accounts', 'plans', 'players', 'look', 'settings'],
+  boss: ['overview', 'dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'accounts', 'plans', 'players', 'look', 'texts', 'settings'],
   cs: ['dispatch', 'orders', 'customers', 'hall', 'ratings', 'accounts', 'mypay'],
   accountant: ['dispatch', 'customers', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings'],
   player: ['board', 'hall', 'mine', 'profile']
@@ -30,7 +30,7 @@ const unpaidOf = o => (o.status === '已取消' || o.payStatus === '已退款' ?
 UI.pages.admin = el => {
   const me = Store.me, box = (title, text, more = '') => { el.innerHTML = `<div class="card center" id="gate"><div class="success-badge">${brandMark()}</div><h2>${title}</h2><p class="muted">${text}</p>${more}</div>`; };
   const back = '<a class="btn soft" href="../">回前台網站</a>';
-  if (!me) return box('員工後台', Store.notice ? esc(Store.notice) : '請用員工帳號登入。', `<div class="row" style="justify-content:center"><button class="btn" data-act="login">登入</button>${back}</div>`);
+  if (!me) return box('員工後台', Store.notice ? esc(Store.notice) : TH('admin.gate'), `<div class="row" style="justify-content:center"><button class="btn" data-act="login">登入</button>${back}</div>`);
   const s = UI.session();
   if (!s) return box('沒有後台權限', UI.staffRoles().includes('player') ? '你的打手資料還沒設定好，請找老闆。' : '這個帳號沒有員工身分。要當員工請到前台右上角「申請成為員工」，老闆核准後才能進來。', `<div class="row" style="justify-content:center">${back}<button class="btn danger" data-act="logout">登出</button></div>`);
   const tabs = ROLE_TABS[s.role] || [];

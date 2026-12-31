@@ -412,6 +412,17 @@ body.is-admin .tabbar{display:none}
 .rate legend{padding:0 6px}
 .invite{line-height:1.7}
 .rating-form .comment{overflow-wrap:anywhere;white-space:pre-wrap}
+/* 老闆自訂的文字保留換行 */
+.pl{white-space:pre-line}
+.tx-panel{max-width:760px}
+.tx-item{padding:12px 0;border-top:1px solid var(--line)}
+.tx-panel h3+.tx-item{border-top:0}
+.tx-foot{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;margin-top:6px}
+.tx-foot span{min-width:0;overflow-wrap:anywhere}
+.tx-foot .btn{flex:none}
+.lk-own{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.lk-own .row{margin-bottom:10px}
+.lk-own .lk-thumb{margin-bottom:10px}
 .boot-notice{max-width:520px;margin:48px auto;padding:28px 24px;border-radius:22px;border:2px solid #2f4a3a;background:#fffdf7;color:#2b2a24;text-align:center;font-size:1.1rem;font-weight:800;line-height:1.8;box-shadow:0 8px 24px rgba(80,62,30,.12)}
 .boot-notice p{margin:0}
 .boot-notice .detail{margin-top:12px;font-size:.85rem;font-weight:500;color:#6d6759;overflow-wrap:anywhere}
@@ -569,7 +580,7 @@ const Store = (() => {
   const pref = k => { if (k in memPref) return memPref[k]; try { return window.localStorage.getItem(PREF + k); } catch (e) { return null; } };
   const setPref = (k, v) => { memPref[k] = v; try { window.localStorage.setItem(PREF + k, v); } catch (e) { /* 沒有 localStorage 就只記在記憶體 */ } };
 
-  const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', feeCommissioned: true });
+  const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', feeCommissioned: true, texts: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
     walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
@@ -674,9 +685,10 @@ const Store = (() => {
       q(mine('wallet_plans').order('sort').order('pay_amount').order('id'))
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, longHours: Number(cs.long_order_hours), playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, longHours: Number(cs.long_order_hours), playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
-      look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '' } });
+      look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
+        bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
     next.players = players.map(mapPlayer);
@@ -1187,7 +1199,7 @@ const UI = {
     const out = (href, label) => `<a href="${href}" data-out-link>${label}</a>`;
     Look.apply();
     $('#brandname').textContent = st.name;
-    $('#footname').textContent = st.name;
+    $('#footname').textContent = T('footer.text').replace(/\{name\}/g, () => st.name);
     $('#logo').innerHTML = brandMark();
     if (APP === 'site') {
       $('#topnav').innerHTML = link('plans', '服務方案') + link('players', '打手名冊') + link('reviews', '顧客評價') + link('pay', '付款方式') +
@@ -1511,28 +1523,27 @@ UI.pages.home = el => {
   const top = [...activePlayers()].sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 4);
   el.innerHTML = `
   <section class="hero enter"><div>
-    <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}三角洲行動 護航陪玩</span>
-    <h1>跟緊打手<br><em>滿載撤離</em></h1>
+    <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}${TH('home.badge')}</span>
+    <h1>${TH('home.title1')}<br><em>${TH('home.title2')}</em></h1>
     <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
-    <div class="row"><a class="btn" href="#booking">立即預約</a><a class="btn ghost" href="#players">看看打手</a></div>
+    <div class="row"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
   <section class="card line-card">
     <span class="bubble">${icon('chat')}</span>
-    <div class="grow"><div class="small">LINE 官方客服・營業 ${esc(st.open)}–${esc(st.close)}</div><div class="id">${esc(st.lineId)}</div></div>
-    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">複製 ID</button>
+    <div class="grow"><div class="small">${TH('line.label', { open: esc(st.open), close: esc(st.close) })}</div><div class="id">${esc(st.lineId)}</div></div>
+    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">${TH('line.button')}</button>
   </section>
-  <section class="section">${sectionHead('三步驟開撤', 'paw')}
-    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['匯款完成', '明細截圖或拍照傳至官方 LINE，會計確認就排單。']]
-      .map(([t, d], i) => `<div class="card step"><div class="num">${i + 1}</div><h3>${t}</h3><p class="muted small" style="margin:0">${d}</p></div>`).join('')}</div></section>
-  <section class="section">${sectionHead('熱門方案', 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
-  <section class="section">${sectionHead('人氣打手', 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || '<p class="muted">打手資料整理中。</p>'}</div></section>
-  <section class="section">${sectionHead('打手評分', 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div></section>`;
+  <section class="section">${sectionHead(TH('home.stepsTitle'), 'paw')}
+    <div class="steps enter">${[1, 2, 3].map(n => `<div class="card step"><div class="num">${n}</div><h3>${TH(`home.step${n}t`)}</h3><p class="muted small pl" style="margin:0">${TH(`home.step${n}d`)}</p></div>`).join('')}</div></section>
+  <section class="section">${sectionHead(TH('home.plansTitle'), 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
+  <section class="section">${sectionHead(TH('home.playersTitle'), 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || `<p class="muted">${TH('home.playersEmpty')}</p>`}</div></section>
+  <section class="section">${sectionHead(TH('home.scoresTitle'), 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || `<p class="muted">${TH('home.scoresEmpty')}</p>`}</div></section>`;
 };
 
 /* ---------- 服務方案 ---------- */
 UI.pages.plans = el => {
-  el.innerHTML = `${sectionHead('服務方案', 'gift')}<p class="muted">點卡片看子方案、完成條件與加購項目。</p>
-  <div class="grid enter">${activePlans().map(planCard).join('') || '<p class="empty">目前沒有上架的方案</p>'}</div>`;
+  el.innerHTML = `${sectionHead(TH('plans.title'), 'gift')}<p class="muted pl">${TH('plans.intro')}</p>
+  <div class="grid enter">${activePlans().map(planCard).join('') || `<p class="empty">${TH('plans.empty')}</p>`}</div>`;
 };
 /* ---------- 打手名冊 ---------- */
 let playerFilter = '全部';
@@ -1540,9 +1551,9 @@ UI.pages.players = el => {
   const cats = Store.settings().playerCats || [];
   if (playerFilter !== '全部' && !cats.includes(playerFilter)) playerFilter = '全部';
   const list = activePlayers().filter(p => playerFilter === '全部' || p.cat === playerFilter);
-  el.innerHTML = `${sectionHead('打手名冊', 'users')}
+  el.innerHTML = `${sectionHead(TH('players.title'), 'users')}
   <div class="chips">${['全部', ...cats].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-  <div class="grid players enter">${list.map(playerCard).join('') || '<p class="empty">這個分類目前沒有人</p>'}</div>`;
+  <div class="grid players enter">${list.map(playerCard).join('') || `<p class="empty">${TH('players.empty')}</p>`}</div>`;
 };
 UI.actions.pfilter = b => { playerFilter = b.dataset.v; UI.refresh(); };
 UI.actions.player = btn => {
@@ -1566,9 +1577,9 @@ UI.actions.player = btn => {
 UI.pages.pay = el => {
   const st = Store.settings();
   const list = st.payments.filter(m => m.on);
-  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(st.lineId)}</b>。</p>
+  el.innerHTML = `${sectionHead(TH('pay.title'), 'wallet')}<p class="muted pl">${TH('pay.intro', { line: `<b>${esc(st.lineId)}</b>` })}</p>
   <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
-  <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || '<div class="card empty">俱樂部還沒有設定收款方式。</div>'}</div>`;
+  <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || `<div class="card empty">${TH('pay.empty')}</div>`}</div>`;
 };
 
 UI.pages.privacy = el => { el.innerHTML = `${sectionHead('隱私權說明', 'shield')}<div class="card">${PRIVACY_HTML()}</div>`; };
@@ -1578,8 +1589,8 @@ UI.pages.reviews = el => {
   const list = ratedPlayers();
   const count = list.reduce((n, p) => n + p.score.count, 0);
   const avg = count ? list.reduce((n, p) => n + p.score.overall * p.score.count, 0) / count : 0;
-  el.innerHTML = `${sectionHead('顧客評價', 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small">總滿意度・共 ${count} 份評分・已結單的顧客可在「我的訂單」填陪陪評分表</div></div></div>
-  <div class="grid enter">${list.map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div>`;
+  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
+  <div class="grid enter">${list.map(scoreCard).join('') || `<p class="muted">${TH('reviews.empty')}</p>`}</div>`;
 };
 /* 方案彈窗與四步驟預約精靈 */
 const subPrice = (plan, sub) => `${money(sub.price)}<span class="small muted">／${plan.billing === 'hourly' ? '小時起' : esc(sub.unit)}</span>`;
@@ -1749,7 +1760,7 @@ function stepDone() {
   const o = Orders.get(Booking.s.doneId);
   const m = o.wallet ? { name: payText(o) } : Store.settings().payments.find(x => x.id === o.payMethod) || {};
   return `<div class="card center" style="max-width:560px;margin:0 auto"><div class="success-badge">${brandMark()}</div>
-    <h2>預約送出啦！</h2><p>訂單編號</p><div class="bigid" id="done-id">${esc(o.no)}</div>
+    <h2>${TH('booking.doneTitle')}</h2><p>訂單編號</p><div class="bigid" id="done-id">${esc(o.no)}</div>
     <div style="text-align:left;margin:18px 0"><div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div>
     <div class="kv"><span>打手（${esc(o.teamSize)} 位）</span><b>${esc(teamNames(o))}</b></div><div class="kv"><span>時間</span><b>${esc(startText(o))}</b></div><div class="kv"><span>時數</span><b>${durText(o.hours, o.hoursMin)}</b></div>${o.isLong ? `<p class="small">${LONG_NOTE}。</p>` : ''}
     ${slotLines(o)}${feeLines(o)}${o.addons.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
@@ -1765,7 +1776,7 @@ UI.pages.booking = el => {
   if (Booking.s.doneId && !Orders.get(Booking.s.doneId)) Booking.s = Booking.blank();
   if (Booking.s.doneId) { el.innerHTML = stepDone(); return; }
   if (!Store.settings().payments.some(m => m.on)) {
-    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>目前尚未開放線上下單</h3><p class="muted">俱樂部還在設定收款方式，想預約請先聯絡 LINE 客服 <b>${esc(Store.settings().lineId)}</b>。</p></div>`;
+    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>${TH('booking.notOpenTitle')}</h3><p class="muted pl">${TH('booking.notOpen', { line: `<b>${esc(Store.settings().lineId)}</b>` })}</p></div>`;
     return;
   }
   const s = Booking.s;
@@ -1838,7 +1849,6 @@ function canView(o) {
 const myRating = (orderId, pid) => Store.list('reviews').find(r => r.orderId === orderId && r.playerId === pid);
 /* 這張單上還沒評分的打手 */
 const toRate = o => (o.status === '已結單' ? Orders.members(o).filter(pid => !myRating(o.id, pid)) : []);
-const INVITE_TEXT = '如果闆闆願意，可以幫我們填寫一下陪陪評分表～這能讓我們更直接的收到闆闆意見，便加以改進';
 const myRatingsHTML = o => Orders.members(o).map(pid => myRating(o.id, pid)).filter(Boolean).map(r => `<div class="card my-rating"><b>${esc(Orders.pname(r.playerId))}</b>${SCORES.map(([k, label]) => kv(label, esc(r[k]))).join('')}${r.comment ? `<p class="small" style="margin:6px 0 0">${esc(r.comment)}</p>` : ''}</div>`).join('');
 const rateForm = pid => `<fieldset class="rate stack" data-rate="${esc(pid)}"><legend>陪陪名稱：<b>${esc(Orders.pname(pid))}</b></legend>
   <div class="form-grid">${SCORES.map(([k, label]) => `<label class="f">${label}<select data-k="${k}"><option value="">未填</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} 分</option>`).join('')}</select></label>`).join('')}</div>
@@ -1944,9 +1954,9 @@ const OrderUI = {
     const o = Orders.get(id);
     UI.modal({
       title: '回報付款',
-      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>，再按下面的按鈕通知會計。</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small pl" style="margin:0">${TH('report.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="rp-err" role="alert"></p></div>`,
-      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">我已匯款，通知會計</button>',
+      foot: `<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">${TH('report.button')}</button>`,
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#rp-ok', m).addEventListener('click', async () => {
@@ -2040,14 +2050,14 @@ const OrderUI = {
     tip = tip && names.length > 0 && methods.length > 0;
     if (!review && !tip) return;
     const duo = names.length === 2;
-    const reviewHTML = review ? `<p class="invite" style="margin:0">${INVITE_TEXT}</p><h4 style="margin:0">陪陪評分表（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
+    const reviewHTML = review ? `<p class="invite pl" style="margin:0">${TH('rating.invite')}</p><h4 style="margin:0">陪陪評分表（填 1～5，5 為滿分）</h4>${rateIds.map(rateForm).join('')}` : '';
     const tipHTML = tip ? `<div class="tipbox stack"><div><b>給小費（全額給打手，不抽成）</b></div>
       ${duo ? '<div class="chips" style="margin:0"><button class="chip on" data-mode="even">兩位平分</button><button class="chip" data-mode="each">各自金額</button></div>' : ''}
       <div id="tp-even"><div class="chips" style="margin:0">${[[0, '不給'], [50, '$50'], [100, '$100'], [200, '$200'], [-1, '自訂']].map(([v, t], i) => `<button class="chip${i ? '' : ' on'}" data-amt="${v}">${t}</button>`).join('')}</div><label class="f" id="tp-custom-wrap" hidden>自訂金額<input type="number" min="1" id="tp-custom"></label></div>
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>
-      <p class="small muted" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE。</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
+      <p class="small muted pl" style="margin:0">${TH('tip.intro', { line: esc(Store.settings().lineId || '') })}</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
     UI.modal({
       title: review && tip ? '評分與小費' : review ? '填評分表' : '給小費',
       body: `<div class="stack">${reviewHTML}${tipHTML}<p class="err" id="fb-err" role="alert"></p></div>`,
@@ -2143,7 +2153,7 @@ UI.actions.bell = () => {
 UI.pages.me = el => {
   const me = Store.me;
   if (!me) {
-    el.innerHTML = `<div class="card center"><div class="success-badge">${brandMark()}</div><h2>我的訂單</h2><p class="muted">用手機號碼登入後就能看到自己的訂單。</p><button class="btn" data-act="login">登入</button></div>`;
+    el.innerHTML = `<div class="card center"><div class="success-badge">${brandMark()}</div><h2>我的訂單</h2><p class="muted pl">${TH('me.guest')}</p><button class="btn" data-act="login">登入</button></div>`;
     return;
   }
   const rank = o => (o.status === '待顧客確認' ? 0 : 1);
@@ -2163,16 +2173,16 @@ UI.pages.me = el => {
     ${o.payStatus === '未付款' && o.status !== '已取消' ? b('pay', o.id, '回報付款') : ''}
     ${o.status === '待確認' ? b('cancel', o.id, '取消訂單', 'danger') : ''}
     ${o.status === '已結單' ? (toRate(o).length ? b('review', o.id, '填評分表', 'cream') : '') + (o.slots.some(s => s.playerId) ? b('tip', o.id, '給小費', 'cream') : '') : ''}
-    <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`).join('') || '<p class="empty">還沒有訂單</p>'}</div>`;
+    <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`).join('') || `<p class="empty">${TH('me.empty')}</p>`}</div>`;
 };
 /* 後台：老闆／客服／會計／打手 */
 const TABS = {
   overview: ['總覽', 'chart'], accounts: ['帳號管理', 'users'], mypay: ['我的薪資', 'coin'], orders: ['訂單管理', 'list'], ledger: ['帳務表', 'sheet'], pending: ['待確認收款', 'check'], expenses: ['支出', 'wallet'], payroll: ['薪資', 'coin'], export: ['匯出', 'down'],
   ratings: ['評分', 'star'], customers: ['顧客', 'users'], dispatch: ['派單台', 'head'], hall: ['搶單大廳', 'grab'],
-  plans: ['方案管理', 'tag'], look: ['外觀設定', 'paw'], players: ['打手管理', 'users'], settings: ['設定', 'gear'], board: ['我的看板', 'chart'], mine: ['我的訂單', 'cal'], profile: ['我的資料', 'paw']
+  plans: ['方案管理', 'tag'], look: ['外觀設定', 'paw'], texts: ['網站文字', 'chat'], players: ['打手管理', 'users'], settings: ['設定', 'gear'], board: ['我的看板', 'chart'], mine: ['我的訂單', 'cal'], profile: ['我的資料', 'paw']
 };
 const ROLE_TABS = {
-  boss: ['overview', 'dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'accounts', 'plans', 'players', 'look', 'settings'],
+  boss: ['overview', 'dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'accounts', 'plans', 'players', 'look', 'texts', 'settings'],
   cs: ['dispatch', 'orders', 'customers', 'hall', 'ratings', 'accounts', 'mypay'],
   accountant: ['dispatch', 'customers', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings'],
   player: ['board', 'hall', 'mine', 'profile']
@@ -2197,7 +2207,7 @@ const unpaidOf = o => (o.status === '已取消' || o.payStatus === '已退款' ?
 UI.pages.admin = el => {
   const me = Store.me, box = (title, text, more = '') => { el.innerHTML = `<div class="card center" id="gate"><div class="success-badge">${brandMark()}</div><h2>${title}</h2><p class="muted">${text}</p>${more}</div>`; };
   const back = '<a class="btn soft" href="../">回前台網站</a>';
-  if (!me) return box('員工後台', Store.notice ? esc(Store.notice) : '請用員工帳號登入。', `<div class="row" style="justify-content:center"><button class="btn" data-act="login">登入</button>${back}</div>`);
+  if (!me) return box('員工後台', Store.notice ? esc(Store.notice) : TH('admin.gate'), `<div class="row" style="justify-content:center"><button class="btn" data-act="login">登入</button>${back}</div>`);
   const s = UI.session();
   if (!s) return box('沒有後台權限', UI.staffRoles().includes('player') ? '你的打手資料還沒設定好，請找老闆。' : '這個帳號沒有員工身分。要當員工請到前台右上角「申請成為員工」，老闆核准後才能進來。', `<div class="row" style="justify-content:center">${back}<button class="btn danger" data-act="logout">登出</button></div>`);
   const tabs = ROLE_TABS[s.role] || [];
@@ -3113,7 +3123,7 @@ UI.actions['save-settings'] = () => {
 };
 /* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '' };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '' };
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
   const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
   const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7', 'grid-pink': '#f7c3d2' };
@@ -3122,6 +3132,9 @@ const Look = (() => {
   const ACCENT = [['奶黃', ''], ['櫻粉', '#ffd0da'], ['天藍', '#cbe6f7'], ['薄荷', '#cdeed8']];
   const BG = [['米色', ''], ['粉紅', '#fde6ee'], ['淡藍', '#e6f0fa'], ['薄荷', '#e6f4ea'], ['淡紫', '#efe8fa'], ['純白', '#f7f7f7']];
   const BASE = { primary: '#2f4a3a', accent: '#ffe7a3', bg: '#f6efe2' };
+  /* 自己上傳的背景圖上面蓋一層淡色的不透明度：就算圖是全黑，頁面上的字仍看得清楚 */
+  const VEIL = 0.72;
+  const hasImage = look => safeImage(look.bgImage) && hex(look.bgImageTone);
 
   const hex = v => /^#[0-9a-fA-F]{6}$/.test(v || '');
   const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -3137,19 +3150,21 @@ const Look = (() => {
     const light = {}, dark = {};
     const P = hex(look.primary) ? look.primary : '', A = hex(look.accent) ? look.accent : '';
     /* 自選的背景色太深或太鮮豔時，自動往白色調淡到文字看得清楚為止（色調保留） */
-    const pat = PATTERN_DEEP[look.pattern] ? look.pattern : '';
-    let B = pat ? PATTERN_BG[pat] : hex(look.bg) ? look.bg.toLowerCase() : '';
+    const own = hasImage(look), pat = !own && PATTERN_DEEP[look.pattern] ? look.pattern : '';
+    let B = own ? look.bgImageTone.toLowerCase() : pat ? PATTERN_BG[pat] : hex(look.bg) ? look.bg.toLowerCase() : '';
     if (B) { const raw = B; for (let t = 0; t <= 1.001 && lum(B) < 0.72; t += 0.04) B = mix(raw, '#ffffff', t); }
     /* 主色要在哪些底色上看得清楚 */
     const L = B ? { bg: B, bg2: mix(B, '#000000', 0.06), card: mix(B, '#ffffff', 0.86), line: mix(B, '#000000', 0.13) } : { bg: '#f6efe2', bg2: '#efe5d1', card: '#fffdf7', line: '#e6dcc6' };
     const D = B ? { bg: mix(B, '#000000', 0.9), bg2: mix(B, '#000000', 0.86), card: mix(B, '#000000', 0.82), line: mix(B, '#000000', 0.7) } : { bg: '#171c19', bg2: '#1e2521', card: '#232b26', line: '#38433c' };
+    /* 圖案或圖片上最深的地方，字也要看得清楚 */
+    const deep = own ? [mix('#000000', L.bg, VEIL)] : pat ? [PATTERN_DEEP[pat]] : [];
     if (B) {
-      Object.assign(light, L, { muted: until('#6d6759', [L.bg, L.bg2, L.card, ...(pat ? [PATTERN_DEEP[pat]] : [])], '#000000') });
+      Object.assign(light, L, { muted: until('#6d6759', [L.bg, L.bg2, L.card, ...deep], '#000000') });
       Object.assign(dark, D, { muted: until('#b0ab99', [D.bg, D.bg2, D.card], '#ffffff') });
-      if (!P) { light.green = until(BASE.primary, [L.bg2, L.card, ...(pat ? [PATTERN_DEEP[pat]] : [])], '#000000'); dark.green = until('#9fcfb1', [D.card, D.bg2, D.bg], '#ffffff'); dark.fill = dark.green; }
+      if (!P) { light.green = until(BASE.primary, [L.bg2, L.card, ...deep], '#000000'); dark.green = until('#9fcfb1', [D.card, D.bg2, D.bg], '#ffffff'); dark.fill = dark.green; }
     }
     if (P) {
-      const green = until(P, [L.bg2, L.card, ...(pat ? [PATTERN_DEEP[pat]] : [])], '#000000');
+      const green = until(P, [L.bg2, L.card, ...deep], '#000000');
       const brand = until(P, ['#fdf8ea'], '#000000', 7);
       const night = until(mix(P, '#ffffff', 0.35), [D.card, D.bg2, D.bg], '#ffffff');
       Object.assign(light, { fill: P, green, green2: mix(green, '#ffffff', 0.12), 'on-green': onColor(P), sky: mix(P, L.card, 0.72), brand, brand2: mix(brand, '#ffffff', 0.08), 'bubble-ink': brand });
@@ -3158,9 +3173,9 @@ const Look = (() => {
     if (A) {
       let ink = until(mix(A, '#000000', 0.65), [A], '#000000');
       if (contrast(ink, A) < 4.5) ink = onColor(A);
-      const deep = mix(A, '#000000', 0.62);
+      const shade = mix(A, '#000000', 0.62);
       Object.assign(light, { cream: A, 'cream-ink': ink, accent: A, 'accent-ink': ink });
-      Object.assign(dark, { cream: deep, 'cream-ink': until(mix(A, '#ffffff', 0.5), [deep], '#ffffff') });
+      Object.assign(dark, { cream: shade, 'cream-ink': until(mix(A, '#ffffff', 0.5), [shade], '#ffffff') });
     }
     if (P || A) {
       const acc = A || BASE.accent, br = light.brand || BASE.primary;
@@ -3170,10 +3185,13 @@ const Look = (() => {
   }
   function css(look) {
     const v = vars(look), block = (sel, o) => (Object.keys(o).length ? `${sel}{${Object.entries(o).map(([k, x]) => `--${k}:${x}`).join(';')}}` : '');
-    const pat = PATTERN_DEEP[look.pattern] ? look.pattern : '';
+    const own = hasImage(look), pat = !own && PATTERN_DEEP[look.pattern] ? look.pattern : '';
     /* 花樣鋪在固定的底層（不用 background-attachment:fixed，手機捲動才順）；深色模式不鋪 */
     const L = ':root:not([data-theme="dark"]) body';
-    const img = pat === 'grid-pink'
+    const veil = own ? `rgba(${rgb(v.light.bg).join(',')},${VEIL})` : '';
+    const img = own
+      ? `${L}{background-image:none}${L}::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(${veil},${veil}),url("${look.bgImage}") ${look.bgImageMode === 'tile' ? 'left top/260px repeat' : 'center/cover no-repeat'}}`
+      : pat === 'grid-pink'
       ? `${L}{background-image:linear-gradient(rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(rgba(240,130,165,.16) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.16) 1px,transparent 1px);background-size:120px 120px,120px 120px,24px 24px,24px 24px;background-position:-1px -1px}`
       : pat ? `${L}{background-image:none}${L}::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:url("${baseUrl()}bg/${pat}.webp") center/cover no-repeat}` : '';
     return block(':root', v.light) + block(':root[data-theme="dark"]', v.dark) + img;
@@ -3188,24 +3206,39 @@ const Look = (() => {
     if (el.textContent !== text) el.textContent = text;
     if (remember && (Store.pref('lookcss') || '') !== text) Store.setPref('lookcss', text);
   }
-  /* 寫進雲端：look = {logo_path, cover_path, primary, accent} */
+  /* 圖片的平均色（#rrggbb），當作整頁底色的依據 */
+  const averageColor = src => new Promise((res, rej) => {
+    const img = new Image();
+    img.onerror = rej;
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 32;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 32, 32);
+      const d = g.getImageData(0, 0, 32, 32).data;
+      res('#' + [0, 1, 2].map(k => Math.round(d.reduce((n, x, i) => (i % 4 === k ? n + x : n), 0) / 1024).toString(16).padStart(2, '0')).join(''));
+    };
+    img.src = src;
+  });
+  /* 寫進雲端：look = {logo_path, cover_path, primary, accent, bg, pattern, bg_image_path, bg_image_mode, bg_image_tone} */
   async function save(patch) {
     const l = get();
-    const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '', ...patch };
+    const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '',
+      bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '', ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
   const setPlanImage = (id, path) => q(sb.from('plans').update({ image_path: path }).eq('id', id));
   /* 選檔 → 縮圖 → 上傳到公開空間，回傳路徑 */
   const uploadPublic = data => Files.upload('public-images', Store.settings().clubId, data);
-  return { DEFAULT, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, setPlanImage, uploadPublic };
+  return { DEFAULT, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
 })();
 
 /* 有上傳 Logo 就用圖片，否則用鼠鼠 */
 const brandMark = () => { const l = Look.get().logo; return safeImage(l) ? `<img class="brandimg" src="${l}" alt="">` : logoSVG(); };
 const readPicture = async (file, kind) => {
   try {
-    return await ({ logo: () => resizeImage(file, 256, 0.85, { keepAlpha: true }), cover: () => resizeImage(file, 1200, 0.75, { byWidth: true }), plan: () => resizeImage(file, 640, 0.75) })[kind]();
+    return await ({ logo: () => resizeImage(file, 256, 0.85, { keepAlpha: true }), cover: () => resizeImage(file, 1200, 0.75, { byWidth: true }), plan: () => resizeImage(file, 640, 0.75), 'bg-cover': () => resizeImage(file, 1600, 0.72), 'bg-tile': () => resizeImage(file, 512, 0.72) })[kind]();
   } catch (e) { UI.toast('這個檔案讀不出圖片', 'bad'); return ''; }
 };
 
@@ -3217,6 +3250,12 @@ const lookImage = (k, title, hint, src, fallback) => `<div class="card" data-loo
 const swatches = (k, title, list, cur, custom = true) => `<div class="card" data-look="${k}"><h3>${title}</h3><div class="row">${list.map(([n, v]) => `<button class="swatch${cur === v ? ' on' : ''}" data-act="lk-color" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}"><i style="background:${v || Look.BASE[k]}"></i>${n}</button>`).join('')}
   ${custom ? `<label class="check">自訂<input type="color" id="lk-${k}" value="${esc(cur || Look.BASE[k])}" data-change="lk-custom" data-k="${k}"></label>` : ''}</div></div>`;
 
+const ownBackground = look => `<div class="lk-own"><h4>自己的背景圖</h4><p class="muted small">上傳後會取代上面的花樣和背景色，圖上會蓋一層淡色讓文字看得清楚；深色模式不顯示。材質小圖請先選「重複拼貼」再上傳。</p>
+  <div class="row" role="group" aria-label="背景圖顯示方式">${[['鋪滿整頁', 'cover'], ['重複拼貼', 'tile']].map(([n, v]) => `<button class="swatch${look.bgImageMode === v ? ' on' : ''}" data-act="lk-mode" data-v="${v}" aria-pressed="${look.bgImageMode === v}">${n}</button>`).join('')}</div>
+  ${safeImage(look.bgImage) ? `<div class="lk-thumb"><img src="${look.bgImage}" alt="目前的背景圖"></div>` : ''}
+  <label class="f">上傳自己的背景圖<input type="file" accept="image/*" id="lk-bgimage" data-change="lk-bgimage"></label>
+  ${look.bgImagePath ? '<button class="btn sm soft" data-act="lk-bgimage-clear" style="margin-top:10px">移除背景圖</button>' : ''}</div>`;
+
 PANELS.look = el => {
   const look = Look.get(), plans = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   const sample = plans.find(p => p.on && p.image) || plans.find(p => p.on) || plans[0];
@@ -3227,7 +3266,7 @@ PANELS.look = el => {
     ${swatches('primary', '主色', Look.PRIMARY, look.primary)}
     ${swatches('accent', '點綴色', Look.ACCENT, look.accent)}
     ${swatches('bg', '背景色', Look.BG, look.bg)}
-    <div class="card" data-look="pattern"><h3>背景花樣</h3><p class="muted small">選了花樣就會蓋過上面的背景色；深色模式不顯示花樣。</p><div class="row">${Look.PATTERN.map(([n, v]) => `<button class="swatch${(look.pattern || '') === v ? ' on' : ''}" data-act="lk-color" data-k="pattern" data-v="${v}" aria-pressed="${(look.pattern || '') === v}">${n}</button>`).join('')}</div></div>
+    <div class="card" data-look="pattern"><h3>背景花樣</h3><p class="muted small">選了花樣就會蓋過上面的背景色；深色模式不顯示花樣。</p><div class="row">${Look.PATTERN.map(([n, v]) => `<button class="swatch${(look.pattern || '') === v ? ' on' : ''}" data-act="lk-color" data-k="pattern" data-v="${v}" aria-pressed="${(look.pattern || '') === v}">${n}</button>`).join('')}</div>${ownBackground(look)}</div>
     <p class="muted small" style="margin-top:-8px">背景色可以自選任何顏色；選得太深時會自動調淡，確保文字看得清楚。深色模式會換成同色調的深底。</p>
     <div class="card"><h3>方案圖片</h3><p class="muted small">有圖片的方案，卡片和介紹視窗上方會顯示橫幅。</p>${plans.map(p => `<div class="lk-plan" data-planimg="${esc(p.id)}"><div class="lk-mini">${safeImage(p.image) ? `<img src="${p.image}" alt="">` : icon(p.icon)}</div><b>${esc(p.name)}</b>
       <label class="f"><span class="small">上傳</span><input type="file" accept="image/*" id="lk-plan-${esc(p.id)}" data-change="lk-plan" data-id="${esc(p.id)}"></label>${p.image ? `<button class="btn sm soft" data-act="lk-plan-clear" data-id="${esc(p.id)}">移除</button>` : ''}</div>`).join('')}</div>
@@ -3246,6 +3285,13 @@ UI.changes['lk-file'] = async b => {
 UI.changes['lk-custom'] = b => { if (can('look')) act(() => Look.save({ [b.dataset.k]: b.value }), '顏色已套用'); };
 UI.actions['lk-color'] = b => { if (can('look')) act(() => Look.save({ [b.dataset.k]: b.dataset.v }), '顏色已套用'); };
 UI.actions['lk-clear'] = b => { if (can('look')) act(() => Look.save({ [`${b.dataset.k}_path`]: '' }), '已恢復預設'); };
+UI.changes['lk-bgimage'] = async b => {
+  if (!can('look') || !b.files[0]) return;
+  const data = await readPicture(b.files[0], `bg-${Look.get().bgImageMode}`);
+  if (data) act(async () => Look.save({ bg_image_tone: await Look.averageColor(data), bg_image_path: await Look.uploadPublic(data) }), '背景圖已套用');
+};
+UI.actions['lk-mode'] = b => { if (can('look')) act(() => Look.save({ bg_image_mode: b.dataset.v }), '已套用'); };
+UI.actions['lk-bgimage-clear'] = () => { if (can('look')) act(() => Look.save({ bg_image_path: '', bg_image_tone: '' }), '已移除背景圖'); };
 UI.changes['lk-plan'] = async b => {
   if (!can('look') || !b.files[0]) return;
   const data = await readPicture(b.files[0], 'plan');
@@ -3254,12 +3300,131 @@ UI.changes['lk-plan'] = async b => {
 UI.actions['lk-plan-clear'] = b => { if (can('look')) act(() => Look.setPlanImage(b.dataset.id, ''), '已移除圖片'); };
 UI.actions['lk-reset'] = async () => {
   if (!can('look')) return;
-  if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、顏色和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
+  if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、背景圖、顏色和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
   act(async () => {
     await q(sb.from('plans').update({ image_path: '' }).eq('club_id', Store.settings().clubId));
-    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '' });
+    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '', bg_image_path: '', bg_image_mode: 'cover', bg_image_tone: '' });
   }, '已恢復預設外觀');
 };
+/* 網站文字：顧客看得到、老闆可以自己改的字。老闆改過的存在 club_settings.texts（兩家各自一份），沒改的用這裡的預設。
+   一律當純文字：放進 HTML 用 TH()（先跳脫，再代入 {line} 這類代號），放進 textContent 用 T()。 */
+const Texts = (() => {
+  const list = [];
+  const add = (group, rows) => rows.forEach(([key, label, def, multiline = false]) => list.push({ key, group, label, def, multiline, max: multiline ? 300 : 120 }));
+  add('首頁', [
+    ['home.badge', '主視覺小標籤', '三角洲行動 護航陪玩'],
+    ['home.title1', '大標題第一行', '跟緊打手'],
+    ['home.title2', '大標題第二行（有底線）', '滿載撤離'],
+    ['home.btnBook', '主視覺按鈕：預約', '立即預約'],
+    ['home.btnPlayers', '主視覺按鈕：看打手', '看看打手'],
+    ['home.stepsTitle', '步驟區標題', '三步驟開撤'],
+    ['home.step1t', '步驟 1 標題', '選方案'],
+    ['home.step1d', '步驟 1 說明', '體驗、護航、賭紅、趣味單，挑你想玩的。', true],
+    ['home.step2t', '步驟 2 標題', '選打手和時間'],
+    ['home.step2d', '步驟 2 說明', '指定喜歡的打手，或交給客服安排。', true],
+    ['home.step3t', '步驟 3 標題', '匯款完成'],
+    ['home.step3d', '步驟 3 說明', '明細截圖或拍照傳至官方 LINE，會計確認就排單。', true],
+    ['home.plansTitle', '方案區標題', '熱門方案'],
+    ['home.playersTitle', '打手區標題', '人氣打手'],
+    ['home.playersEmpty', '打手區沒有資料時', '打手資料整理中。'],
+    ['home.scoresTitle', '評分區標題', '打手評分'],
+    ['home.scoresEmpty', '評分區沒有資料時', '還沒有評分。']
+  ]);
+  add('LINE 客服列與頁尾', [
+    ['line.label', '客服列小字', 'LINE 官方客服・營業 {open}–{close}'],
+    ['line.button', '客服列按鈕', '複製 ID'],
+    ['footer.text', '頁尾文字', '{name}']
+  ]);
+  add('服務方案', [
+    ['plans.title', '頁面標題', '服務方案'],
+    ['plans.intro', '頁面說明', '點卡片看子方案、完成條件與加購項目。', true],
+    ['plans.empty', '沒有方案時', '目前沒有上架的方案']
+  ]);
+  add('打手名冊', [
+    ['players.title', '頁面標題', '打手名冊'],
+    ['players.empty', '分類裡沒有人時', '這個分類目前沒有人']
+  ]);
+  add('顧客評價', [
+    ['reviews.title', '頁面標題', '顧客評價'],
+    ['reviews.intro', '總分旁的說明', '總滿意度・共 {count} 份評分・已結單的顧客可在「我的訂單」填陪陪評分表', true],
+    ['reviews.empty', '沒有評分時', '還沒有評分。']
+  ]);
+  add('付款方式', [
+    ['pay.title', '頁面標題', '付款方式'],
+    ['pay.intro', '付款說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE {line}。', true],
+    ['pay.empty', '還沒有收款方式時', '俱樂部還沒有設定收款方式。']
+  ]);
+  add('預約', [
+    ['booking.doneTitle', '預約送出後的標題', '預約送出啦！'],
+    ['booking.notOpenTitle', '尚未開放下單的標題', '目前尚未開放線上下單'],
+    ['booking.notOpen', '尚未開放下單的說明', '俱樂部還在設定收款方式，想預約請先聯絡 LINE 客服 {line}。', true]
+  ]);
+  add('回報付款、儲值、小費', [
+    ['report.intro', '回報付款視窗的說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE {line}，再按下面的按鈕通知會計。', true],
+    ['report.button', '回報付款視窗的送出按鈕', '我已匯款，通知會計'],
+    ['topup.intro', '儲值的付款說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE {line}。', true],
+    ['tip.intro', '小費的付款說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE。', true]
+  ]);
+  add('我的訂單與評分表', [
+    ['me.guest', '沒登入時的說明', '用手機號碼登入後就能看到自己的訂單。', true],
+    ['me.empty', '沒有訂單時', '還沒有訂單'],
+    ['rating.invite', '評分表邀請文字', '如果闆闆願意，可以幫我們填寫一下陪陪評分表～這能讓我們更直接的收到闆闆意見，便加以改進', true]
+  ]);
+  add('員工後台', [['admin.gate', '後台登入前的說明', '請用員工帳號登入。']]);
+  return { list, defaults: Object.fromEntries(list.map(x => [x.key, x.def])) };
+})();
+
+const T = key => { const v = (Store.settings().texts || {})[key]; return typeof v === 'string' && v.trim() ? v : Texts.defaults[key]; };
+/* vars 的值要是已經跳脫過的 HTML */
+const TH = (key, vars = {}) => esc(T(key)).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m));
+
+/* ---------- 後台：網站文字（老闆） ---------- */
+const TextsPanel = (() => {
+  const CODES = { line: 'LINE ID', open: '開始營業時間', close: '打烊時間', name: '俱樂部名稱', count: '評分份數' };
+  let draft = null;   // 存檔失敗時保留打好的內容
+  const item = x => {
+    const val = draft && x.key in draft ? draft[x.key] : T(x.key);
+    const attrs = `data-f maxlength="${x.max}" placeholder="${esc(x.def)}"`;
+    const codes = (x.def.match(/\{\w+\}/g) || []).map(c => `${c} 會換成${CODES[c.slice(1, -1)]}`).join('、');
+    return `<div class="tx-item" data-tx="${x.key}"><label class="f">${esc(x.label)}${x.multiline ? `<textarea ${attrs} rows="3">${esc(val)}</textarea>` : `<input ${attrs} value="${esc(val)}">`}</label>
+      <div class="tx-foot"><span class="small muted">預設：${esc(x.def)}${codes ? `<br>${esc(codes)}` : ''}</span><button class="btn sm soft" data-act="tx-reset" data-k="${x.key}">恢復預設</button></div></div>`;
+  };
+  async function write(texts) {
+    const rows = await q(sb.from('club_settings').update({ texts }).eq('club_id', Store.settings().clubId).select('club_id'));
+    if (!rows.length) throw new Error('沒有權限');
+    draft = null;
+  }
+  PANELS.texts = el => {
+    const groups = [...new Set(Texts.list.map(x => x.group))];
+    el.innerHTML = `<h2>網站文字</h2><p class="muted small">改好後按最下面的「儲存文字」，顧客就會看到。留空或按「恢復預設」會用原本的字（也要記得儲存）。</p>
+    <div class="stack tx-panel">${groups.map(g => `<div class="card"><h3>${esc(g)}</h3>${Texts.list.filter(x => x.group === g).map(item).join('')}</div>`).join('')}
+      <p class="err" id="tx-err" role="alert"></p><div class="row between"><button class="btn" data-act="tx-save">儲存文字</button><button class="btn danger" data-act="tx-reset-all">全部恢復預設</button></div></div>`;
+  };
+  UI.actions['tx-reset'] = b => {
+    const x = Texts.list.find(t => t.key === b.dataset.k);
+    $('[data-f]', b.closest('.tx-item')).value = x.def;
+    UI.dirty = true;
+  };
+  UI.actions['tx-save'] = async () => {
+    if (!can('texts')) return;
+    const values = {}, changed = {};
+    for (const x of Texts.list) {
+      const v = $(`[data-tx="${x.key}"] [data-f]`).value.trim();
+      values[x.key] = v || x.def;
+      if (v.length > x.max) return UI.toast(`「${x.group}・${x.label}」最多 ${x.max} 個字`, 'bad');
+      if (v && v !== x.def) changed[x.key] = v;
+    }
+    draft = values;
+    UI.dirty = false;
+    if (!await act(() => write(changed), '文字已儲存', $('#tx-err'))) UI.dirty = true;
+  };
+  UI.actions['tx-reset-all'] = async () => {
+    if (!can('texts')) return;
+    if (!await UI.ask({ title: '全部恢復預設文字', text: '所有改過的網站文字都會換回原本的字。', ok: '恢復預設', danger: true })) return;
+    UI.dirty = false;
+    act(() => write({}), '已恢復預設文字');
+  };
+})();
 /* 帳號管理、員工申請、薪資設定 */
 const Accounts = (() => {
   const APPLY = [['player', '打手'], ['cs', '客服'], ['accountant', '會計']];
@@ -3454,7 +3619,7 @@ const Wallet = (() => {
       body: `<div class="stack"><p class="small muted" id="tu-terms" style="margin:0;white-space:pre-line">${esc(Store.settings().walletTerms)}</p>
         <div class="stack" role="radiogroup" aria-label="儲值方案" id="tu-plans">${plans.map((p, i) => `<label class="opt" data-wplan="${esc(p.id)}"><input type="radio" name="tu-plan" value="${esc(p.id)}"${i ? '' : ' checked'}><span><b>${esc(planLabel(p))}</b><br><span class="small muted">${validText(p.days)}</span></span></label>`).join('')}</div>
         <label class="f">付款方式<select id="tu-method">${options(methods.map(m => [m.id, m.name]), methods[0].id)}</select></label><div id="tu-info">${info(methods[0].id)}</div>
-        <p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>。</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+        <p class="small pl" style="margin:0">${TH('topup.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="tu-err" role="alert"></p></div>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="tu-ok">我已付款，送出</button>',
       onMount: m => {

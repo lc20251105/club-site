@@ -44,7 +44,7 @@ const Wallet = (() => {
       body: `<div class="stack"><p class="small muted" id="tu-terms" style="margin:0;white-space:pre-line">${esc(Store.settings().walletTerms)}</p>
         <div class="stack" role="radiogroup" aria-label="儲值方案" id="tu-plans">${plans.map((p, i) => `<label class="opt" data-wplan="${esc(p.id)}"><input type="radio" name="tu-plan" value="${esc(p.id)}"${i ? '' : ' checked'}><span><b>${esc(planLabel(p))}</b><br><span class="small muted">${validText(p.days)}</span></span></label>`).join('')}</div>
         <label class="f">付款方式<select id="tu-method">${options(methods.map(m => [m.id, m.name]), methods[0].id)}</select></label><div id="tu-info">${info(methods[0].id)}</div>
-        <p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>。</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+        <p class="small pl" style="margin:0">${TH('topup.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="tu-err" role="alert"></p></div>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="tu-ok">我已付款，送出</button>',
       onMount: m => {

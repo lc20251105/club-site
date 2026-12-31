@@ -315,7 +315,7 @@ const UI = {
     const out = (href, label) => `<a href="${href}" data-out-link>${label}</a>`;
     Look.apply();
     $('#brandname').textContent = st.name;
-    $('#footname').textContent = st.name;
+    $('#footname').textContent = T('footer.text').replace(/\{name\}/g, () => st.name);
     $('#logo').innerHTML = brandMark();
     if (APP === 'site') {
       $('#topnav').innerHTML = link('plans', '服務方案') + link('players', '打手名冊') + link('reviews', '顧客評價') + link('pay', '付款方式') +
