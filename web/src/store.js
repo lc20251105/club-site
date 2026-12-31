@@ -16,7 +16,7 @@ const Store = (() => {
   const pref = k => { if (k in memPref) return memPref[k]; try { return window.localStorage.getItem(PREF + k); } catch (e) { return null; } };
   const setPref = (k, v) => { memPref[k] = v; try { window.localStorage.setItem(PREF + k, v); } catch (e) { /* 沒有 localStorage 就只記在記憶體 */ } };
 
-  const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', feeCommissioned: true, texts: {} });
+  const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, feeCommissioned: true, texts: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
     flashSales: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
@@ -82,7 +82,7 @@ const Store = (() => {
     return {
       id: o.id, no: o.order_no, createdAt: tpeStamp(o.created_at), createdIso: o.created_at, updatedAt: o.updated_at, customerId: o.customer_id, planId: o.plan_id, planName: o.plan_name, subName: o.sub_name,
       unit: o.unit, billing: o.billing, qty: o.qty, hours: o.hours, reservedHours: o.reserved_hours, isLong: o.is_long, hoursMin: o.hours_min, teamSize: o.team_size, date: o.play_date, start: hourLabel(o.start_hour), startHour: o.start_hour,
-      status: o.status, closedAt: tpeStamp(o.closed_at), rules: o.rules,
+      status: o.status, closedAt: tpeStamp(o.closed_at), closedIso: o.closed_at || '', rules: o.rules,
       report: o.report_at ? { by: o.report_by, at: tpeStamp(o.report_at), actual: o.report_actual, note: o.report_note, images: o.report_images || [], result: o.report_result || {} } : null,
       dispute: o.dispute_at ? { at: tpeStamp(o.dispute_at), reason: o.dispute_reason, images: o.dispute_images || [], result: o.dispute_result || '', note: o.dispute_note || '', by: o.dispute_by || '' } : null,
       addons: bill ? bill.addons : [], addonTotal: bill ? bill.addon_total : 0, due: bill ? bill.due : null, payMethod: bill ? bill.pay_method_id || '' : '',
@@ -139,7 +139,7 @@ const Store = (() => {
       rpc('flash_sale_list', { p_club: cid })
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, reportOn: cs.payment_report_enabled !== false, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });

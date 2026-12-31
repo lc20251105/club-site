@@ -36,8 +36,10 @@ UI.pages.admin = el => {
   const tabs = ROLE_TABS[s.role] || [];
   if (!tabs.includes(Admin.tab)) Admin.tab = tabs[0];
   const pending = s.role === 'boss' ? Store.list('applications').filter(a => a.status === 'pending').length : 0;
+  /* 關閉「客人匯款回報」後沒有回報通知，在分頁上標出待確認筆數 */
+  const toConfirm = !reportOn() && tabs.includes('pending') ? pendingItems().total : 0;
   el.innerHTML = `<div class="admin"><nav class="side" aria-label="後台分頁"><div class="who">${esc(UI.roleName[s.role])}後台</div>
-    ${tabs.map(t => { const n = t === 'hall' && s.role === 'player' && Admin.tab !== 'hall' ? Hall.unread(s.id) : t === 'accounts' ? pending : t === 'dispatch' ? Overdue.list().length : 0; return `<button data-act="tab" data-tab="${t}" class="${t === Admin.tab ? 'on' : ''}">${icon(TABS[t][1])}${TABS[t][0]}${n ? `<span class="count">${n}</span>` : ''}</button>`; }).join('')}</nav>
+    ${tabs.map(t => { const n = t === 'hall' && s.role === 'player' && Admin.tab !== 'hall' ? Hall.unread(s.id) : t === 'accounts' ? pending : t === 'dispatch' ? Overdue.list().length : t === 'pending' ? toConfirm : 0; return `<button data-act="tab" data-tab="${t}" class="${t === Admin.tab ? 'on' : ''}">${icon(TABS[t][1])}${TABS[t][0]}${n ? `<span class="count">${n}</span>` : ''}</button>`; }).join('')}</nav>
     <section id="panel" data-panel="${Admin.tab}"></section></div>`;
   PANELS[Admin.tab]($('#panel'));
 };
@@ -361,19 +363,24 @@ UI.changes.cell = input => {
 };
 
 /* ---------- 待確認收款 ---------- */
-PANELS.pending = el => {
-  const os = Store.list('orders').filter(o => o.payStatus === '已回報').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+/* 要對帳的項目。關閉「客人匯款回報」時顧客無法回報，所以沒取消的未付款訂單全部列入 */
+const pendingItems = () => {
+  const os = Store.list('orders').filter(o => o.payStatus === '已回報' || (!reportOn() && owes(o))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const tips = [];
   Store.list('orders').forEach(o => o.tips.forEach(t => { if (t.status === '待確認') tips.push({ o, t }); }));
-  const ups = Store.list('topups'), total = os.length + tips.length + ups.length;
-  el.innerHTML = `<h2>待確認收款（${total}）</h2><p class="small muted">顧客回報後會出現在這裡，對完帳按確認。</p>
+  const ups = Store.list('topups');
+  return { os, tips, ups, total: os.length + tips.length + ups.length };
+};
+PANELS.pending = el => {
+  const { os, tips, ups, total } = pendingItems();
+  el.innerHTML = `<h2>待確認收款（${total}）</h2><p class="small muted">${reportOn() ? '顧客回報後會出現在這裡，對完帳按確認。' : '本店已關閉「客人匯款回報」：未付款的訂單都列在這裡，收到官方 LINE 的匯款明細、對完帳按確認。儲值請到「顧客」頁用代客儲值入帳。'}</p>
   <div class="grid">${os.map(o => `<article class="card stripe" style="--stripe:#e2a93f" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${o.status === '已取消' ? badge(o.status, ORDER_BADGE) : badge(o.payStatus, PAY_BADGE)}</div>
   <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>方案</span><b>${esc(o.planName)}</b></div><div class="kv"><span>付款方式</span><b>${esc(methodName(o.payMethod))}</b></div>
-  <div class="kv"><span>回報內容</span><b>${esc(o.payReport)}</b></div>${shots(o.payImages, '付款截圖')}<div class="kv"><span>應收</span><b class="price">${money(o.due)}</b></div>
+  ${o.payStatus === '已回報' ? `<div class="kv"><span>回報內容</span><b>${esc(o.payReport)}</b></div>` : ''}${shots(o.payImages, '付款截圖')}<div class="kv"><span>應收</span><b class="price">${money(o.due)}</b></div>
   <button class="btn block" style="margin-top:12px" data-act="confirm-pay" data-id="${esc(o.id)}">確認已收款</button></article>`).join('')}
   ${tips.map(({ o, t }) => `<article class="card stripe" style="--stripe:#d98a74" data-tip="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="tag cream">顧客小費</span></div>
   <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>給</span><b>${(t.playerIds || o.slots.map(s => s.playerId)).map((pid, i) => (t.parts[i] ? `${esc(Orders.pname(pid))} ${money(t.parts[i])}` : '')).filter(Boolean).join('、')}</b></div>
-  <div class="kv"><span>付款方式</span><b>${esc(methodName(t.method))}</b></div><div class="kv"><span>回報內容</span><b>${esc(t.report)}</b></div><div class="kv"><span>小費</span><b class="price">${money(t.amount)}</b></div>
+  <div class="kv"><span>付款方式</span><b>${esc(methodName(t.method))}</b></div>${t.report ? `<div class="kv"><span>回報內容</span><b>${esc(t.report)}</b></div>` : ''}<div class="kv"><span>小費</span><b class="price">${money(t.amount)}</b></div>
   <button class="btn block" style="margin-top:12px" data-act="confirm-tip" data-id="${esc(o.id)}" data-tip="${esc(t.id)}">確認小費入帳</button></article>`).join('')}
   ${ups.map(Wallet.pendingCard).join('')}
   ${total ? '' : '<div class="card empty">沒有待確認的款項，可以去喝珍奶了。</div>'}</div>`;

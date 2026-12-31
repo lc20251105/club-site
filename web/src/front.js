@@ -22,6 +22,17 @@ const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div cl
 const slotLines = o => o.slots.map((s, i) => `<div class="kv"><span>${o.teamSize === 2 ? `位置 ${i + 1}` : '打手費用'}</span><b>${money(s.amount - s.designateFee)}</b></div>`).join('');
 const custName = id => { const c = Store.get('customers', id); return c ? c.nick || fmtPhone(c.phone) || '（未命名）' : '（顧客）'; };
 const methodName = id => (Store.settings().payments.find(m => m.id === id) || {}).name || id || '—';
+/* 老闆可以關掉「客人匯款回報」：顧客只看得到「傳明細到官方 LINE」，沒有回報按鈕與欄位 */
+const reportOn = () => Store.settings().reportOn;
+/* 「結單要顧客確認」：關閉時打手回報就結單 */
+const confirmRequired = () => Store.settings().confirmRequired;
+/* 只是決定要不要顯示按鈕；能不能回報由資料庫決定（結單後 72 小時內） */
+const canReportIssue = o => !confirmRequired() && o.status === '已結單' && !!o.closedIso && Date.now() - Date.parse(o.closedIso) < 72 * 3600e3;
+const rateInvite = o => (!confirmRequired() && o.report && toRate(o).length ? '<p class="small rate-invite" style="margin:10px 0 0"><b>打手已回報完成，歡迎留下評分</b>（選填）</p>' : '');
+const sendSlip = key => `<p class="small pl send-slip" style="margin:10px 0 0">${TH(key, { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p>`;
+const owes = o => o.payStatus === '未付款' && o.status !== '已取消';
+/* 顧客看的付款狀態：關閉回報時，「已收款」寫成「已付款」 */
+const payBadge = o => (APP === 'site' && !reportOn() && o.payStatus === '已收款' ? '<span class="badge ok">已付款</span>' : badge(o.payStatus, PAY_BADGE));
 /* 訂單的付款方式：儲值付款的單附上本金／贈送金拆分 */
 const payText = o => (o.wallet ? `儲值（本金 ${o.walletPrincipal}／贈 ${o.walletBonus}）` : methodName(o.payMethod));
 const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => priceNow(p, s))) : 0);

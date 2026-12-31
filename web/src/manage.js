@@ -261,14 +261,23 @@ PANELS.settings = el => {
     <label class="f full">標語<input id="st-tag" maxlength="80" value="${esc(s.tagline)}"></label>
     <label class="f">預設抽成 %<input type="number" id="st-rate" min="0" max="100" step="1" value="${esc(s.rate)}"><span class="small muted">${esc(s.rateNote)}。只影響之後成立的新訂單。</span></label>
     <label class="f">指定費是否抽成<select id="st-feecut">${options([['yes', '是（指定費一起抽成）'], ['no', '否（指定費全給打手）']], s.feeCommissioned ? 'yes' : 'no')}</select><span class="small muted">只影響之後成立的新訂單。</span></label>
+    <label class="f">客人匯款回報<select id="st-report">${options([['yes', '開啟（客人可在網站按「我已匯款」）'], ['no', '關閉（客人只把明細傳官方 LINE）']], s.reportOn ? 'yes' : 'no')}</select><span class="small muted">關閉後，訂單、儲值、小費都不再讓客人回報匯款，由會計收到明細後直接確認收款（儲值用代客儲值）。</span></label>
     <label class="f">抽成範圍說明<input id="st-note" maxlength="40" value="${esc(s.rateNote)}"></label>
     <label class="f">長單門檻（小時）<input type="number" id="st-long" min="0.5" max="24" step="0.5" value="${esc(s.longHours)}"><span class="small muted">預估超過這個時數的單，只先保留前面這一段時段。</span></label>
-    <label class="f">自動完成時數<input type="number" id="st-auto" min="1" max="168" step="1" value="${esc(s.autoHours)}"><span class="small muted">打手回報打完後，顧客超過這麼多小時沒動作就自動結單（1–168）。</span></label>
+    <label class="f">結單要顧客確認<select id="st-confirm">${options([['no', '關閉（打手回報就結單）'], ['yes', '開啟（顧客確認才結單）']], s.confirmRequired ? 'yes' : 'no')}</select><span class="small muted">關閉：打手回報完成就結單，顧客的評分、小費只是回饋。開啟：回報後要等顧客確認，逾時才自動結單。</span></label>
+    <label class="f">自動完成時數<input type="number" id="st-auto" min="1" max="168" step="1" value="${esc(s.autoHours)}"><span class="small muted">打手回報打完後，顧客超過這麼多小時沒動作就自動結單（1–168）。</span><span class="small muted" id="st-auto-off" hidden>「結單要顧客確認」關閉時用不到這個時數（關閉前就在待顧客確認的單仍照原本時數）。</span></label>
     <label class="f">逾時寬限（分鐘）<input type="number" id="st-grace" min="0" max="600" step="1" value="${esc(s.graceMin)}"><span class="small muted">超過預計結束時間這麼久還沒回報，打手會列入逾時並暫停接單（0–600）。</span></label>
     <label class="f">營業開始<select id="st-open">${options(HOURS, s.open)}</select></label><label class="f">營業結束（可跨日）<select id="st-close">${options(HOURS, s.close)}</select></label></div>
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
     ${Wallet.settingsCard()}`;
+  const autoState = () => {
+    const off = $('#st-confirm', el).value === 'no';
+    $('#st-auto', el).disabled = off;
+    $('#st-auto-off', el).hidden = !off;
+  };
+  $('#st-confirm', el).addEventListener('change', autoState);
+  autoState();
 };
 UI.actions['add-pay'] = () => { $('#st-pays').insertAdjacentHTML('beforeend', payRow({ name: '', desc: '', account: '', on: true })); UI.dirty = true; };
 UI.actions['del-pay'] = b => { b.closest('.rowbox').remove(); UI.dirty = true; };
@@ -285,7 +294,7 @@ UI.actions['save-settings'] = () => {
   if (!(Number.isInteger(grace) && grace >= 0 && grace <= 600)) return UI.toast('逾時寬限請填 0–600 的整數', 'bad');
   const pays = $$('#st-pays .rowbox').map(r => ({ id: r.dataset.id, name: $('[data-f="name"]', r).value.trim(), description: $('[data-f="desc"]', r).value.trim(), account: $('[data-f="account"]', r).value.trim(), active: $('[data-f="on"]', r).checked })).filter(m => m.name);
   const name = $('#st-name').value.trim() || Store.settings().name;
-  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace };
+  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes' };
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
   const old = Store.settings().payments, cid = clubId();
   UI.dirty = false;

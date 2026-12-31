@@ -1737,5 +1737,135 @@ test('H3 逾時沒回報：打手看到兩個按鈕→客服派單台警示、�
   return `${nos[0]} 逾時→鎖定→繼續打→解鎖接單→再逾時→客服解除`;
 });
 
+test('P1 客人匯款回報關閉：顧客沒有回報按鈕、只看到傳明細到官方 LINE→會計直接確認→顯示已付款；打開後恢復', async () => {
+  const P = players(), who = await newCustomer('免回報客');
+  /* 先做一張已結單的單（給小費用）和一個儲值方案 */
+  const c = await open({ user: who, view: 'mobile' });
+  const doneNo = await book(c, { sub: 0, players: [P.p1], day: 6 });
+  const done = await orderByNo('lc', doneNo);
+  await payFor(who, done.id);
+  await sql("update orders set status = '已結單', closed_at = now() where id = $1", [done.id]);
+  const wp = await one("insert into wallet_plans (club_id, name, pay_amount) values ($1, '免回報測試方案', 500) returning id", [club('lc')]);
+
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'settings');
+  eq(await boss.inputValue('#st-report'), 'yes', '預設開啟');
+  await boss.selectOption('#st-report', 'no');
+  await boss.click('[data-act="save-settings"]');
+  await boss.waitForSelector('.toast:has-text("設定已儲存")');
+  eq((await one('select payment_report_enabled v from club_settings where club_id = $1', [club('lc')])).v, false, '存進資料庫');
+  eq((await one('select payment_report_enabled v from club_settings where club_id = $1', [club('mami')])).v, true, '另一家不變');
+
+  await reload(c);
+  const no = await book(c, { sub: 0, day: 3 });
+  const o = await orderByNo('lc', no);
+  const slip = async (sel, what) => assert((await c.textContent(sel)).includes('傳至官方 LINE'), `${what}沒有傳明細的說明`);
+  const noReport = async what => eq(await c.$('[data-act="report"], [data-op="pay"], #rp-text'), null, `${what}不該有回報按鈕`);
+  await noReport('送出預約畫面'); await slip('#app .send-slip', '送出預約畫面');
+  await go(c, 'me');
+  await noReport('我的訂單'); await slip(card(c, o.id, '.send-slip'), '我的訂單');
+  assert((await c.textContent(card(c, o.id))).includes('未付款'), '未付款狀態');
+  await c.click(card(c, o.id, '[data-act="detail"]'));
+  await noReport('訂單詳情'); await slip('.modal .send-slip', '訂單詳情');
+  await closeModals(c);
+  await c.click('[data-act="topup"]');
+  await slip('.modal .send-slip', '儲值視窗');
+  eq(await c.$('#tu-ok, #tu-text, .modal input[type=file]'), null, '儲值視窗不該有回報欄位');
+  await closeModals(c);
+  await c.click(card(c, done.id, '[data-op="tip"]'));
+  await c.click('.modal [data-amt="100"]');
+  eq(await c.$('#tp-report'), null, '小費不該有回報欄位');
+  await c.click('#fb-ok');
+  await c.waitForSelector('.modal', { state: 'detached' });
+  const tipRow = await one('select id, amount, report from tips where order_id = $1', [done.id]);
+  eq(tipRow.amount, 100, '小費金額'); eq(tipRow.report, '', '沒有回報內容');
+  let refused = '';
+  try { await api(who, 'report_payment', { p_order: o.id, p_text: '舊網頁', p_images: [] }); } catch (e) { refused = e.message; }
+  assert(refused.includes('本店不需在網站回報匯款'), '資料庫沒擋：' + refused);
+
+  const acc = await open({ user: 'accountant', admin: true });
+  assert(Number((await acc.textContent('[data-act="tab"][data-tab="pending"] .count')).trim()) >= 2, '分頁待確認數字');
+  await tab(acc, 'pending');
+  assert((await acc.textContent('#panel')).includes('已關閉「客人匯款回報」'), '會計說明');
+  await acc.click(`[data-act="confirm-tip"][data-tip="${tipRow.id}"]`);
+  await acc.waitForSelector(`[data-tip="${tipRow.id}"]`, { state: 'detached' });
+  await acc.click(`[data-act="confirm-pay"][data-id="${o.id}"]`);
+  await acc.waitForSelector(`[data-act="confirm-pay"][data-id="${o.id}"]`, { state: 'detached' });
+  const paid = await orderByNo('lc', no);
+  eq(paid.pay_status, '已收款', '確認收款'); eq(paid.received, paid.due, '實收');
+
+  await reload(c); await go(c, 'me');
+  assert((await c.textContent(card(c, o.id))).includes('已付款'), '顧客看到已付款');
+  eq(await c.$(card(c, o.id, '.send-slip')), null, '付款後不再提示');
+
+  await sql('update club_settings set payment_report_enabled = true where club_id = $1', [club('lc')]);
+  const no2 = await book(c, { sub: 0, day: 5 });
+  assert(await c.$('[data-act="report"]'), '打開後回報按鈕回來');
+  await sql('delete from wallet_plans where id = $1', [wp.id]);
+  return `${no} 關閉回報後由會計直接確認；${no2} 重新開啟後有回報按鈕`;
+});
+
+test('H4 結單不需顧客確認：老闆關閉開關→打手回報直接結單→顧客看到評分邀請、沒有確認按鈕→送出評分→薪資有分潤', async () => {
+  const P = players();
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'settings');
+  eq(await boss.inputValue('#st-confirm'), 'yes', '測試環境先開著');
+  eq(await boss.isDisabled('#st-auto'), false, '開啟時可改自動完成時數');
+  await boss.selectOption('#st-confirm', 'no');
+  eq(await boss.isDisabled('#st-auto'), true, '關閉時自動完成時數反灰');
+  assert(await boss.isVisible('#st-auto-off'), '缺反灰說明');
+  await boss.click('[data-act="save-settings"]');
+  await boss.waitForSelector('.toast:has-text("設定已儲存")');
+  eq((await one('select customer_confirm_required v from club_settings where club_id = $1', [club('lc')])).v, false, '存進資料庫');
+  eq((await one('select customer_confirm_required v from club_settings where club_id = $1', [club('mami')])).v, true, '另一家不變');
+  try {
+    const who = await newCustomer('免確認客');
+    const c = await open({ user: who });
+    const no = await book(c, { sub: 0, players: [P.p1], day: 5 });
+    const o = await orderByNo('lc', no);
+    await payFor(who, o.id);
+    await api('p1', 'start_order', { p_order: o.id });
+    const acc = await open({ user: 'accountant', admin: true });
+    const payrollShare = async () => { await reload(acc); await tab(acc, 'payroll'); return num(await acc.textContent(`tr[data-player="${P.p1}"] td[data-col="share"]`)); };
+    const sharedBefore = await payrollShare();
+    const p1 = await open({ user: 'p1', admin: true, view: 'mobile' });
+    await tab(p1, 'mine');
+    await p1.click(card(p1, o.id, '[data-op="done"]'));
+    assert((await p1.textContent('.modal')).includes('直接結單'), '回報視窗沒說會直接結單');
+    await upload(p1, '#dn-file');
+    await p1.waitForSelector('.picked img');
+    await p1.click('#dn-ok');
+    await p1.waitForSelector('.toast:has-text("訂單已結單")');
+    const end = await orderByNo('lc', no);
+    eq(end.status, '已結單', '回報後狀態');
+
+    await reload(c); await go(c, 'me');
+    const text = await c.textContent(card(c, o.id));
+    assert(text.includes('已結單') && text.includes('打手已回報完成，歡迎留下評分'), '顧客卡片沒有評分邀請：' + text);
+    assert(!text.includes('自動完成') && !text.includes('待顧客確認'), '不該出現等待確認的字樣');
+    eq(await c.$(card(c, o.id, '[data-op="confirm"]')), null, '不該有確認按鈕');
+    await c.click(card(c, o.id, '[data-op="issue"]'));
+    await c.click('#is-ok');
+    assert((await c.textContent('#is-err')).includes('請寫下問題'), '空白被接受');
+    await c.fill('#is-text', '想確認一下局數');
+    await c.click('#is-ok');
+    await c.waitForSelector('.modal:has-text("回報問題：想確認一下局數")');
+    eq((await orderByNo('lc', no)).status, '已結單', '回報問題不改狀態');
+    await closeModals(c);
+    await c.click(card(c, o.id, '[data-op="review"]'));
+    await rate(c, P.p1, [5, 5, 4, 5], '很順');
+    await c.click('#fb-ok');
+    await c.waitForSelector('.modal', { state: 'detached' });
+    eq((await one('select count(*)::int n from reviews where order_id = $1', [o.id])).n, 1, '評分寫入');
+
+    const share = (await slotsOf(o.id))[0].player_share;
+    assert(share > 0, '沒有分潤');
+    eq(await payrollShare() - sharedBefore, share, '薪資多了這張單的分潤');
+    return `${no} 回報即結單，分潤 $${share} 進薪資`;
+  } finally {
+    await sql('update club_settings set customer_confirm_required = true where club_id = $1', [club('lc')]);
+  }
+});
+
 module.exports = tests;
 

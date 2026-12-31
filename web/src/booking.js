@@ -175,9 +175,9 @@ function stepDone() {
     ${slotLines(o)}${feeLines(o)}${o.addons.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
     ${o.flash ? `<div class="kv"><span>優惠</span><b>${flashPaid(o)}</b></div>` : ''}
     <div class="kv"><span>應付金額</span><b class="price">${money(o.due)}</b></div><div class="kv"><span>付款方式</span><b>${esc(m.name)}</b></div>
-    ${o.wallet ? '' : `<div class="kv"><span>收款資訊</span><b>${esc(m.account)}</b></div>`}<div class="kv"><span>付款狀態</span><b>${badge(o.payStatus, PAY_BADGE)}</b></div></div>
-    ${o.wallet ? '<p class="small muted">已用儲值餘額付款，不需要回報。</p>' : `<p class="small muted">${esc(m.desc)}</p>`}
-    <div class="row" style="justify-content:center">${o.payStatus === '未付款' && o.status !== '已取消' ? `<button class="btn" data-act="report" data-id="${esc(o.id)}">我已付款，回報</button>` : ''}
+    ${o.wallet ? '' : `<div class="kv"><span>收款資訊</span><b>${esc(m.account)}</b></div>`}<div class="kv"><span>付款狀態</span><b>${payBadge(o)}</b></div></div>
+    ${o.wallet ? `<p class="small muted">已用儲值餘額付款${reportOn() ? '，不需要回報' : ''}。</p>` : `<p class="small muted">${esc(m.desc)}</p>${!reportOn() && owes(o) ? sendSlip('pay.intro') : ''}`}
+    <div class="row" style="justify-content:center">${reportOn() && owes(o) ? `<button class="btn" data-act="report" data-id="${esc(o.id)}">我已付款，回報</button>` : ''}
     <a class="btn ghost" href="#me">看我的訂單</a><button class="btn soft" data-act="bagain">再約一單</button></div></div>`;
 }
 

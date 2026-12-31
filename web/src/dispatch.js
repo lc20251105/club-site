@@ -64,7 +64,7 @@ PANELS.dispatch = el => {
       ${o.bounty ? `<div class="kv"><span>懸賞加給</span><b>${money(o.bounty.amount)}${o.bounty.solo ? '・可單人' : ''}${o.bounty.note ? `・${esc(o.bounty.note)}` : ''}</b></div>` : ''}
       <div class="row" style="margin-top:12px">${act('assign', o, '直接指派')}${o.bounty ? act('withdraw', o, '收回懸賞', 'danger') : act('bounty', o, '發到搶單大廳', 'cream')}${det(o)}</div></article>`;
   }).join('') || '<p class="muted">每張單都有人了。</p>'}</div></section>
-  <section style="margin-top:24px"><h3>待顧客確認（${waiting.length}）</h3><div class="grid">${waiting.map(o => `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('') || '<p class="muted">沒有。</p>'}</div></section>`;
+  ${confirmRequired() || waiting.length ? `<section style="margin-top:24px"><h3>待顧客確認（${waiting.length}）</h3><div class="grid">${waiting.map(o => `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('') || '<p class="muted">沒有。</p>'}</div></section>` : ''}`;
 };
 UI.actions.uninvite = b => { if (isStaff()) act(() => rpc('cancel_invite', { p_order: b.dataset.id, p_slot: +b.dataset.i }), '已取消邀請'); };
 

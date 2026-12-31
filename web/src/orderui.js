@@ -39,7 +39,7 @@ const OrderUI = {
     let money_ = '';
     if (r === 'customer') {
       money_ = `${slotLines(o)}${feeLines(o)}${o.addons.map(a => kv(`加購：${esc(a.name)}`, money(a.price))).join('')}
-        ${kv('應付金額', money(o.due), 'total')}${o.wallet ? kv('付款方式', esc(payText(o))) : ''}${kv('付款狀態', badge(o.payStatus, PAY_BADGE))}${o.payReport ? kv('我的付款回報', esc(o.payReport)) : ''}${shots(o.payImages, '付款截圖')}${o.tips.map(t => kv('我給的小費', `${money(t.amount)} ${t.status === '待確認' ? '（會計確認中）' : '（已送達）'}`)).join('')}`;
+        ${kv('應付金額', money(o.due), 'total')}${o.wallet ? kv('付款方式', esc(payText(o))) : ''}${kv('付款狀態', payBadge(o))}${!reportOn() && owes(o) ? sendSlip('pay.intro') : ''}${o.payReport ? kv('我的付款回報', esc(o.payReport)) : ''}${shots(o.payImages, '付款截圖')}${o.tips.map(t => kv('我給的小費', `${money(t.amount)} ${t.status === '待確認' ? '（會計確認中）' : '（已送達）'}`)).join('')}`;
     } else if (r === 'player') {
       money_ = mine ? `${kv(mine.relayed ? '位置金額（接力依比例分）' : '我的位置金額', money(mine.amount))}${mine.relayed && mine.got ? kv('我分到的金額', money(mine.got)) : ''}${mine.designateFee ? kv(`其中指定費（${esc(Orders.pname(mine.designatedId))}）`, `+${money(mine.designateFee)}`, 'fee') : ''}${mine.commissionPct == null ? '' : kv('俱樂部抽成', `${esc(mine.commissionPct)}%${mine.got ? `（${money(mine.clubCut)}）` : ''}`)}${mine.designateFee && !mine.feeCommissioned ? '<p class="small muted fee-exempt">這張單的指定費不抽成，全額給打手。</p>' : ''}${kv('懸賞加給', money(mine.bonus), 'bonus')}${kv('顧客小費', money(mine.tipShare), 'custtip')}${mine.extra ? kv('其他加給', money(mine.extra)) : ''}${kv('我的分潤', mine.got ? money(mine.playerShare) : '待收款', 'total')}` : '<p class="small muted">接受邀請後就能看到你的金額。</p>';
     } else {
@@ -55,8 +55,9 @@ const OrderUI = {
     const acts = [];
     if (r === 'customer') {
       if (o.status === '待顧客確認') acts.push(btn('confirm', '確認完成'), btn('problem', '有問題，找客服', 'danger'));
-      if (o.payStatus === '未付款' && o.status !== '已取消') acts.push(btn('pay', '回報付款'));
+      if (reportOn() && owes(o)) acts.push(btn('pay', '回報付款'));
       if (o.status === '已結單') { if (toRate(o).length) acts.push(btn('review', '填評分表', 'cream')); if (o.slots.some(s => s.playerId)) acts.push(btn('tip', '給小費', 'cream')); }
+      if (canReportIssue(o)) acts.push(btn('issue', '回報問題', 'soft'));
       if (o.status === '待確認') acts.push(btn('cancel', '取消訂單', 'danger'));
     } else if (r === 'player') {
       if (mine && o.status === '已排定') acts.push(btn('start', '開始'));
@@ -77,6 +78,7 @@ const OrderUI = {
       title: `訂單 ${o.no}`, wide: true,
       body: `<div class="row between"><b>${esc(o.planName)}</b><span class="row" style="gap:4px">${longBadge(o.isLong)}${state}</span></div>
         ${o.status === '待顧客確認' ? `<p class="small auto-note">打手回報打完了，顧客 ${esc(Store.settings().autoHours)} 小時沒動作會自動完成。</p>` : ''}
+        ${r === 'customer' ? rateInvite(o) : ''}
         ${kv('子方案', `${esc(o.subName)} × ${esc(o.qty)}${esc(o.unit)}`)}${kv('時間', `${esc(startText(o))}・${r === 'customer' ? durText(o.hours, o.hoursMin) : staffDur(o)}`)}
         ${o.isLong ? `<p class="small">${r === 'customer' ? `${LONG_NOTE}。` : '長單：目前只保留第一段時段，後續場次請客服與顧客另外約。'}</p>` : ''}
         ${o.flash && r !== 'player' ? kv('優惠', flashPaid(o)) : ''}
@@ -111,11 +113,12 @@ const OrderUI = {
       if (op === 'pay') return OrderUI.pay(id);
       if (op === 'confirm') { if (await act(() => rpc('confirm_done', { p_order: id }), '已確認完成，謝謝老闆！')) { after(); OrderUI.feedback(id); } return; }
       if (op === 'problem') return OrderUI.problem(id);
+      if (op === 'issue') return OrderUI.issue(id);
       if (op === 'review') return OrderUI.feedback(id, { tip: false });
       if (op === 'tip') return OrderUI.feedback(id, { review: false });
       if (op === 'cancel' && o.status === '待確認') {
         const paid = !o.wallet && (o.payStatus === '已收款' || o.payStatus === '已回報');
-        if (await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${o.wallet ? '款項會退回你的儲值餘額。' : paid ? '已付款項請聯絡客服退款。' : ''}`, ok: '取消訂單', danger: true })) { await act(() => rpc('cancel_order', { p_order: id }), '訂單已取消'); after(); }
+        if (await UI.ask({ title: '取消訂單', text: `確定取消 ${o.no}？${o.wallet ? '款項會退回你的儲值餘額。' : paid ? '已付款項請聯絡客服退款。' : reportOn() ? '' : '如果已經匯款，請聯絡客服退款。'}`, ok: '取消訂單', danger: true })) { await act(() => rpc('cancel_order', { p_order: id }), '訂單已取消'); after(); }
       }
     } else if (r === 'player') {
       if (op === 'start') { if (await act(() => rpc('start_order', { p_order: id }), '出發！')) after(id); return; }
@@ -153,6 +156,7 @@ const OrderUI = {
 
   pay(id) {
     const o = Orders.get(id);
+    if (!reportOn()) return;
     UI.modal({
       title: '回報付款',
       body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small pl" style="margin:0">${TH('report.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
@@ -188,7 +192,7 @@ const OrderUI = {
     const o = Orders.get(id);
     UI.modal({
       title: '回報打完了',
-      body: `<div class="stack">${ruleBox(o.rules)}<label class="f">實際局數／時數 *<input id="dn-actual" maxlength="30" value="${esc(`${o.qty} ${o.unit}`)}"></label>
+      body: `<div class="stack">${ruleBox(o.rules)}${confirmRequired() ? '' : `<p class="small auto-note" style="margin:0">送出後訂單會直接結單，不需顧客確認。${Relay.missing(o) ? '這張是接力單，還有人沒填「打了多少」，請先填好再送出。' : ''}</p>`}<label class="f">實際局數／時數 *<input id="dn-actual" maxlength="30" value="${esc(`${o.qty} ${o.unit}`)}"></label>
         <label class="f">實際撤離金額／保底數字（選填）<input id="dn-value" maxlength="40" placeholder="例如：750W"></label>
         <label class="f">大紅數（選填）<input id="dn-red" type="number" min="0" max="999" step="1"></label>
         <label class="f">備註<textarea id="dn-note" maxlength="200" placeholder="例如：出了一紅，老闆很開心"></textarea></label>
@@ -203,7 +207,7 @@ const OrderUI = {
           const result = {}, value = $('#dn-value', m).value.trim(), red = $('#dn-red', m).value;
           if (value) result.actual_value = value;
           if (red !== '') result.big_red = Math.max(0, Math.round(+red));
-          if (await act(async () => rpc('report_done', { p_order: id, p_actual: actual, p_note: $('#dn-note', m).value.trim(), p_images: await uploadShots(id, images), p_result: Object.keys(result).length ? result : null }), '已回報，等顧客確認', $('#dn-err', m))) after(id);
+          if (await act(async () => rpc('report_done', { p_order: id, p_actual: actual, p_note: $('#dn-note', m).value.trim(), p_images: await uploadShots(id, images), p_result: Object.keys(result).length ? result : null }), confirmRequired() ? '已回報，等顧客確認' : '已回報，訂單已結單', $('#dn-err', m))) after(id);
         });
       }
     });
@@ -222,6 +226,20 @@ const OrderUI = {
           if (await act(async () => rpc('raise_dispute', { p_order: id, p_reason: reason, p_images: await uploadShots(id, images) }), '已送給客服處理', $('#dp-err', m))) after(id);
         });
       }
+    });
+  },
+
+  /* 結單後有問題（開關關閉時）：只通知客服與老闆，不改訂單 */
+  issue(id) {
+    UI.modal({
+      title: '回報問題',
+      body: `<div class="stack"><p class="small" style="margin:0">客服與老闆會收到通知，再和你聯絡。</p><label class="f">發生什麼事 *<textarea id="is-text" maxlength="300"></textarea></label><p class="err" id="is-err" role="alert"></p></div>`,
+      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="is-ok">送出</button>',
+      onMount: m => $('#is-ok', m).addEventListener('click', async () => {
+        const text = $('#is-text', m).value.trim();
+        if (!text) { $('#is-err', m).textContent = '請寫下問題'; return; }
+        if (await act(() => rpc('report_issue', { p_order: id, p_text: text }), '已通知客服', $('#is-err', m))) after(id);
+      })
     });
   },
 
@@ -259,7 +277,7 @@ const OrderUI = {
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>
-      <p class="small muted pl" style="margin:0">${TH('tip.intro', { line: esc(Store.settings().lineId || '') })}</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
+      <p class="small muted pl" style="margin:0">${TH('tip.intro', { line: esc(Store.settings().lineId || '') })}</p>${reportOn() ? '<label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label>' : ''}</div></div>` : '';
     UI.modal({
       title: review && tip ? '評分與小費' : review ? '填評分表' : '給小費',
       body: `<div class="stack">${reviewHTML}${tipHTML}<p class="err" id="fb-err" role="alert"></p></div>`,
@@ -301,7 +319,7 @@ const OrderUI = {
             ratings.push({ player_id: box.dataset.rate, ...Object.fromEntries(picked.map(([k, v]) => [k, +v])), comment });
           }
           if (!ratings.length && !total) return err(review ? '請填評分表，或按「之後再說」' : '請選擇小費金額');
-          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m).value.trim() || '已匯款，明細傳至官方 LINE' } : null;
+          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m) ? $('#tp-report', m).value.trim() || '已匯款，明細傳至官方 LINE' : '' } : null;
           if (await act(async () => {
             if (ratings.length) await rpc('add_ratings', { p_order: o.id, p_ratings: ratings });
             if (tipArgs) await rpc('add_tip', tipArgs);
@@ -367,13 +385,16 @@ UI.pages.me = el => {
   <p class="muted small">${esc(c.nick)}・${esc(fmtPhone(c.phone))}</p>
   ${Wallet.card()}
   <div class="stats three"><div class="card stat"><span class="lab">累計消費</span><span class="num" id="me-spent">${money(spent)}</span></div><div class="card stat"><span class="lab">訂單數</span><span class="num">${os.length}</span></div><div class="card stat"><span class="lab">已完成</span><span class="num">${os.filter(o => o.status === '已結單').length}</span></div></div>
-  <div class="grid">${os.map(o => `<article class="card stripe order-card${o.status === '待顧客確認' ? ' attention' : ''}" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="row" style="gap:4px">${badge(o.status, ORDER_BADGE)}${badge(o.payStatus, PAY_BADGE)}</span></div>
+  <div class="grid">${os.map(o => `<article class="card stripe order-card${o.status === '待顧客確認' ? ' attention' : ''}" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="row" style="gap:4px">${badge(o.status, ORDER_BADGE)}${payBadge(o)}</span></div>
     <div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div><div class="kv"><span>打手</span><b>${esc(teamNames(o))}</b></div>
     <div class="kv"><span>時間</span><b>${esc(startText(o))}</b></div><div class="kv"><span>時數</span><b>${durText(o.hours, o.hoursMin)}</b></div>${feeLines(o)}<div class="kv"><span>${o.slots.some(s => s.designateFee) ? '金額（含指定費）' : '金額'}</span><b>${money(o.due)}</b></div>
     ${o.status === '待顧客確認' && o.report ? `<p class="small" style="margin:10px 0 4px"><b>打手回報打完了</b>，請確認（${esc(Store.settings().autoHours)} 小時沒動作會自動完成）</p>${shots(o.report.images, '結算畫面')}` : ''}
+    ${rateInvite(o)}
+    ${!reportOn() && owes(o) ? sendSlip('pay.intro') : ''}
     <div class="row" style="margin-top:12px">${o.status === '待顧客確認' ? b('confirm', o.id, '確認完成') + b('problem', o.id, '有問題，找客服', 'danger') : ''}
-    ${o.payStatus === '未付款' && o.status !== '已取消' ? b('pay', o.id, '回報付款') : ''}
+    ${reportOn() && owes(o) ? b('pay', o.id, '回報付款') : ''}
     ${o.status === '待確認' ? b('cancel', o.id, '取消訂單', 'danger') : ''}
     ${o.status === '已結單' ? (toRate(o).length ? b('review', o.id, '填評分表', 'cream') : '') + (o.slots.some(s => s.playerId) ? b('tip', o.id, '給小費', 'cream') : '') : ''}
+    ${canReportIssue(o) ? b('issue', o.id, '回報問題', 'soft') : ''}
     <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`).join('') || `<p class="empty">${TH('me.empty')}</p>`}</div>`;
 };
