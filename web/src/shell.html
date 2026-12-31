@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant" data-app="__APP__" data-base="__BASE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>護航俱樂部</title>
+<meta name="description" content="遊戲護航陪玩俱樂部：看服務方案與打手名冊、線上預約、查訂單。">
+<link rel="icon" href="data:,">
+<style>
+<!--INLINE:style.css-->
+.boot-notice{max-width:520px;margin:48px auto;padding:28px 24px;border-radius:22px;border:2px solid #2f4a3a;background:#fffdf7;color:#2b2a24;text-align:center;font-size:1.1rem;font-weight:800;line-height:1.8;box-shadow:0 8px 24px rgba(80,62,30,.12)}
+.boot-notice p{margin:0}
+.boot-notice .detail{margin-top:12px;font-size:.85rem;font-weight:500;color:#6d6759;overflow-wrap:anywhere}
+</style>
+<script src="__BASE__config.js"></script>
+<script>
+/* 第一次繪製前先套上深淺色與自訂顏色 */
+try {
+  var ls = window.localStorage, pre = 'club.' + window.CLUB_CONFIG.clubSlug + '.', th = ls.getItem(pre + 'theme'), lc = ls.getItem(pre + 'lookcss');
+  document.documentElement.dataset.theme = th === 'dark' ? 'dark' : 'light';
+  if (lc) { var st = document.createElement('style'); st.id = 'look-css'; st.textContent = lc; document.head.appendChild(st); }
+} catch (e) { /* 沒有 localStorage */ }
+</script>
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="#home"><span id="logo" style="display:contents"></span><span id="brandname"></span></a>
+  <nav class="topnav" id="topnav" aria-label="主選單"></nav>
+  <div class="top-tools">
+    <button class="iconbtn" id="themebtn" data-act="theme" aria-label="切換深淺色"></button>
+    <button class="iconbtn" id="musicbtn" data-act="music" aria-label="音樂開關"></button>
+    <button class="iconbtn" id="bellbtn" data-act="bell" aria-label="通知" hidden></button>
+    <button class="btn sm userbtn" id="userbtn" data-act="user">登入</button>
+  </div>
+</div></header>
+<main id="app"><div class="boot-notice" id="boot-notice"><p>載入中……</p></div></main>
+<noscript><p class="boot-notice">這個頁面需要開啟 JavaScript。請改用 Chrome 或 Safari 開啟。</p></noscript>
+<footer><span id="footname"></span>・<a href="__BASE__index.html#privacy" data-privacy>隱私權說明</a></footer>
+<nav class="tabbar" id="tabbar" aria-label="底部選單"></nav>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="__BASE__vendor/supabase.js"></script>
+<script>
+<!--INLINE:api.js-->
+<!--INLINE:store.js-->
+<!--INLINE:orders.js-->
+<!--INLINE:ui.js-->
+<!--INLINE:music.js-->
+<!--INLINE:front.js-->
+<!--INLINE:booking.js-->
+<!--INLINE:orderui.js-->
+<!--INLINE:admin.js-->
+<!--INLINE:dispatch.js-->
+<!--INLINE:manage.js-->
+<!--INLINE:look.js-->
+<!--INLINE:accounts.js-->
+<!--INLINE:wallet.js-->
+UI.start();
+</script>
+</body>
+</html>

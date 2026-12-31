@@ -1,0 +1,157 @@
+/* 前台：首頁、方案、打手、預約精靈、付款、評價、我的訂單 */
+const PAY_BADGE = { 未付款: 'bad', 已回報: 'warn', 已收款: 'ok', 已退款: 'dim' };
+const ORDER_BADGE = { 待確認: 'warn', 已排定: 'info', 進行中: 'info', 待顧客確認: 'warn', 已結單: 'ok', 有爭議: 'bad', 已取消: 'dim', 搶單中: 'bad' };
+const statusBadge = o => (Orders.isBounty(o) ? badge('搶單中', ORDER_BADGE) : badge(o.status, ORDER_BADGE));
+const badge = (v, map) => `<span class="badge ${map[v] || 'dim'}">${esc(v)}</span>`;
+const activePlans = () => Store.list('plans').filter(p => p.on && p.subs.length).sort((a, b) => a.sort - b.sort);
+const activePlayers = () => Store.list('players').filter(p => p.on);
+const playerName = id => (id ? Orders.pname(id) : '客服安排');
+const ruleBox = t => (t ? `<div class="rules"><b>完成條件</b><br>${esc(t)}</div>` : '');
+const teamNames = (o, empty = '客服安排') => (o.slots.some(s => s.playerId) ? o.slots.map(s => (s.playerId ? Orders.pname(s.playerId) : '未定')).join('、') : empty);
+/* 時數一律是預估值；必出大紅類沒有上限，寫「至少」 */
+const durText = (hours, isMin) => `預估${isMin ? '至少' : '約'} ${hours} 小時`;
+const longBadge = isLong => (isLong ? '<span class="badge warn long">長單</span>' : '');
+const LONG_NOTE = '此單時間較長，可分次進行，實際時段由客服與你約定';
+/* 員工看的時數：長單另外寫只先保留幾小時 */
+const staffDur = o => `${durText(o.hours, o.hoursMin)}${o.isLong ? `（先保留 ${o.reservedHours} 小時）` : ''}`;
+const rateTag = p => `<span class="rate">${money(p.hourlyRate)}／小時</span>`;
+const feeTag = p => `<span class="rate">指定費 +${money(p.designateFee)}</span>`;
+const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
+/* 指定費明細列（訂單） */
+const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(s.playerId))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
+const slotLines = o => o.slots.map((s, i) => `<div class="kv"><span>${o.teamSize === 2 ? `位置 ${i + 1}` : '打手費用'}</span><b>${money(s.amount - s.designateFee)}</b></div>`).join('');
+const custName = id => { const c = Store.get('customers', id); return c ? c.nick || fmtPhone(c.phone) || '（未命名）' : '（顧客）'; };
+const methodName = id => (Store.settings().payments.find(m => m.id === id) || {}).name || id || '—';
+/* 訂單的付款方式：儲值付款的單附上本金／贈送金拆分 */
+const payText = o => (o.wallet ? `儲值（本金 ${o.walletPrincipal}／贈 ${o.walletBonus}）` : methodName(o.payMethod));
+const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => s.price)) : 0);
+const stars = n => `<span class="star" aria-label="${esc(n)} 顆星">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
+const onToday = p => !!p.shifts[nowTpe().getDay()];
+const startText = o => `${fmtDate(o.date)} ${o.start}${Orders.toSlot(o.start) >= 24 ? '（凌晨）' : ''}`;
+
+const planCard = (p, i) => `<article class="card stripe lift plan-card" style="--stripe:${['#7ba68a', '#e2a93f', '#d98a74'][i % 3]}" data-act="plan" data-id="${esc(p.id)}" role="button" tabindex="0">
+  ${safeImage(p.image) ? `<img class="plan-img" src="${p.image}" alt="">` : ''}<div class="row between">${safeImage(p.image) ? '' : `<span class="emo">${icon(p.icon)}</span>`}<span class="tags">${p.tags.map((t, k) => `<span class="tag${k ? '' : ' cream'}">${esc(t)}</span>`).join('')}</span></div>
+  <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.intro)}</p>
+  <div class="foot"><span class="price">${money(minPrice(p))}<span class="small muted"> 起</span></span><span class="btn sm ghost">看內容</span></div></article>`;
+
+const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">
+  <div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><h3>${esc(p.name)}</h3>
+  <div>${starText(p)} <span class="small muted">${esc(p.age)} 歲・${esc(p.cls)}</span></div>
+  <div class="small"><span class="dot${onToday(p) ? '' : ' off'}"></span>${onToday(p) ? '今天有上班' : '今天休假'}</div></div></div>
+  <div>${rateTag(p)} <span class="small muted">計時單</span></div>
+  <div class="small">${feeTag(p)}</div>
+  <div class="tags"><span class="tag green">${esc(p.cat)}</span>${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+  <p class="small clamp" style="margin:0">${esc(p.bio)}</p>
+  <div class="small muted">擅長：${p.roles.map(esc).join('、')}</div></article>`;
+
+/* 陪陪評分表的四個項目 */
+const SCORES = [['skill', '技術評價'], ['voice', '聲音評價'], ['emotion', '情緒價值'], ['overall', '總滿意度']];
+const starText = p => (p.score ? `<span class="star">★ ${p.score.overall.toFixed(1)}</span> <span class="small muted">（${p.score.count}）</span>` : '<span class="small muted">尚無評分</span>');
+const scoreRows = sc => SCORES.map(([k, label]) => `<div class="kv" data-score-row="${k}"><span>${label}</span><b>${sc[k].toFixed(1)}</b></div>`).join('') + `<div class="kv total"><span>四項平均</span><b data-score-row="average">${sc.average.toFixed(1)}</b></div>`;
+const ratedPlayers = () => activePlayers().filter(p => p.score).sort((a, b) => b.score.overall - a.score.overall || b.score.count - a.score.count);
+const scoreCard = p => `<article class="card stripe score-card" style="--stripe:#e2a93f" data-score="${esc(p.id)}"><div class="row between"><b>${esc(p.name)}</b><span class="small muted">${p.score.count} 份評分</span></div>${scoreRows(p.score)}</article>`;
+
+const sectionHead = (title, ic, right = '') => `<div class="section-head"><h2>${icon(ic)}${title}</h2>${right}</div>`;
+
+const heroArt = () => `<svg viewBox="0 0 480 380" role="img" aria-label="戴頭盔的小老鼠抱著戰利品準備撤離">
+  <circle cx="250" cy="180" r="160" fill="#ffe7a3"/><circle cx="250" cy="180" r="122" fill="#fff2c4"/>
+  <g class="float d2" fill="#fff"><path d="M60 82q6-26 32-18 16-24 40-4 28-2 24 22z"/><path d="M350 60q4-18 22-12 12-18 30-2 20 0 16 14z"/></g>
+  <path d="M10 330q100-80 210-34t250-20v104H10z" fill="#9dbb9a"/><path d="M10 350q130-60 260-18t200-6v54H10z" fill="#6f9577"/>
+  <g transform="translate(372 196)"><path d="M0 120V0" stroke="#5a4a34" stroke-width="6" stroke-linecap="round"/><path d="M3 4h66l-14 20 14 20H3z" fill="#d9604c"/><text x="33" y="30" font-size="17" font-weight="bold" text-anchor="middle" fill="#fff">撤離</text></g>
+  <g>
+    <path d="M148 298q-60 14-62-34" stroke="#d9909a" stroke-width="10" fill="none" stroke-linecap="round"/>
+    <rect x="128" y="188" width="70" height="100" rx="26" fill="#8a6d45"/><rect x="138" y="226" width="44" height="40" rx="10" fill="#a98a5c"/>
+    <circle cx="170" cy="102" r="42" fill="#b9ab98"/><circle cx="170" cy="102" r="24" fill="#f3b5a5"/>
+    <circle cx="316" cy="102" r="42" fill="#b9ab98"/><circle cx="316" cy="102" r="24" fill="#f3b5a5"/>
+    <ellipse cx="243" cy="276" rx="58" ry="52" fill="#4f7359"/>
+    <ellipse cx="216" cy="328" rx="24" ry="13" fill="#5a4a34"/><ellipse cx="274" cy="328" rx="24" ry="13" fill="#5a4a34"/>
+    <ellipse cx="243" cy="172" rx="86" ry="74" fill="#d8ccb9"/>
+    <path d="M157 160c2-60 42-82 86-82s84 22 86 82c-54-22-118-22-172 0z" fill="#2f4a3a"/><path d="M160 150q83-32 166 0" stroke="#223628" stroke-width="10" fill="none"/>
+    <circle cx="243" cy="104" r="15" fill="#ffe7a3"/><path d="M243 95l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z" fill="#c98a12"/>
+    <ellipse cx="212" cy="182" rx="10" ry="12" fill="#2b2a24"/><ellipse cx="276" cy="182" rx="10" ry="12" fill="#2b2a24"/><circle cx="216" cy="177" r="4" fill="#fff"/><circle cx="280" cy="177" r="4" fill="#fff"/>
+    <ellipse cx="244" cy="204" rx="11" ry="8" fill="#d9688a"/><path d="M230 218q14 16 28 0" stroke="#2b2a24" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="184" cy="208" r="13" fill="#f3a596" opacity=".7"/><circle cx="304" cy="208" r="13" fill="#f3a596" opacity=".7"/>
+    <path d="M168 196l-34-6M170 210l-32 8M318 196l34-6M316 210l32 8" stroke="#8d806d" stroke-width="3" stroke-linecap="round"/>
+    <rect x="200" y="250" width="88" height="56" rx="10" fill="#b9432f"/><rect x="200" y="266" width="88" height="10" fill="#8f2f20"/><rect x="233" y="260" width="22" height="22" rx="5" fill="#ffe7a3"/>
+    <circle cx="200" cy="274" r="16" fill="#d8ccb9"/><circle cx="288" cy="274" r="16" fill="#d8ccb9"/>
+  </g>
+  <g class="float" fill="#e2a93f"><path d="M94 150l7 15 16 2-12 11 3 16-14-8-14 8 3-16-12-11 16-2z"/></g>
+  <g class="float d3"><circle cx="400" cy="138" r="22" fill="#f2c14e"/><circle cx="400" cy="138" r="15" fill="none" stroke="#c98a12" stroke-width="3"/><text x="400" y="145" font-size="20" font-weight="bold" text-anchor="middle" fill="#8a5b08">$</text></g>
+  <g class="float d2" fill="#2f4a3a" opacity=".5"><circle cx="70" cy="226" r="6"/><circle cx="83" cy="214" r="6"/><circle cx="98" cy="216" r="6"/><ellipse cx="87" cy="234" rx="13" ry="10"/></g>
+</svg>`;
+
+/* ---------- 首頁 ---------- */
+UI.pages.home = el => {
+  const st = Store.settings();
+  const hot = activePlans().slice(0, 3);
+  const top = [...activePlayers()].sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 4);
+  el.innerHTML = `
+  <section class="hero enter"><div>
+    <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}三角洲行動 護航陪玩</span>
+    <h1>跟緊打手<br><em>滿載撤離</em></h1>
+    <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
+    <div class="row"><a class="btn" href="#booking">立即預約</a><a class="btn ghost" href="#players">看看打手</a></div>
+  </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
+  <section class="card line-card">
+    <span class="bubble">${icon('chat')}</span>
+    <div class="grow"><div class="small">LINE 官方客服・營業 ${esc(st.open)}–${esc(st.close)}</div><div class="id">${esc(st.lineId)}</div></div>
+    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">複製 ID</button>
+  </section>
+  <section class="section">${sectionHead('三步驟開撤', 'paw')}
+    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['付款回報', '轉帳後填末五碼，會計確認就排單。']]
+      .map(([t, d], i) => `<div class="card step"><div class="num">${i + 1}</div><h3>${t}</h3><p class="muted small" style="margin:0">${d}</p></div>`).join('')}</div></section>
+  <section class="section">${sectionHead('熱門方案', 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
+  <section class="section">${sectionHead('人氣打手', 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || '<p class="muted">打手資料整理中。</p>'}</div></section>
+  <section class="section">${sectionHead('打手評分', 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div></section>`;
+};
+
+/* ---------- 服務方案 ---------- */
+UI.pages.plans = el => {
+  el.innerHTML = `${sectionHead('服務方案', 'gift')}<p class="muted">點卡片看子方案、完成條件與加購項目。</p>
+  <div class="grid enter">${activePlans().map(planCard).join('') || '<p class="empty">目前沒有上架的方案</p>'}</div>`;
+};
+/* ---------- 打手名冊 ---------- */
+let playerFilter = '全部';
+UI.pages.players = el => {
+  const list = activePlayers().filter(p => playerFilter === '全部' || p.cat === playerFilter);
+  el.innerHTML = `${sectionHead('打手名冊', 'users')}
+  <div class="chips">${['全部', '男打手', '女打手', '女陪'].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${c}">${c}</button>`).join('')}</div>
+  <div class="grid players enter">${list.map(playerCard).join('') || '<p class="empty">這個分類目前沒有人</p>'}</div>`;
+};
+UI.actions.pfilter = b => { playerFilter = b.dataset.v; UI.refresh(); };
+UI.actions.player = btn => {
+  const p = Store.get('players', btn.dataset.id);
+  if (!p) return;
+  const week = Array.from({ length: 7 }, (_, i) => { const d = nowTpe(); d.setDate(d.getDate() + i); return ymd(d); });
+  UI.modal({
+    title: `打手介紹：${p.name}`,
+    body: `<div class="center"><div class="ava lg" style="margin:0 auto 10px">${avatarSVG(p)}</div>
+      <div>${starText(p)} ${esc(p.age)} 歲・${esc(p.cat)}・${esc(p.cls)}</div><div>計時單 ${rateTag(p)}</div><div>${feeTag(p)} <span class="small muted">（一般方案指定時加收）</span></div>
+      <div class="tags" style="justify-content:center;margin:8px 0">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>
+      <p>${esc(p.bio)}</p><p class="small muted">擅長角色：${p.roles.map(esc).join('、')}</p>
+      <h4>本週可上班時段</h4>${week.map((d, i) => { const sh = p.shifts[parseYmd(d).getDay()]; return `<div class="kv"><span>${i ? esc(fmtDate(d)) : '今天'}</span><b>${sh ? `${esc(sh.s)} – ${esc(sh.e)}` : '<span class="muted">休假</span>'}</b></div>`; }).join('')}
+      <h4 style="margin-top:18px">顧客評分（${p.score ? p.score.count : 0} 份）</h4><div id="pl-score">${p.score ? scoreRows(p.score) : '<p class="muted">還沒有評分，當第一個吧！</p>'}</div>`,
+    foot: `<button class="btn block" data-book>指定此打手下單</button>`,
+    onMount: m => $('[data-book]', m).addEventListener('click', () => { Booking.begin({ playerId: p.id }); UI.go('booking'); })
+  });
+};
+
+/* ---------- 付款方式 ---------- */
+UI.pages.pay = el => {
+  const st = Store.settings();
+  const list = st.payments.filter(m => m.on);
+  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">付款後記得回報末五碼，有問題找 LINE 客服 <b>${esc(st.lineId)}</b>。</p>
+  <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
+  <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || '<div class="card empty">俱樂部還沒有設定收款方式。</div>'}</div>`;
+};
+
+UI.pages.privacy = el => { el.innerHTML = `${sectionHead('隱私權說明', 'shield')}<div class="card">${PRIVACY_HTML()}</div>`; };
+
+/* ---------- 顧客評價 ---------- */
+UI.pages.reviews = el => {
+  const list = ratedPlayers();
+  const count = list.reduce((n, p) => n + p.score.count, 0);
+  const avg = count ? list.reduce((n, p) => n + p.score.overall * p.score.count, 0) / count : 0;
+  el.innerHTML = `${sectionHead('顧客評價', 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small">總滿意度・共 ${count} 份評分・已結單的顧客可在「我的訂單」填陪陪評分表</div></div></div>
+  <div class="grid enter">${list.map(scoreCard).join('') || '<p class="muted">還沒有評分。</p>'}</div>`;
+};

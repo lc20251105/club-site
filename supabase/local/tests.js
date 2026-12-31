@@ -1,0 +1,1635 @@
+/* 資料庫驗收測試。由 run_tests.sh 啟動（PGHOST/PGPORT 指向臨時資料庫）。 */
+const { Client } = require('pg');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const DEMO_SRC = process.env.DEMO_SRC || '/mnt/project-files/club-site/source/src/';
+const conn = async () => { const c = new Client({ user: 'postgres', database: 'postgres' }); await c.connect(); return c; };
+let db;
+const su = async (sql, p) => (await db.query(sql, p)).rows;
+const one = async (sql, p) => (await su(sql, p))[0];
+
+/* 以某個身分執行一個交易；uid = null 代表未登入（anon） */
+async function begin(c, uid) {
+  await c.query('begin');
+  await c.query(`set local role ${uid ? 'authenticated' : 'anon'}`);
+  await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(uid ? { sub: uid, role: 'authenticated' } : { role: 'anon' })]);
+}
+async function as(uid, sql, p) {
+  await begin(db, uid);
+  try { const r = await db.query(sql, p); await db.query('commit'); return r.rows; }
+  catch (e) { await db.query('rollback'); throw e; }
+}
+async function rpc(uid, fn, ...args) {
+  const r = await as(uid, `select public.${fn}(${args.map((_, i) => '$' + (i + 1)).join(',')}) as r`, args);
+  return r[0].r;
+}
+const DENIED = { code: '42501' };
+const rejects = async (promise, what, label) => {
+  try { await promise; } catch (e) {
+    if (what === DENIED) assert.equal(e.code, '42501', `${label}: 預期權限錯誤，實際 ${e.code} ${e.message}`);
+    else assert.match(e.message, what, label);
+    return;
+  }
+  assert.fail(`${label || ''} 應該被拒絕，卻成功了`);
+};
+
+/* ---------- 展示版的 orders.js（拿來對數字） ---------- */
+function demo() {
+  if (!fs.existsSync(path.join(DEMO_SRC, 'orders.js'))) return null;
+  const store = fs.readFileSync(path.join(DEMO_SRC, 'store.js'), 'utf8').split('const Store =')[0];
+  const data = { orders: [], players: [], notices: [], payouts: [] };
+  let seq = 0, settings = { rate: 18, open: '12:00', close: '04:00' };
+  const Store = {
+    list: k => data[k], get: (k, id) => data[k].find(x => x.id === id), settings: () => settings, save() {}, newId: k => k + (++seq),
+    add: (k, o) => (data[k].push(o), o), remove: (k, id) => { data[k] = data[k].filter(x => x.id !== id); }
+  };
+  const ctx = { Store, console };
+  vm.createContext(ctx);
+  vm.runInContext(store + fs.readFileSync(path.join(DEMO_SRC, 'orders.js'), 'utf8') + '\n;this.Orders = Orders; this.ymd = ymd;', ctx);
+  return { Orders: ctx.Orders, data, settings, ymd: ctx.ymd };
+}
+
+/* ---------- 測試框架 ---------- */
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+const SKIP = Symbol('skip');
+
+/* ---------- 固定資料 ---------- */
+const F = { u: {}, A: {}, B: {} };
+let phoneSeq = 0;
+/* 正式版的帳號：<電話>@phone.invalid ＋密碼 */
+async function user(phone) {
+  phone = phone || `09000000${String(++phoneSeq).padStart(2, '0')}`;
+  return (await one("insert into auth.users (email, encrypted_password) values ($1, 'x') returning id", [`${phone}@phone.invalid`])).id;
+}
+const day = async n => (await one("select to_char((now() at time zone 'Asia/Taipei')::date + $1::int, 'YYYY-MM-DD') d", [n])).d;
+let dayNo = 3;
+const freshDay = () => day(dayNo++);
+const month = async () => (await one("select to_char(now() at time zone 'Asia/Taipei', 'YYYY-MM') m")).m;
+const ALL_WEEK = JSON.stringify(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, { s: '12:00', e: '04:00' }])));
+
+async function setupClub(C, slug, name) {
+  C.id = (await one('insert into clubs (slug, name) values ($1, $2) returning id', [slug, name])).id;
+  C.slug = slug;
+  C.owner = await user();
+  await su("insert into memberships (club_id, user_id, roles) values ($1, $2, '{customer,owner}')", [C.id, C.owner]);  // 第一位老闆：手動 SQL
+  await rpc(C.owner, 'join_club', slug, '老闆', null, null);
+  await as(C.owner, 'update club_private set commission_pct = 18 where club_id = $1', [C.id]);
+  C.method = (await as(C.owner, "insert into payment_methods (club_id, name, account) values ($1, '銀行轉帳', '示範帳號') returning id", [C.id]))[0].id;
+  const plan = async (n, billing) => (await as(C.owner, 'insert into plans (club_id, name, billing) values ($1,$2,$3) returning id', [C.id, n, billing]))[0].id;
+  const sub = async (planId, n, price, duo, allow, hours, unit) => (await as(C.owner,
+    'insert into sub_plans (club_id, plan_id, name, price, price_duo, allow_duo, hours, unit) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id',
+    [C.id, planId, n, price, duo, allow, hours, unit]))[0].id;
+  C.planB = await plan('B 保底單', 'flat');
+  C.subB = await sub(C.planB, '小康保底', 600, 1080, true, 2, '單');
+  C.subSolo = await sub(C.planB, '限單護', 199, null, false, 1, '局');
+  C.planC = await plan('C 計時單', 'hourly');
+  C.subC = await sub(C.planC, '普通護航', 300, 540, true, 1, '小時');
+  C.addon = (await as(C.owner, "insert into addons (club_id, plan_id, name, price) values ($1,$2,'撤離點拍照留念',50) returning id", [C.id, C.planB]))[0].id;
+}
+async function member(C, role, nick, playerId, existing) {
+  const uid = existing || await user();
+  await rpc(uid, 'join_club', C.slug, nick, 'GAME-' + nick, 'line_' + nick);
+  if (role !== 'customer') await rpc(C.owner, 'set_member_roles', C.id, uid, ['customer', role], playerId || null);
+  return uid;
+}
+async function player(C, key, name, hourly, fee, pct, uid) {
+  const id = (await as(C.owner, 'insert into players (club_id, name, hourly_rate, designate_fee, shifts) values ($1,$2,$3,$4,$5) returning id',
+    [C.id, name, hourly, fee, ALL_WEEK]))[0].id;
+  if (pct != null) await as(C.owner, 'update player_private set commission_pct = $2 where player_id = $1', [id, pct]);
+  C[key] = id;
+  C[key + 'u'] = await member(C, 'player', name, id, uid);
+  return id;
+}
+async function setup() {
+  const A = F.A, B = F.B;
+  await setupClub(A, 'mouse', '鼠鼠護航俱樂部');
+  await setupClub(B, 'duck', '鴨鴨護航俱樂部');
+  await player(A, 'p1', '紅狼', 450, 150, 15);
+  await player(A, 'p9', '深藍', 480, 180, 20);
+  await player(A, 'p4', '蜂醫', 600, 300, null);
+  await player(A, 'p8', '烏魯魯', 250, 50, null);
+  await player(A, 'p7', '牧羊人', 300, 60, null);
+  A.cs = await member(A, 'cs', '客服');
+  A.acct = await member(A, 'accountant', '會計');
+  A.c1 = await member(A, 'customer', '顧客甲');
+  A.c2 = await member(A, 'customer', '顧客乙');
+  await player(B, 'p1', '紅狼B', 500, 100, null, A.p1u);       // 同一個人兩邊跑
+  await player(B, 'p2', '鴨打手', 300, 50, null);
+  B.cs = await member(B, 'cs', 'B客服');
+  B.c1 = await member(B, 'customer', 'B顧客');
+}
+
+const input = (C, o) => ({
+  plan_id: C[o.plan || 'planB'], sub_plan_id: C[o.sub || (o.plan === 'planC' ? 'subC' : 'subB')], qty: o.qty || 1, team_size: o.team || 1,
+  player_ids: (o.players || []).map(k => (k ? C[k] : null)), addon_ids: o.addons || [], date: o.date, start: o.start || '18:00', pay_method_id: C.method, ...(o.extra || {})
+});
+/* 多數測試會讓同一位顧客下很多張未付款單；把舊單標成「員工代建」就不佔 3 筆上限。
+   上限本身在「8 未付款上限」用真實流程測 */
+const relaxQuota = () => su('update orders set by_staff = true where not by_staff');
+/* 顧客下單；沒給日期就用一個全新的日子，避免互相撞單 */
+async function order(C, o = {}) {
+  o.date = o.date || await freshDay();
+  await relaxQuota();
+  return rpc(o.by || C.c1, 'create_order', C.id, input(C, o));
+}
+const O = async id => one(`select o.*, b.due, b.pay_status, b.note, f.received, f.cut, f.share, f.tip, f.bonus, f.cust_tip
+  from orders o join order_bills b on b.order_id = o.id join order_finance f on f.order_id = o.id where o.id = $1`, [id]);
+const slots = async id => su(`select s.*, f.commission_pct::float pct, f.got, f.club_cut, f.player_share, f.extra, f.tip_share
+  from order_slots s join slot_finance f using (order_id, idx) where s.order_id = $1 order by idx`, [id]);
+const shot = (C, id, n = 1) => `${C.id}/${id}/shot${n}.jpg`;
+/* 走到待顧客確認 */
+async function toReported(C, id, starter) {
+  await rpc(C.acct || C.owner, 'confirm_payment', id);
+  await rpc(C[starter + 'u'], 'start_order', id);
+  await rpc(C[starter + 'u'], 'report_done', id, '1 單', '撤離成功', [shot(C, id)]);
+}
+
+/* ================= 驗收 1～7 ================= */
+test('1a 顧客甲讀不到顧客乙的訂單（含金額、位置、時間軸、通知）', async () => {
+  const A = F.A;
+  const mine = await order(A, { by: A.c1 }), theirs = await order(A, { by: A.c2 });
+  for (const t of ['orders', 'order_bills', 'order_slots', 'order_events']) {
+    const col = t === 'orders' ? 'id' : 'order_id';
+    assert.ok((await as(A.c1, `select * from ${t} where ${col} = $1`, [mine.id])).length, t + ' 自己的要看得到');
+    assert.equal((await as(A.c1, `select * from ${t} where ${col} = $1`, [theirs.id])).length, 0, t);
+  }
+  assert.equal((await as(A.c1, 'select * from customers')).length, 1);
+  assert.equal((await as(A.c1, 'select * from notifications where user_id <> $1', [A.c1])).length, 0);
+  await rejects(rpc(A.c1, 'cancel_order', theirs.id), DENIED, '取消別人的單');
+  await rejects(rpc(A.c1, 'report_payment', theirs.id, '12345', []), DENIED, '替別人回報付款');
+  await rejects(as(A.c1, 'select * from order_contact($1)', [theirs.id]), DENIED, 'order_contact');
+});
+
+test('1b A 俱樂部的任何身分讀不到 B 俱樂部的資料', async () => {
+  const A = F.A, B = F.B;
+  /* 讓 B 的每一張私有表都有資料 */
+  const done = await order(B, { by: B.c1, players: ['p2'] });
+  await rpc(B.owner, 'confirm_payment', done.id);
+  await rpc(B.p2u, 'start_order', done.id);
+  await rpc(B.p2u, 'report_done', done.id, '1 單', '', [shot(B, done.id)]);
+  await rpc(B.c1, 'confirm_done', done.id);
+  await rpc(B.c1, 'add_tip', done.id, [10], B.method, '末五碼');
+  await rpc(B.c1, 'add_ratings', done.id, JSON.stringify([{ player_id: B.p2, skill: 5, voice: 5, emotion: 5, overall: 5, comment: '讚' }]));
+  await su('update reviews set published = false where club_id = $1', [B.id]);
+  await rpc(B.owner, 'mark_paid', B.id, await month(), B.p2, null);
+  await as(B.owner, "insert into member_pay (club_id, user_id, pay_type, amount) values ($1, $2, 'hourly', 100)", [B.id, B.cs]);
+  await as(B.owner, "insert into pay_entries (club_id, user_id, month, units) values ($1, $2, $3, 5)", [B.id, B.cs, await month()]);
+  const applicant = await member(B, 'customer', 'B應徵者');
+  await rpc(applicant, 'apply_staff', B.id, ['player'], '想加入');
+  const self = await order(B, { by: B.c1 });
+  await rpc(B.owner, 'set_member_roles', B.id, B.owner, ['owner', 'player'], null);
+  const ownPlayer = (await one('select player_id from player_private where club_id = $1 and user_id = $2', [B.id, B.owner])).player_id;
+  await as(B.owner, 'update players set active = true where id = $1', [ownPlayer]);
+  await rpc(B.owner, 'assign_slot', self.id, 0, ownPlayer);
+  await as(B.owner, "insert into expenses (club_id, spent_on, item, amount) values ($1, current_date, '宵夜', 100)", [B.id]);
+  const open = await order(B, { by: B.c1 });
+  await rpc(B.cs, 'post_to_hall', open.id, 100, '急', false);
+
+  const tables = ['memberships', 'customers', 'player_private', 'club_private', 'orders', 'order_bills', 'order_finance', 'order_slots', 'slot_finance',
+    'bounties', 'order_events', 'tips', 'reviews', 'payouts', 'expenses', 'notifications', 'staff_applications', 'member_pay', 'pay_entries', 'self_assign_log', 'account_audit'];
+  for (const t of tables) assert.ok((await one(`select count(*)::int n from ${t} where club_id = $1`, [B.id])).n > 0, t + ' B 沒資料，測試會是空的');
+  const whoA = { 老闆: A.owner, 客服: A.cs, 會計: A.acct, 打手: A.p9u, 顧客: A.c1 };
+  for (const [name, uid] of Object.entries(whoA)) for (const t of tables) {
+    const rows = await as(uid, `select * from ${t} where club_id = $1`, [B.id]).catch(e => { if (e.code !== '42501') throw e; return []; });
+    assert.equal(rows.length, 0, `A 的${name}讀到了 B 的 ${t}`);
+  }
+  for (const [name, uid] of Object.entries(whoA)) {
+    const m = await month();
+    await rejects(rpc(uid, 'revenue_summary', B.id, m), DENIED, name + ' revenue B');
+    await rejects(as(uid, 'select * from ledger($1, current_date - 40, current_date + 40)', [B.id]), DENIED, name + ' ledger B');
+    await rejects(as(uid, 'select * from payroll($1, $2)', [B.id, m]), DENIED, name + ' payroll B');
+    await rejects(as(uid, 'select * from hall_list($1)', [B.id]), DENIED, name + ' hall B');
+    await rejects(as(uid, 'select * from order_contact($1)', [done.id]), DENIED, name + ' contact B');
+    for (const [fn, args] of [['cancel_order', [done.id]], ['confirm_payment', [open.id]], ['assign_slot', [open.id, 0, B.p2]], ['claim_slot', [open.id]], ['set_order_status', [open.id, '已取消']]])
+      await rejects(rpc(uid, fn, ...args), DENIED, `${name} ${fn} B`);
+  }
+  /* 兩邊跑的打手：在 B 只看得到 B 打手身分該看的，看不到 B 的帳 */
+  assert.equal((await as(A.p1u, 'select * from order_finance where club_id = $1', [B.id])).length, 0);
+  assert.equal((await as(A.p1u, 'select * from order_bills where club_id = $1', [B.id])).length, 0);
+});
+
+test('2 直接 INSERT/UPDATE/DELETE 訂單、金額、狀態、抽成、付款一律被拒（顧客與老闆皆同）', async () => {
+  const A = F.A;
+  const o = await order(A, { players: ['p1'] });
+  const before = await O(o.id);
+  const attempts = [
+    'update order_bills set due = 1', "update orders set status = '已結單'", "update order_bills set pay_status = '已收款'", 'update order_finance set received = 999999',
+    'update order_finance set base_rate = 0', 'update slot_finance set commission_pct = 0', 'update order_slots set amount = 1', 'update slot_finance set tip_share = 9999',
+    `insert into orders (club_id, order_no, customer_id, plan_name, sub_name, unit, billing, qty, hours, team_size, play_date, start_hour, starts_at, ends_at) select club_id, 'X', customer_id, 'x','x','x','flat',1,1,1,current_date,12,now(),now() from orders limit 1`,
+    `insert into order_slots (order_id, club_id, idx, amount) values ('${o.id}', '${A.id}', 1, 0)`,
+    `insert into tips (order_id, club_id, amount, parts) values ('${o.id}', '${A.id}', 1, '{1}')`,
+    `insert into payouts (club_id, player_id, month, amount) values ('${A.id}', '${A.p1}', '2026-01', 1)`,
+    `insert into notifications (club_id, user_id, audience, text) values ('${A.id}', '${A.c2}', 'customer', 'x')`,
+    `insert into order_events (order_id, club_id, actor, text) values ('${o.id}', '${A.id}', 'x', 'x')`,
+    "update memberships set roles = '{customer,owner}'", "update memberships set active = true", `insert into memberships (club_id, user_id, roles) values ('${A.id}', gen_random_uuid(), '{customer,owner}')`,
+    `insert into staff_applications (club_id, user_id, wanted_roles) values ('${A.id}', '${A.c1}', '{cs}')`, "update staff_applications set status = 'approved'",
+    'delete from self_assign_log', 'delete from account_audit', "update auth.users set encrypted_password = 'x'",
+    "update customers set nick = 'x'", 'update player_private set user_id = null',
+    'delete from orders', 'delete from order_events', 'truncate orders cascade'
+  ];
+  for (const uid of [A.c1, A.owner]) for (const sql of attempts) await rejects(as(uid, sql), DENIED, sql);
+  assert.deepEqual(await O(o.id), before);
+  /* 整體稽核：anon/authenticated 在受保護的表上沒有任何寫入權 */
+  const bad = await su(`select grantee, table_name, privilege_type from information_schema.role_table_grants
+    where table_schema = 'public' and grantee in ('anon','authenticated','PUBLIC') and privilege_type <> 'SELECT'
+      and (grantee <> 'authenticated' or table_name not in ('players','plans','sub_plans','addons','payment_methods','expenses','reviews','member_pay','pay_entries','wallet_plans'))`);
+  assert.deepEqual(bad, []);
+  const noRls = await su("select tablename from pg_tables where schemaname = 'public' and not rowsecurity");
+  assert.deepEqual(noRls, []);
+});
+
+/* 金額案例：預期值 = 展示版 test.js 的數字，並用 orders.js 現場再算一次 */
+const PRICE_CASES = [
+  { name: '一般單人', o: { players: ['p1'] }, due: 750, amounts: [750], fees: [150] },
+  { name: '雙護（priceDuo 平分 + 指定一位）', o: { team: 2, players: ['p4', null] }, due: 1380, amounts: [840, 540], fees: [300, 0] },
+  { name: '計時單兩位不同時薪', o: { plan: 'planC', team: 2, players: ['p4', 'p8'] }, due: 850, amounts: [600, 250], fees: [0, 0] },
+  { name: '指定費兩位', o: { team: 2, players: ['p1', 'p9'] }, due: 1410, amounts: [690, 720], fees: [150, 180] }
+];
+for (const c of PRICE_CASES) test(`3 送假金額仍存伺服器算的金額：${c.name}`, async () => {
+  const A = F.A;
+  const forged = { due: 1, amount: 1, amounts: [1, 1], price: 1, due_override: 1, designate: [false, false], commission_pct: 0, received: 99999, pay_status: '已收款', status: '已結單', base_rate: 0 };
+  const r = await order(A, { ...c.o, extra: forged });
+  const o = await O(r.id), s = await slots(r.id);
+  assert.equal(r.due, c.due);
+  assert.equal(o.due, c.due);
+  assert.equal(o.status, '待確認');
+  assert.equal(o.pay_status, '未付款');
+  assert.equal(o.received, 0);
+  assert.deepEqual(s.map(x => x.amount), c.amounts);
+  assert.deepEqual(s.map(x => x.designate_fee), c.fees);
+  assert.deepEqual(s.map(x => x.pct), c.o.players.map(k => (k === 'p1' ? 15 : k === 'p9' ? 20 : 18)));
+});
+
+test('3+ 加購與數量照資料庫價格；quote_order 與 orders.js 在所有組合都一致', async () => {
+  const A = F.A;
+  const r = await order(A, { qty: 2, addons: [A.addon], players: ['p1'] });
+  assert.equal(r.due, 600 * 2 + 150 + 50);
+  const d = demo();
+  if (!d) return SKIP;
+  const PL = { p1: [450, 150], p9: [480, 180], p4: [600, 300], p8: [250, 50] };
+  for (const [k, [hourlyRate, designateFee]] of Object.entries(PL)) d.data.players.push({ id: A[k], hourlyRate, designateFee, on: true });
+  const addons = [{ name: '撤離點拍照留念', price: 50 }];
+  const PLANS = { planB: { billing: 'flat', addons }, planC: { billing: 'hourly', addons: [] } };
+  const SUBS = [['planB', 'subB', { price: 600, priceDuo: 1080, allowDuo: true, hours: 2 }], ['planB', 'subSolo', { price: 199, priceDuo: null, allowDuo: false, hours: 1 }], ['planC', 'subC', { price: 300, priceDuo: 540, allowDuo: true, hours: 1 }]];
+  let n = 0;
+  for (const [plan, subKey, sub] of SUBS) for (const qty of [1, 2, 3]) for (const team of [1, 2]) for (const who of [[], ['p1'], ['p4', 'p8'], [null, 'p9']]) {
+    const ids = who.map(k => (k ? A[k] : ''));
+    const want = d.Orders.quote(PLANS[plan], sub, qty, team, ids, ['撤離點拍照留念']);
+    const got = await rpc(null, 'quote_order', A.id, { plan_id: A[plan], sub_plan_id: A[subKey], qty, team_size: team, player_ids: ids, addon_ids: [A.addon] });
+    assert.deepEqual([got.team_size, got.amounts, got.fees, got.due], [want.teamSize, [...want.amounts], [...want.fees], want.due], `${subKey} q${qty} t${team} ${who}`);
+    n++;
+  }
+  assert.equal(n, 72);
+});
+
+/* 兩條真連線：A 先拿到鎖不提交，B 必須被擋住，A 提交後 B 失敗 */
+async function race(uidA, sqlA, argsA, uidB, sqlB, argsB) {
+  const a = await conn(), b = await conn();
+  try {
+    await begin(a, uidA); await begin(b, uidB);
+    await a.query(sqlA, argsA);
+    let settled = false;
+    const pb = b.query(sqlB, argsB).then(() => null, e => e).finally(() => { settled = true; });
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(settled, false, 'B 應該在等 A 的鎖');
+    await a.query('commit');
+    const err = await pb;
+    await b.query(err ? 'rollback' : 'commit');
+    return err;
+  } finally { await a.end(); await b.end(); }
+}
+const holders = async id => (await slots(id)).filter(s => s.player_id).length;
+
+test('4a 兩位打手同時搶同一個位置，只有一人成功', async () => {
+  const A = F.A;
+  const o = await order(A);
+  await rpc(A.cs, 'post_to_hall', o.id, 0, '', false);
+  const err = await race(A.p1u, 'select claim_slot($1)', [o.id], A.p9u, 'select claim_slot($1)', [o.id]);
+  assert.match(err && err.message, /被接完了|沒有空位/);
+  assert.equal(await holders(o.id), 1);
+  assert.equal((await slots(o.id))[0].player_id, A.p1);
+  /* 不安排先後、同時送出，多跑幾輪 */
+  const a = await conn(), b = await conn();
+  for (let i = 0; i < 10; i++) {
+    const x = await order(A);
+    await rpc(A.cs, 'post_to_hall', x.id, 0, '', false);
+    const go = async (c, uid) => { await begin(c, uid); try { await c.query('select claim_slot($1)', [x.id]); await c.query('commit'); return 1; } catch (e) { await c.query('rollback'); assert.equal(e.code, 'P0001', e.message); return 0; } };
+    const r = await Promise.all([go(a, A.p4u), go(b, A.p8u)]);
+    assert.equal(r[0] + r[1], 1, '第 ' + i + ' 輪成功人數');
+    assert.equal(await holders(x.id), 1);
+  }
+  await a.end(); await b.end();
+});
+
+test('4b 時段衝突不可接（含帶隊友、接受邀請、指派、跨俱樂部同一人）', async () => {
+  const A = F.A, B = F.B, date = await freshDay();
+  await order(A, { date, players: ['p1'], start: '18:00' });             // 18–20
+  const clash = await order(A, { date, start: '19:00' });
+  await rpc(A.cs, 'post_to_hall', clash.id, 0, '', false);
+  await rejects(rpc(A.p1u, 'claim_slot', clash.id), /你這時段有單/);
+  await rejects(rpc(A.cs, 'assign_slot', clash.id, 0, A.p1), /該時段有單/);
+  const next = await order(A, { date, start: '20:00' });                   // 剛好接著，不算衝突
+  await rpc(A.cs, 'post_to_hall', next.id, 0, '', false);
+  await rpc(A.p1u, 'claim_slot', next.id);
+  const duo = await order(A, { date, start: '19:00', team: 2 });
+  await rpc(A.cs, 'post_to_hall', duo.id, 0, '', false);
+  await rejects(rpc(A.p9u, 'invite_teammate', duo.id, A.p1), /隊友該時段沒空/);
+  const bOrder = await order(B, { date, start: '19:00', by: B.c1 });
+  await rpc(B.cs, 'post_to_hall', bOrder.id, 0, '', false);
+  await rejects(rpc(A.p1u, 'claim_slot', bOrder.id), /你這時段有單/, '跨俱樂部');
+  await rejects(order(B, { date, start: '19:00', by: B.c1, players: ['p1'] }), /已滿/, '跨俱樂部下單');
+  const busy = await as(null, 'select * from busy_hours($1, $2) where player_id = $3 order by from_hour', [B.id, date, B.p1]);
+  assert.deepEqual(busy.map(x => [x.from_hour, x.to_hour]), [[18, 20], [20, 22]]);
+});
+
+test('4c 同一打手同時接兩張重疊的單、同時被兩位顧客指定：都只成功一次', async () => {
+  const A = F.A, date = await freshDay();
+  const x = await order(A, { date }), y = await order(A, { date });
+  await rpc(A.cs, 'post_to_hall', x.id, 0, '', false);
+  await rpc(A.cs, 'post_to_hall', y.id, 0, '', false);
+  const err = await race(A.p1u, 'select claim_slot($1)', [x.id], A.p1u, 'select claim_slot($1)', [y.id]);
+  assert.match(err && err.message, /你這時段有單/);
+  await relaxQuota();
+  const d2 = await freshDay(), inp = JSON.stringify(input(A, { date: d2, players: ['p9'] }));
+  const err2 = await race(A.c1, 'select create_order($1,$2)', [A.id, inp], A.c2, 'select create_order($1,$2)', [A.id, inp]);
+  assert.match(err2 && err2.message, /已滿/);
+});
+
+test('5 客服讀不到薪資與營收；打手只讀得到自己的薪資', async () => {
+  const A = F.A, m = await month();
+  const o = await order(A, { team: 2, players: ['p1', 'p9'] });
+  await toReported(A, o.id, 'p1');
+  await rpc(A.c1, 'confirm_done', o.id);
+  await rpc(A.acct, 'mark_paid', A.id, m, A.p9, null);
+  /* 客服能呼叫薪資表，但只拿得到自己那一列 */
+  assert.ok((await as(A.cs, 'select * from payroll($1,$2)', [A.id, m])).every(r => r.user_id === A.cs), '客服看到別人的薪資');
+  for (const uid of [A.cs, A.c1, null]) {
+    await rejects(rpc(uid, 'revenue_summary', A.id, m), DENIED, 'revenue');
+    await rejects(as(uid, 'select * from ledger($1, current_date - 40, current_date + 40)', [A.id]), DENIED, 'ledger');
+    if (uid !== A.cs) await rejects(as(uid, 'select * from payroll($1,$2)', [A.id, m]), DENIED, 'payroll');
+    await rejects(as(uid, 'select * from payroll_detail($1,$2,$3)', [A.id, m, A.p1]), DENIED, 'detail');
+    await rejects(rpc(uid, 'mark_paid', A.id, m, A.p1, null), DENIED, 'mark_paid');
+  }
+  for (const t of ['order_finance', 'slot_finance', 'payouts', 'expenses', 'tips', 'club_private'])
+    assert.equal((await as(A.cs, `select * from ${t}`)).length, 0, '客服讀到 ' + t);
+  const mine = await as(A.p1u, 'select * from payroll($1,$2)', [A.id, m]);
+  assert.deepEqual(mine.map(r => r.player_id), [A.p1]);
+  assert.ok((await as(A.p1u, 'select * from payroll_detail($1,$2,$3)', [A.id, m, A.p1])).length);
+  await rejects(as(A.p1u, 'select * from payroll_detail($1,$2,$3)', [A.id, m, A.p9]), DENIED, '別人的明細');
+  await rejects(rpc(A.p1u, 'revenue_summary', A.id, m), DENIED);
+  await rejects(as(A.p1u, 'select * from ledger($1, current_date - 40, current_date + 40)', [A.id]), DENIED);
+  assert.equal((await as(A.p1u, 'select * from payouts')).length, 0, '看到別人的發薪紀錄');
+  const sf = await as(A.p1u, 'select s.player_id from slot_finance f join order_slots s using (order_id, idx)');
+  assert.ok(sf.length && sf.every(r => r.player_id === A.p1), '看到隊友的分潤');
+  for (const t of ['order_bills', 'order_finance', 'tips', 'club_private'])
+    assert.equal((await as(A.p1u, `select * from ${t}`)).length, 0, '打手讀到 ' + t);
+  /* customers：只能讀到自己那筆（他在兩家各有一筆） */
+  const cus = await as(A.p1u, 'select user_id from customers');
+  assert.ok(cus.every(r => r.user_id === A.p1u), '打手讀到別人的顧客資料');
+  assert.ok((await as(A.acct, 'select * from payroll($1,$2)', [A.id, m])).length >= 2);
+});
+
+test('6 回報 → 確認 → 小費 → 會計確認：帳務與展示版同一案例相同，合計 = 各列加總', async () => {
+  /* 用一家乾淨的俱樂部，營收合計才好對 */
+  const C = {};
+  await setupClub(C, 'flow', '流程測試');
+  await player(C, 'p1', '紅狼', 450, 150, 15);
+  await player(C, 'p9', '深藍', 480, 180, 20);
+  C.acct = await member(C, 'accountant', '會計');
+  C.c1 = await member(C, 'customer', '顧客');
+  const m = await month();
+  const r = await order(C, { team: 2, players: ['p1', 'p9'] });
+  await rpc(C.c1, 'report_payment', r.id, '末五碼 12345', []);
+  assert.equal(await rpc(C.acct, 'confirm_payment', r.id), 1410);
+  await rpc(C.p1u, 'start_order', r.id);
+  await rejects(rpc(C.p1u, 'report_done', r.id, '1 單', '', []), /至少上傳 1 張/);
+  await rejects(rpc(C.p1u, 'report_done', r.id, '1 單', '', [`${C.id}/00000000-0000-0000-0000-000000000000/a.jpg`]), /路徑不正確/);
+  await rpc(C.p1u, 'report_done', r.id, '1 單', '很穩', [shot(C, r.id)]);
+  assert.equal((await O(r.id)).status, '待顧客確認');
+  await rejects(rpc(C.p9u, 'confirm_done', r.id), DENIED, '打手不能替顧客確認');
+  await rpc(C.c1, 'confirm_done', r.id);
+  const before = await O(r.id);
+  assert.deepEqual([before.status, before.received, before.cut, before.share, before.tip], ['已結單', 1410, 248, 1162, 0]);
+  const tip = await rpc(C.c1, 'add_tip', r.id, [70, 30], C.method, '末五碼 24680');
+  assert.equal((await O(r.id)).tip, 0, '會計確認前不算');
+  await rejects(rpc(C.c1, 'confirm_tip', tip), DENIED);
+  await rpc(C.acct, 'confirm_tip', tip);
+  await rejects(rpc(C.acct, 'confirm_tip', tip), /處理過了/);
+  const after = await O(r.id), s = await slots(r.id);
+  assert.deepEqual([after.received, after.cut, after.share, after.tip, after.cust_tip], [1410, 248, 1262, 100, 100]);
+  assert.deepEqual(s.map(x => [x.got, x.club_cut, x.tip_share, x.player_share]), [[690, 104, 70, 656], [720, 144, 30, 606]]);
+
+  /* 第二、三張單湊合計（一張懸賞加給、一張未指派） */
+  const r2 = await order(C);
+  await rpc(C.owner, 'post_to_hall', r2.id, 101, '加給', false);
+  await rpc(C.p9u, 'claim_slot', r2.id);
+  await toReported(C, r2.id, 'p9');
+  await rpc(C.c1, 'confirm_done', r2.id);
+  const r3 = await order(C);
+  await rpc(C.acct, 'confirm_payment', r3.id);
+  await as(C.owner, "insert into expenses (club_id, spent_on, item, amount) values ($1, (now() at time zone 'Asia/Taipei')::date, '廣告', 100)", [C.id]);
+
+  const rows = await as(C.acct, 'select * from ledger($1, current_date - 40, current_date + 40)', [C.id]);
+  const sum = k => rows.reduce((n, x) => n + x[k], 0);
+  const rev = await rpc(C.acct, 'revenue_summary', C.id, m);
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rev.revenue, rev.cut, rev.share, rev.tip, rev.due, rev.orders], [sum('received'), sum('cut'), sum('share'), sum('tip'), sum('due'), 3]);
+  assert.equal(rev.bonus, 101);
+  assert.equal(rev.net, sum('cut') - 100 - 101);
+  const row = rows.find(x => x.order_id === r.id);
+  assert.deepEqual([row.players, row.rate, row.due, row.received, row.cut, row.share, row.tip, row.team_size], ['紅狼、深藍', '15／20', 1410, 1410, 248, 1262, 100, 2]);
+  const pay = await as(C.acct, 'select * from payroll($1,$2)', [C.id, m]);
+  const p1 = pay.find(x => x.player_id === C.p1), p9 = pay.find(x => x.player_id === C.p9);
+  assert.deepEqual([p1.order_count, p1.received, p1.cut, p1.tip, p1.total, p1.remain], [1, 690, 104, 70, 656, 656]);
+  assert.equal(pay.reduce((n, x) => n + x.total, 0), sum('share') - (rows.find(x => x.order_id === r3.id).share));
+  assert.deepEqual([p1.share, p1.fixed_pay], [656, 0]);
+  assert.equal(await rpc(C.acct, 'mark_paid', C.id, m, C.p1, null), 656);
+  assert.equal((await as(C.p1u, 'select remain from payroll($1,$2)', [C.id, m]))[0].remain, 0);
+
+  const d = demo();
+  if (!d) return;
+  d.data.players.push({ id: C.p1, rate: 15, designateFee: 150, hourlyRate: 450, on: true, shifts: {} }, { id: C.p9, rate: 20, designateFee: 180, hourlyRate: 480, on: true, shifts: {} });
+  const x = d.Orders.create({ customerId: 'c', plan: { id: 'b', name: 'B', billing: 'flat', addons: [] }, sub: { name: 's', price: 600, priceDuo: 1080, allowDuo: true, hours: 2 }, qty: 1, teamSize: 2, playerIds: [C.p1, C.p9], addonNames: [], date: '2030-01-01', start: '18:00' }, '測試');
+  d.Orders.update(x.id, { payStatus: '已收款' }, '會計');
+  d.Orders.start(x.id, C.p1);
+  d.Orders.reportDone(x.id, C.p1, { actual: '1', note: '', images: ['x'] });
+  d.Orders.confirmDone(x.id, '顧客');
+  d.Orders.addTip(x.id, [70, 30], 'bank', 'x', '顧客');
+  d.Orders.confirmTip(x.id, x.tips[0].id, '會計');
+  assert.deepEqual([x.received, x.cut, x.share, x.tip], [after.received, after.cut, after.share, after.tip], '與 orders.js 不同');
+  const dm = d.ymd(new Date()).slice(0, 7), dp = d.Orders.payroll(C.p1, dm);
+  assert.deepEqual([dp.received, dp.cut, dp.tip, dp.total], [p1.received, p1.cut, p1.tip, p1.total], '薪資與 orders.js 不同');
+});
+
+test('6+ 分攤與抽成的進位：隨機 400 組與 orders.js 逐位置相同', async () => {
+  const d = demo();
+  if (!d) return SKIP;
+  const A = F.A;
+  const r = await order(A, { team: 2, players: ['p1', 'p9'] });
+  let seed = 7;
+  const rnd = n => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let i = 0; i < 400; i++) {
+    const amt = [rnd(3000), rnd(3000)], pct = [[15, 17.5, 20, 12.5, 33.33, 18][rnd(6)], [15, 17.5, 20, 50, 0, 100][rnd(6)]];
+    const received = i % 40 === 0 ? 0 : rnd(6000), bonus = [rnd(200), rnd(200)], extra = [rnd(50), 0], tipShare = [rnd(90), rnd(90)];
+    if (i % 50 === 1) amt.fill(0);
+    for (const k of [0, 1]) {
+      await su('update order_slots set amount = $3, bonus = $4 where order_id = $1 and idx = $2', [r.id, k, amt[k], bonus[k]]);
+      await su('update slot_finance set commission_pct = $3, extra = $4, tip_share = $5 where order_id = $1 and idx = $2', [r.id, k, pct[k], extra[k], tipShare[k]]);
+    }
+    await su('update order_finance set received = $2 where order_id = $1', [r.id, received]);
+    await su('select app.recalc($1)', [r.id]);
+    const want = d.Orders.calc({ status: '已排定', received, slots: [0, 1].map(k => ({ playerId: 'x' + k, amount: amt[k], commissionPct: pct[k], bonus: bonus[k], extra: extra[k], tipShare: tipShare[k] })) });
+    const got = await slots(r.id), o = await O(r.id);
+    assert.deepEqual(got.map(s => [s.got, s.club_cut, s.player_share]), want.slots.map(s => [s.got, s.clubCut, s.playerShare]), JSON.stringify({ amt, pct, received }));
+    assert.deepEqual([o.cut, o.share, o.bonus, o.cust_tip, o.tip], [want.cut, want.share, want.bonus, want.custTip, want.tip]);
+  }
+});
+
+test('7 待顧客確認超過 24 小時會自動完成（排程函式，一般使用者不能呼叫）', async () => {
+  const A = F.A;
+  const old = await order(A, { players: ['p7'] }), fresh = await order(A, { players: ['p7'] }), disputed = await order(A, { players: ['p7'] });
+  for (const x of [old, fresh, disputed]) await toReported(A, x.id, 'p7');
+  await rpc(A.c1, 'raise_dispute', disputed.id, '少打一局', []);
+  await su("update orders set report_at = now() - interval '25 hours' where id in ($1,$2)", [old.id, disputed.id]);
+  await su("update orders set report_at = now() - interval '23 hours' where id = $1", [fresh.id]);
+  for (const uid of [A.c1, A.owner, null]) await rejects(rpc(uid, 'auto_complete_due'), DENIED);
+  await db.query('begin'); await db.query('set local role service_role');
+  const n = (await db.query('select auto_complete_due() n')).rows[0].n;
+  await db.query('commit');
+  assert.ok(n >= 1);
+  assert.equal((await O(old.id)).status, '已結單');
+  assert.ok((await O(old.id)).closed_at);
+  assert.equal((await O(fresh.id)).status, '待顧客確認');
+  assert.equal((await O(disputed.id)).status, '有爭議');
+  assert.ok(await one("select 1 from order_events where order_id = $1 and actor = '系統（逾時自動完成）'", [old.id]));
+});
+
+/* ================= 權限漏洞 ================= */
+test('S1 未登入讀不到電話、帳號、抽成；只讀得到公開資料', async () => {
+  const A = F.A;
+  for (const t of ['customers', 'memberships', 'player_private', 'club_private', 'orders', 'order_bills', 'order_slots', 'notifications', 'auth.users'])
+    await rejects(as(null, `select * from ${t}`), DENIED, t);
+  await rejects(as(null, 'select customer_id from reviews'), DENIED);
+  await rejects(as(null, 'select order_id from reviews'), DENIED);
+  for (const uid of [A.c1, A.p1u]) await rejects(as(uid, 'select phone from auth.users'), DENIED);
+  for (const t of ['clubs', 'club_settings', 'players', 'plans', 'sub_plans', 'addons', 'payment_methods'])
+    assert.ok((await as(null, `select * from ${t}`)).length, t);
+  await rejects(as(null, 'select nickname from reviews'), DENIED, '評分逐筆不公開');
+  const cols = (await su("select table_name, column_name from information_schema.columns where table_schema='public' and table_name in ('clubs','club_settings','players','plans','sub_plans','addons','payment_methods')")).map(c => c.column_name);
+  assert.ok(!cols.some(c => /phone|user_id|commission/.test(c)), '公開表出現敏感欄位');
+  const anonFns = (await su("select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') order by 1")).map(x => x.proname);
+  assert.deepEqual(anonFns, ['busy_hours', 'quote_order', 'rating_summary']);
+  await as(A.owner, 'update plans set active = false where id = $1', [A.planC]);
+  assert.equal((await as(null, 'select * from plans where id = $1', [A.planC])).length, 0);
+  assert.equal((await as(null, 'select * from sub_plans where plan_id = $1', [A.planC])).length, 0, '下架方案的子方案');
+  await rejects(rpc(null, 'quote_order', A.id, { plan_id: A.planC, sub_plan_id: A.subC }), /找不到方案/);
+  await as(A.owner, 'update plans set active = true where id = $1', [A.planC]);
+});
+
+test('S2 顧客與打手不能呼叫員工功能；客服不能碰錢與設定', async () => {
+  const A = F.A, m = await month();
+  const o = await order(A, { players: ['p7'] });
+  const staffOnly = [['assign_slot', [o.id, 0, A.p8]], ['post_to_hall', [o.id, 9999, '', false]], ['recall_from_hall', [o.id]], ['confirm_payment', [o.id]],
+    ['update_order_finance', [o.id, { received: 1 }]], ['set_order_status', [o.id, '已結單']], ['cancel_invite', [o.id, 0]], ['resolve_dispute', [o.id, '完成', 'x']],
+    ['mark_paid', [A.id, m, A.p7, null]], ['set_member_roles', [A.id, A.c2, ['owner'], null]], ['set_member_active', [A.id, A.cs, false]],
+    ['reset_password', [A.id, A.acct, 'password123']], ['link_walkin', [A.id, A.id, A.c1]]];
+  for (const uid of [A.c1, A.c2, A.p7u]) for (const [fn, args] of staffOnly) await rejects(rpc(uid, fn, ...args), DENIED, fn);
+  for (const fn of ['confirm_payment', 'mark_paid', 'update_order_finance', 'set_member_roles'])
+    await rejects(rpc(A.cs, fn, ...staffOnly.find(x => x[0] === fn)[1]), DENIED, '客服 ' + fn);
+  await rejects(rpc(A.acct, 'set_order_status', o.id, '已結單'), DENIED);
+  await rejects(rpc(A.acct, 'set_member_roles', A.id, A.acct, ['owner'], null), DENIED);
+  for (const uid of [A.cs, A.acct, A.c1, A.p7u]) {
+    await as(uid, 'update club_private set commission_pct = 0 where club_id = $1', [A.id]).catch(() => {});
+    await as(uid, 'update club_settings set tagline = $2 where club_id = $1', [A.id, 'hack']).catch(() => {});
+    await as(uid, 'update players set designate_fee = 0 where club_id = $1', [A.id]).catch(() => {});
+    await as(uid, 'update player_private set commission_pct = 0 where club_id = $1', [A.id]).catch(() => {});
+    await rejects(as(uid, "insert into plans (club_id, name) values ($1, 'x')", [A.id]), DENIED, 'insert plan');
+  }
+  assert.equal((await one('select commission_pct::float p from club_private where club_id = $1', [A.id])).p, 18);
+  assert.equal((await one('select designate_fee f from players where id = $1', [A.p1])).f, 150);
+  assert.equal((await one('select commission_pct::float p from player_private where player_id = $1', [A.p1])).p, 15);
+  assert.equal((await one("select count(*)::int n from club_settings where tagline = 'hack'")).n, 0);
+  await rejects(rpc(A.c1, 'create_order', A.id, { ...input(A, { date: await freshDay() }), customer_nick: '假來客', due_override: 1 }), DENIED, '顧客假冒代客下單');
+});
+
+test('S3 A 的老闆管不到 B；打手不能在沒有身分的俱樂部接單', async () => {
+  const A = F.A, B = F.B;
+  await rejects(rpc(A.owner, 'set_member_roles', B.id, B.c1, ['owner'], null), DENIED);
+  await rejects(rpc(A.owner, 'set_member_active', B.id, B.c1, false), DENIED);
+  await rejects(rpc(A.owner, 'reset_password', B.id, B.c1, 'password123'), DENIED);
+  await rejects(rpc(A.owner, 'reset_password', A.id, B.c1, 'password123'), DENIED, '不是自己俱樂部的成員');
+  await rejects(rpc(A.owner, 'set_member_roles', A.id, B.c1, ['cs'], null), /還沒加入/);
+  await rejects(as(A.owner, "insert into plans (club_id, name) values ($1, 'x')", [B.id]), DENIED);
+  await rejects(as(A.owner, 'insert into sub_plans (club_id, plan_id, name, price) values ($1, $2, $3, 1)', [A.id, B.planB, 'x']), /foreign key/, '掛到別家的方案');
+  await rejects(as(A.owner, 'update players set club_id = $2 where id = $1', [A.p7, B.id]), /row-level security|foreign key/);
+  await as(A.owner, 'update players set hourly_rate = 1 where club_id = $1', [B.id]);
+  await as(A.owner, 'update club_private set commission_pct = 0 where club_id = $1', [B.id]);
+  assert.equal((await one('select hourly_rate h from players where id = $1', [B.p2])).h, 300);
+  assert.equal((await one('select commission_pct::float p from club_private where club_id = $1', [B.id])).p, 18);
+  await rejects(rpc(A.owner, 'set_member_roles', A.id, A.c2, ['player'], B.p2), /不存在或已綁定/);
+  const x = await order(B, { by: B.c1 });
+  await rpc(B.cs, 'post_to_hall', x.id, 0, '', false);
+  for (const uid of [A.p9u, A.c1, A.owner]) await rejects(rpc(uid, 'claim_slot', x.id), DENIED, '別家接單');
+  await rejects(order(B, { by: A.c1 }), DENIED, '沒加入俱樂部就下單');
+  await rejects(order(A, { by: A.c1, extra: { plan_id: B.planB, sub_plan_id: B.subB } }), /找不到方案/);
+  await rejects(order(A, { by: A.c1, extra: { player_ids: [B.p2] } }), /找不到打手/);
+  await rejects(order(A, { by: A.c1, extra: { pay_method_id: B.method } }), /付款方式不存在/);
+  await rejects(rpc(A.cs, 'post_to_hall', x.id, 0, '', false), DENIED);
+  await rejects(rpc(A.owner, 'set_member_roles', A.id, A.owner, ['cs'], null), /至少要保留一位啟用中的老闆/);
+  await rejects(rpc(A.owner, 'set_member_active', A.id, A.owner, false), /至少要保留一位啟用中的老闆/);
+});
+
+test('S4 身分拿掉就失去權限；打手只能改自己的自介與班表', async () => {
+  const A = F.A;
+  const u = await member(A, 'cs', '臨時客服');
+  await order(A);
+  assert.ok((await as(u, 'select * from orders where club_id = $1', [A.id])).length > 1);
+  await rpc(A.owner, 'set_member_roles', A.id, u, ['customer'], null);
+  assert.equal((await as(u, 'select * from orders where club_id = $1', [A.id])).length, 0);
+  assert.equal((await as(u, 'select * from notifications')).length, 0, '舊的客服通知');
+  await rpc(A.p8u, 'update_my_profile', A.id, '新自介', ['爆破'], null, `${A.id}/players/${A.p8}/me.jpg`);
+  assert.equal((await one('select bio from players where id = $1', [A.p8])).bio, '新自介');
+  await rejects(rpc(A.p8u, 'update_my_profile', A.id, null, null, null, `${A.id}/players/${A.p1}/x.jpg`), /路徑不正確/);
+  await rejects(rpc(A.c1, 'update_my_profile', A.id, 'x', null, null, null), DENIED);
+  await as(A.p8u, 'update players set hourly_rate = 99999 where id = $1', [A.p8]);
+  assert.equal((await one('select hourly_rate h from players where id = $1', [A.p8])).h, 250);
+});
+
+test('S5 打手看不到電話；遊戲 ID 排定後才給；大廳以外的單看不到', async () => {
+  const A = F.A;
+  const o = await order(A, { team: 2 });
+  assert.equal((await as(A.p8u, 'select * from orders where id = $1', [o.id])).length, 0);
+  await rejects(as(A.p8u, 'select * from order_contact($1)', [o.id]), DENIED);
+  await rpc(A.cs, 'post_to_hall', o.id, 0, '', false);
+  assert.equal((await as(A.p8u, 'select * from orders where id = $1', [o.id])).length, 1, '大廳要看得到');
+  assert.equal((await as(A.p8u, 'select * from order_events where order_id = $1', [o.id])).length, 0);
+  await rpc(A.p8u, 'claim_and_wait', o.id);
+  let c = (await as(A.p8u, 'select * from order_contact($1)', [o.id]))[0];
+  assert.deepEqual([c.nick, c.game_id, c.phone], ['顧客甲', null, null]);
+  await rpc(A.p7u, 'fill_slot', o.id);
+  c = (await as(A.p8u, 'select * from order_contact($1)', [o.id]))[0];
+  assert.deepEqual([c.game_id, c.line_id, c.phone], ['GAME-顧客甲', 'line_顧客甲', null]);
+  assert.match((await as(A.cs, 'select * from order_contact($1)', [o.id]))[0].phone, /^09\d{8}$/);
+  assert.equal((await as(A.p4u, 'select * from orders where id = $1', [o.id])).length, 0, '接滿後別人看不到');
+});
+
+/* ================= 展示版規則 ================= */
+test('R1 搶單：懸賞平分、先接等隊友、補位、滿了自動排定、退單回大廳', async () => {
+  const A = F.A;
+  const o = await order(A, { team: 2 });
+  await rpc(A.cs, 'post_to_hall', o.id, 101, '急', false);
+  assert.deepEqual((await slots(o.id)).map(s => s.bonus), [51, 50]);
+  let h = (await as(A.p1u, 'select * from hall_list($1) where order_id = $2', [A.id, o.id]))[0];
+  assert.deepEqual([h.take_home, h.bonus, h.open_count, h.blocked], [540 - 81, 51, 2, null]);   // 540 × 15% = 81
+  await rpc(A.p1u, 'claim_and_wait', o.id);
+  await rejects(rpc(A.p1u, 'claim_slot', o.id), /已經在這張單上/);
+  await rejects(rpc(A.p9u, 'claim_and_wait', o.id), /需要兩個空位/);
+  await rpc(A.p9u, 'fill_slot', o.id);
+  assert.equal((await O(o.id)).status, '已排定');
+  assert.equal((await su('select 1 from bounties where order_id = $1', [o.id])).length, 0);
+  await rpc(A.p9u, 'withdraw_slot', o.id);
+  assert.equal((await O(o.id)).status, '待確認');
+  const b = await one('select * from bounties where order_id = $1', [o.id]);
+  assert.deepEqual([b.amount, b.note, b.solo], [50, '有人退單，徵人補位', false]);
+  await rpc(A.cs, 'recall_from_hall', o.id);
+  await rejects(rpc(A.p9u, 'claim_slot', o.id), /收回或被接完/);
+  assert.deepEqual((await slots(o.id)).map(s => s.bonus), [51, 0]);
+});
+
+test('R2 搶單：帶隊友（接受／婉拒／客服取消）、單獨接整單', async () => {
+  const A = F.A;
+  const mk = async solo => { const o = await order(A, { team: 2 }); await rpc(A.cs, 'post_to_hall', o.id, 100, '', solo); return o; };
+  const a = await mk(false);
+  await rpc(A.p1u, 'invite_teammate', a.id, A.p9);
+  await rejects(rpc(A.p4u, 'claim_slot', a.id), /沒有空位/);
+  await rejects(rpc(A.p4u, 'respond_invite', a.id, true), /邀請已經取消/);
+  await rpc(A.p9u, 'respond_invite', a.id, false);
+  assert.equal((await slots(a.id))[1].invite_player_id, null);
+  await rpc(A.p4u, 'fill_slot', a.id);
+  assert.equal((await O(a.id)).status, '已排定');
+  const b = await mk(false);
+  await rpc(A.p1u, 'invite_teammate', b.id, A.p9);
+  await rpc(A.p9u, 'respond_invite', b.id, true);
+  assert.equal((await O(b.id)).status, '已排定');
+  const c = await mk(false);
+  await rpc(A.p1u, 'invite_teammate', c.id, A.p9);
+  await rpc(A.cs, 'cancel_invite', c.id, 1);
+  await rejects(rpc(A.p9u, 'respond_invite', c.id, true), /邀請已經取消/);
+  await rejects(rpc(A.p4u, 'claim_solo', c.id), /不能單人接/);
+  const d = await mk(true);
+  let h = (await as(A.p4u, 'select * from hall_list($1) where order_id = $2', [A.id, d.id]))[0];
+  assert.deepEqual([h.solo, h.solo_take_home], [true, 1080 - 194 + 100]);                       // 1080 × 18% = 194.4
+  await rpc(A.p4u, 'claim_solo', d.id);
+  const s = await slots(d.id);
+  assert.deepEqual([s.length, s[0].amount, s[0].bonus, (await O(d.id)).team_size, (await O(d.id)).status], [1, 1080, 100, 1, '已排定']);
+});
+
+test('R3 指定費：換人取消並提示退差額；抽成在接單／下單時凍結', async () => {
+  const A = F.A;
+  const o = await order(A, { players: ['p1'] });
+  await rpc(A.acct, 'confirm_payment', o.id);
+  assert.equal((await O(o.id)).status, '已排定');
+  await rpc(A.cs, 'assign_slot', o.id, 0, A.p8);
+  const x = await O(o.id), s = await slots(o.id);
+  assert.deepEqual([x.due, x.received, s[0].amount, s[0].designate_fee, s[0].source, s[0].pct], [600, 750, 600, 0, '客服指派', 18]);
+  assert.match(x.note, /指定費 \$150 已取消，需退差額/);
+  await as(A.owner, 'update club_private set commission_pct = 15 where club_id = $1', [A.id]);
+  assert.equal((await slots(o.id))[0].pct, 18, '舊單不變');
+  const n = await order(A);
+  assert.equal((await slots(n.id))[0].pct, 15, '新單用新的');
+  await as(A.owner, 'update club_private set commission_pct = 18 where club_id = $1', [A.id]);
+  await rpc(A.cs, 'assign_slot', o.id, 0, null);
+  assert.equal((await O(o.id)).status, '待確認');
+});
+
+test('R4 爭議：只有客服／老闆能裁定；取消／退款歸零', async () => {
+  const A = F.A;
+  const o = await order(A, { players: ['p7'] });
+  await toReported(A, o.id, 'p7');
+  await rpc(A.c1, 'raise_dispute', o.id, '少打一局', []);
+  await rejects(rpc(A.acct, 'resolve_dispute', o.id, '完成', 'x'), DENIED);
+  await rejects(rpc(A.cs, 'resolve_dispute', o.id, '完成', ''), /處理說明/);
+  await rpc(A.cs, 'resolve_dispute', o.id, '取消／退款', '看過截圖');
+  const x = await O(o.id);
+  assert.deepEqual([x.status, x.pay_status, x.received, x.cut, x.share], ['已取消', '已退款', 0, 0, 0]);
+  assert.match(x.note, /已退款，原收 \$660/);
+});
+
+test('R5 時段與取消規則、客服代客下單、LINE 來客要由客服合併才看得到舊單', async () => {
+  const A = F.A;
+  await rejects(order(A, { date: await day(-1) }), /已過/);
+  await rejects(order(A, { start: '08:00', players: ['p1'] }), /不在營業時段|沒上班/);
+  await rejects(order(A, { start: '03:00', players: ['p1'] }), /時間不足/);
+  await rejects(order(A, { team: 2, players: ['p1', 'p1'] }), /同一人/);
+  await rejects(order(A, { qty: 9 }), /數量/);
+  const paid = await order(A, { players: ['p7'] });
+  await rpc(A.acct, 'confirm_payment', paid.id);
+  await rejects(rpc(A.c1, 'cancel_order', paid.id), /不能取消/);
+  await rpc(A.cs, 'cancel_order', paid.id);
+  const manual = await rpc(A.cs, 'create_order', A.id, { ...input(A, { date: await freshDay(), players: ['p1'] }), customer_nick: 'LINE老客', customer_phone: '0911-222-333', due_override: 500 });
+  const m = await O(manual.id);
+  assert.deepEqual([manual.due, m.status, (await slots(manual.id))[0].designate_fee], [500, '已排定', 0]);
+  const u = await user('0911222333');
+  await rpc(u, 'join_club', 'mouse', '回鍋老客', null, null);
+  assert.equal((await as(u, 'select * from orders where id = $1', [manual.id])).length, 0, '電話沒驗證，註冊不可自動接手舊單');
+  const walkin = (await one('select customer_id c from orders where id = $1', [manual.id])).c;
+  await rejects(rpc(u, 'link_walkin', A.id, walkin, u), DENIED);
+  await rpc(A.cs, 'link_walkin', A.id, walkin, u);
+  assert.equal((await as(u, 'select * from orders where id = $1', [manual.id])).length, 1);
+  assert.equal((await su('select 1 from customers where id = $1', [walkin])).length, 0);
+  await rejects(rpc(A.cs, 'link_walkin', A.id, walkin, u), /找不到這筆來客/);
+  /* 通知：只看得到自己的，可標已讀 */
+  assert.ok((await as(A.p1u, 'select * from notifications where read_at is null')).length);
+  await rpc(A.p1u, 'mark_notifications_read', A.id, null);
+  assert.equal((await as(A.p1u, 'select * from notifications where club_id = $1 and read_at is null', [A.id])).length, 0);
+});
+
+/* ================= 第二輪：多身分、帳號、薪資、限購、菜單 ================= */
+/* 用自己的俱樂部，避免和前面的資料互相影響 */
+async function newClub(slug) {
+  const C = {};
+  await setupClub(C, slug, slug);
+  await player(C, 'p1', '紅狼', 450, 150, null);
+  await player(C, 'p9', '深藍', 480, 180, null);
+  C.cs = await member(C, 'cs', '客服');
+  C.acct = await member(C, 'accountant', '會計');
+  C.c1 = await member(C, 'customer', '顧客甲');
+  return C;
+}
+const pid = async (C, uid) => (await one('select player_id p from player_private where club_id = $1 and user_id = $2', [C.id, uid])).p;
+const newSub = async (C, name, extra = {}) => {
+  const cols = { club_id: C.id, plan_id: C.planB, name, price: 300, hours: 1, ...extra };
+  const k = Object.keys(cols);
+  return (await as(C.owner, `insert into sub_plans (${k}) values (${k.map((_, i) => '$' + (i + 1))}) returning id`, Object.values(cols)))[0].id;
+};
+/* 不經 relaxQuota 的下單 */
+const rawOrder = async (C, uid, extra = {}) => rpc(uid, 'create_order', C.id, input(C, { date: await freshDay(), extra }));
+
+test('7a 一個帳號同時是打手和客服：兩邊功能都能用；自己的單不能裁定；派給自己有紀錄', async () => {
+  const C = await newClub('multi');
+  await rpc(C.owner, 'set_member_roles', C.id, C.p1u, ['player', 'cs'], null);
+  const both = C.p1u, m = await month();
+  const other = await order(C), mine = await order(C);
+  /* 客服功能 */
+  assert.ok((await as(both, 'select * from orders where club_id = $1', [C.id])).length >= 2);
+  await rpc(both, 'post_to_hall', other.id, 0, '', false);
+  await rpc(both, 'recall_from_hall', other.id);
+  await rpc(both, 'assign_slot', mine.id, 0, C.p1);
+  /* 打手功能 */
+  assert.equal((await as(both, 'select * from hall_list($1)', [C.id])).length, 0);
+  await toReported(C, mine.id, 'p1');
+  assert.ok((await as(both, 'select * from payroll($1,$2)', [C.id, m])).every(r => r.user_id === both));
+  /* 派給自己：有紀錄、有時間軸、只有老闆讀得到 */
+  const log = await as(C.owner, 'select * from self_assign_log where club_id = $1', [C.id]);
+  assert.deepEqual(log.map(x => [x.order_id, x.user_id, x.player_id, x.action]), [[mine.id, both, C.p1, 'assign']]);
+  for (const uid of [both, C.cs, C.acct, C.c1]) assert.equal((await as(uid, 'select * from self_assign_log')).length, 0);
+  assert.ok(await one("select 1 from order_events where order_id = $1 and text like '派單給自己%'", [mine.id]));
+  /* 自己有接的單：不能裁定，也不能用改狀態、取消、把自己移掉等方式繞過 */
+  await rpc(C.c1, 'raise_dispute', mine.id, '有問題', []);
+  await rejects(rpc(both, 'resolve_dispute', mine.id, '完成', '我覺得沒問題'), DENIED, 'resolve');
+  await rejects(rpc(both, 'set_order_status', mine.id, '已結單'), DENIED, 'status');
+  await rejects(rpc(both, 'cancel_order', mine.id), DENIED, 'cancel');
+  await rejects(rpc(both, 'assign_slot', mine.id, 0, null), DENIED, '把自己移掉');
+  await rpc(C.cs, 'resolve_dispute', mine.id, '完成', '看過截圖');
+  /* 別人的爭議，兼職客服可以裁定 */
+  const theirs = await order(C, { players: ['p9'] });
+  await toReported(C, theirs.id, 'p9');
+  await rpc(C.c1, 'raise_dispute', theirs.id, '有問題', []);
+  await rpc(both, 'resolve_dispute', theirs.id, '完成', 'ok');
+  /* 老闆兼打手：例外可裁定 */
+  await rpc(C.owner, 'set_member_roles', C.id, C.owner, ['owner', 'player'], null);
+  const op = await pid(C, C.owner);
+  await as(C.owner, 'update players set active = true where id = $1', [op]);
+  const o3 = await order(C);
+  await rpc(C.owner, 'assign_slot', o3.id, 0, op);
+  await rpc(C.acct, 'confirm_payment', o3.id);
+  await rpc(C.owner, 'start_order', o3.id);
+  await rpc(C.owner, 'report_done', o3.id, '1', '', [shot(C, o3.id)]);
+  await rpc(C.c1, 'raise_dispute', o3.id, 'x', []);
+  await rpc(C.owner, 'resolve_dispute', o3.id, '完成', 'ok');
+  /* 自己發懸賞自己接，也留紀錄 */
+  const o4 = await order(C);
+  await rpc(both, 'post_to_hall', o4.id, 500, '', false);
+  await rpc(both, 'claim_slot', o4.id);
+  assert.ok(await one("select 1 from self_assign_log where order_id = $1 and action = 'claim_own_bounty'", [o4.id]));
+  /* 代客下單直接派給自己 */
+  const o5 = await rpc(both, 'create_order', C.id, { ...input(C, { date: await freshDay(), players: ['p1'] }), customer_nick: '來客' });
+  assert.ok(await one("select 1 from self_assign_log where order_id = $1 and action = 'create_order'", [o5.id]));
+});
+
+test('7b 員工申請核准前讀不到後台；停用後後台與下單全部拒絕，舊帳保留', async () => {
+  const C = await newClub('apply'), m = await month();
+  const u = await member(C, 'customer', '應徵者');
+  const o = await order(C);
+  const privateTables = ['orders', 'order_bills', 'order_finance', 'order_slots', 'slot_finance', 'bounties', 'tips', 'payouts', 'expenses', 'member_pay', 'pay_entries', 'self_assign_log', 'account_audit', 'club_private'];
+  await rejects(rpc(u, 'apply_staff', C.id, ['owner'], ''), /請選擇要申請的身分/);
+  const app1 = await rpc(u, 'apply_staff', C.id, ['player', 'cs'], '我想加入');
+  await rejects(rpc(u, 'apply_staff', C.id, ['cs'], ''), /審核中/);
+  for (const t of privateTables) assert.equal((await as(u, `select * from ${t} where club_id = $1`, [C.id])).length, 0, '待審者讀到 ' + t);
+  for (const [fn, args] of [['post_to_hall', [o.id, 0, '', false]], ['assign_slot', [o.id, 0, C.p1]], ['review_application', [app1, true, null, null]], ['set_member_roles', [C.id, u, ['cs'], null]]])
+    await rejects(rpc(u, fn, ...args), DENIED, '待審 ' + fn);
+  await rejects(as(u, 'select * from hall_list($1)', [C.id]), DENIED);
+  await rejects(as(u, 'select * from payroll($1,$2)', [C.id, m]), DENIED);
+  for (const uid of [C.cs, C.acct]) await rejects(rpc(uid, 'review_application', app1, true, null, null), DENIED);
+  /* 核准時老闆決定身分 */
+  await rpc(C.owner, 'review_application', app1, true, ['player', 'cs'], null);
+  await rejects(rpc(C.owner, 'review_application', app1, false, null, null), /處理過了/);
+  assert.deepEqual((await one('select roles from memberships where club_id = $1 and user_id = $2', [C.id, u])).roles, ['cs', 'customer', 'player']);
+  assert.ok((await as(u, 'select * from orders where club_id = $1', [C.id])).length);
+  const p = await pid(C, u);
+  assert.equal((await one('select active from players where id = $1', [p])).active, false, '新打手資料預設未上架');
+  await as(C.owner, 'update players set active = true, shifts = $2 where id = $1', [p, ALL_WEEK]);
+  const u2 = await member(C, 'customer', '被退回');
+  await rpc(C.owner, 'review_application', await rpc(u2, 'apply_staff', C.id, ['cs'], ''), false, null, null);
+  assert.equal((await as(u2, 'select * from orders where club_id = $1', [C.id])).length, 0);
+  /* 做一筆完成的單和自己的顧客單，再停用 */
+  const worked = await order(C);
+  await rpc(C.cs, 'assign_slot', worked.id, 0, p);
+  await rpc(C.acct, 'confirm_payment', worked.id);
+  await rpc(u, 'start_order', worked.id);
+  await rpc(u, 'report_done', worked.id, '1', '', [shot(C, worked.id)]);
+  await rpc(C.c1, 'confirm_done', worked.id);
+  const own = await order(C, { by: u });
+  const before = await as(C.acct, 'select * from ledger($1, current_date - 40, current_date + 40)', [C.id]);
+  const payBefore = (await as(C.acct, 'select * from payroll($1,$2)', [C.id, m])).find(r => r.player_id === p).total;
+  assert.ok(payBefore > 0);
+  await rpc(C.owner, 'set_member_active', C.id, u, false);
+  for (const t of [...privateTables, 'memberships', 'customers', 'player_private', 'order_events', 'notifications', 'staff_applications'])
+    assert.equal((await as(u, `select * from ${t} where club_id = $1`, [C.id])).length, 0, '停用後讀到 ' + t);
+  const calls = [['join_club', [C.slug, 'x', null, null]], ['apply_staff', [C.id, ['cs'], '']], ['create_order', [C.id, input(C, { date: await freshDay() })]], ['quote_order', [C.id, input(C, {})]],
+    ['cancel_order', [own.id]], ['report_payment', [own.id, '1', []]], ['assign_slot', [o.id, 0, C.p1]], ['post_to_hall', [o.id, 0, '', false]], ['claim_slot', [o.id]],
+    ['withdraw_slot', [worked.id]], ['update_my_profile', [C.id, 'x', null, null, null]], ['mark_notifications_read', [C.id, null]], ['confirm_done', [own.id]]];
+  for (const [fn, args] of calls) await rejects(rpc(u, fn, ...args), DENIED, '停用 ' + fn);
+  for (const [sql, args] of [['select * from hall_list($1)', [C.id]], ['select * from payroll($1,$2)', [C.id, m]], ['select * from payroll_detail($1,$2,$3)', [C.id, m, p]], ['select * from order_contact($1)', [worked.id]]])
+    await rejects(as(u, sql, args), DENIED, '停用 ' + sql);
+  assert.equal((await one('select active from players where id = $1', [p])).active, false);
+  assert.equal((await as(C.acct, 'select * from ledger($1, current_date - 40, current_date + 40)', [C.id])).length, before.length + 0, '舊帳要在');
+  assert.equal((await as(C.acct, 'select * from payroll($1,$2)', [C.id, m])).find(r => r.player_id === p).total, payBefore);
+  await rpc(C.owner, 'set_member_active', C.id, u, true);
+  assert.ok((await as(u, 'select * from orders where club_id = $1', [C.id])).length);
+  /* 客服只能停用純顧客 */
+  await rpc(C.cs, 'set_member_active', C.id, u2, false);
+  await rpc(C.cs, 'set_member_active', C.id, u2, true);
+  for (const target of [C.acct, C.p1u, C.owner]) await rejects(rpc(C.cs, 'set_member_active', C.id, target, false), DENIED);
+});
+
+test('7c 薪資設定：客服讀不到別人的；員工只讀自己的；老闆會計讀全部且薪資表含固定薪資', async () => {
+  const C = await newClub('salary'), m = await month();
+  const set = (uid, user, type, amount) => as(uid, 'insert into member_pay (club_id, user_id, pay_type, amount) values ($1,$2,$3,$4)', [C.id, user, type, amount]);
+  await set(C.owner, C.cs, 'monthly', 30000);
+  await set(C.acct, C.acct, 'hourly', 200);
+  await set(C.owner, C.p1u, 'per_order', 50);
+  await set(C.owner, C.p9u, 'monthly', null);   // 金額空白
+  await as(C.acct, 'insert into pay_entries (club_id, user_id, month, units) values ($1,$2,$3,7.5)', [C.id, C.acct, m]);
+  await as(C.owner, 'insert into pay_entries (club_id, user_id, month, units) values ($1,$2,$3,3)', [C.id, C.p1u, m]);
+  const o = await order(C, { players: ['p1'] });
+  await toReported(C, o.id, 'p1');
+  await rpc(C.c1, 'confirm_done', o.id);
+  for (const uid of [C.owner, C.acct]) {
+    assert.equal((await as(uid, 'select * from member_pay where club_id = $1', [C.id])).length, 4);
+    const rows = await as(uid, 'select * from payroll($1,$2)', [C.id, m]);
+    const by = u => rows.find(r => r.user_id === u);
+    assert.deepEqual([by(C.cs).share, by(C.cs).fixed_pay, by(C.cs).total], [0, 30000, 30000]);
+    assert.deepEqual([by(C.acct).fixed_pay, by(C.acct).total], [1500, 1500]);
+    const share = 750 - Math.round(750 * 0.18);
+    assert.deepEqual([by(C.p1u).share, by(C.p1u).fixed_pay, by(C.p1u).total, by(C.p1u).order_count], [share, 150, share + 150, 1]);
+    assert.deepEqual([by(C.p9u).unit_amount, by(C.p9u).fixed_pay], [null, 0]);
+  }
+  for (const [uid, n] of [[C.cs, 1], [C.p1u, 1], [C.p9u, 1], [C.c1, 0]]) {
+    const pay = await as(uid, 'select * from member_pay');
+    assert.equal(pay.length, n);
+    assert.ok(pay.every(r => r.user_id === uid));
+    assert.ok((await as(uid, 'select * from pay_entries')).every(r => r.user_id === uid));
+    if (uid !== C.c1) assert.deepEqual((await as(uid, 'select * from payroll($1,$2)', [C.id, m])).map(r => r.user_id), [uid]);
+  }
+  for (const uid of [C.cs, C.p1u, C.c1]) {
+    await rejects(set(uid, C.c1, 'monthly', 1), /row-level security/, '非會計新增薪資');
+    await as(uid, 'update member_pay set amount = 999999');
+    await as(uid, 'delete from member_pay');
+    await rejects(rpc(uid, 'mark_paid', C.id, m, null, C.cs), DENIED);
+  }
+  assert.equal((await one('select sum(amount)::int s from member_pay where club_id = $1', [C.id])).s, 30250);
+  await assert.rejects(set(C.owner, await user(), 'monthly', 1), /foreign key/);
+  assert.equal(await rpc(C.acct, 'mark_paid', C.id, m, null, C.cs), 30000);
+  assert.deepEqual((await as(C.cs, 'select paid, remain from payroll($1,$2)', [C.id, m]))[0], { paid: 30000, remain: 0 });
+  assert.equal((await as(C.cs, 'select * from payouts')).length, 1);
+  const rev = await rpc(C.acct, 'revenue_summary', C.id, m);
+  assert.equal(rev.fixed_pay, 31650);
+  assert.equal(rev.net_after_pay, rev.net - 31650);
+});
+
+test('7d 首單體驗第二次被拒；每月限一單的兩個方案同月第二次被拒', async () => {
+  const C = await newClub('limits');
+  C.first = await newSub(C, '首單', { limit_kind: 'once_per_customer' });
+  C.m1 = await newSub(C, '700W', { limit_kind: 'monthly_group', limit_group: 'trial' });
+  C.m2 = await newSub(C, '2000W', { limit_kind: 'monthly_group', limit_group: 'trial' });
+  const buy = (sub, uid = C.c1) => rawOrder(C, uid, { sub_plan_id: sub });
+  const quote = async (sub, uid = C.c1) => (await rpc(uid, 'quote_order', C.id, { plan_id: C.planB, sub_plan_id: sub })).limit;
+  assert.equal((await quote(C.first)).available, true);
+  const a = await buy(C.first);
+  assert.deepEqual([(await quote(C.first)).available, (await quote(C.first)).reason], [false, '這個方案每人限一單']);
+  await rejects(buy(C.first), /每人限一單/);
+  /* 上個月下的首單，這個月仍不能再下 */
+  await su("update orders set created_at = now() - interval '70 days' where id = $1", [a.id]);
+  await rejects(buy(C.first), /每人限一單/);
+  await rpc(C.c1, 'cancel_order', a.id);
+  const a2 = await buy(C.first);                       // 取消的不算
+  await rpc(C.cs, 'cancel_order', a2.id);
+  const b = await buy(C.m1);
+  await rejects(buy(C.m1), /每月限一單/);
+  await rejects(buy(C.m2), /每月限一單/, '同組');
+  await rejects(rpc(C.cs, 'create_order', C.id, { ...input(C, { date: await freshDay(), extra: { sub_plan_id: C.m2 } }), customer_id: (await one('select customer_id c from orders where id = $1', [b.id])).c }), /每月限一單/, '代客下單也算');
+  const c2 = await member(C, 'customer', '顧客乙');
+  await buy(C.m2, c2);                                  // 別人不受影響
+  /* 台北時間的月份：上個月最後一刻下的不算這個月 */
+  await su("update orders set created_at = (date_trunc('month', now() at time zone 'Asia/Taipei') - interval '1 minute') at time zone 'Asia/Taipei' where id = $1", [b.id]);
+  const b2 = await buy(C.m2);
+  await su("update orders set created_at = date_trunc('month', now() at time zone 'Asia/Taipei') at time zone 'Asia/Taipei' where id = $1", [b2.id]);
+  await rejects(buy(C.m1), /每月限一單/);
+  /* 同時送兩張 */
+  const c3 = await member(C, 'customer', '顧客丙');
+  const inp = async () => JSON.stringify(input(C, { date: await freshDay(), extra: { sub_plan_id: C.first } }));
+  const err = await race(c3, 'select create_order($1,$2)', [C.id, await inp()], c3, 'select create_order($1,$2)', [C.id, await inp()]);
+  assert.match(err && err.message, /每人限一單/);
+});
+
+test('7e 客服可重設顧客密碼、不能重設員工；老闆兩者都可以；雜湊可驗證、有紀錄', async () => {
+  const C = await newClub('pwreset');
+  const verify = async (uid, pw) => (await one('select extensions.crypt($2, encrypted_password) = encrypted_password ok from auth.users where id = $1', [uid, pw])).ok;
+  await rpc(C.cs, 'reset_password', C.id, C.c1, 'newpass-cs1');
+  assert.equal(await verify(C.c1, 'newpass-cs1'), true);
+  assert.equal(await verify(C.c1, 'wrong-pass'), false);
+  for (const target of [C.p1u, C.acct, C.owner, C.cs]) await rejects(rpc(C.cs, 'reset_password', C.id, target, 'password123'), DENIED, '客服重設員工');
+  for (const target of [C.c1, C.p1u, C.acct, C.cs]) {
+    await rpc(C.owner, 'reset_password', C.id, target, 'owner-set-99');
+    assert.equal(await verify(target, 'owner-set-99'), true);
+  }
+  for (const uid of [C.c1, C.p1u, C.acct]) await rejects(rpc(uid, 'reset_password', C.id, C.c1, 'password123'), DENIED);
+  await rejects(rpc(C.owner, 'reset_password', C.id, C.c1, 'short'), /至少 8/);
+  /* 在別家是員工的顧客：這家客服不能動；別家老闆身分也保護 */
+  await rpc(F.B.p2u, 'join_club', C.slug, '別家打手', null, null);
+  await rejects(rpc(C.cs, 'reset_password', C.id, F.B.p2u, 'password123'), DENIED);
+  await rejects(rpc(C.owner, 'reset_password', C.id, F.B.p2u, 'password123'), DENIED, '別家員工');
+  /* 待審的應徵者也不給客服重設 */
+  const u = await member(C, 'customer', '應徵');
+  await rpc(u, 'apply_staff', C.id, ['cs'], '');
+  await rejects(rpc(C.cs, 'reset_password', C.id, u, 'password123'), DENIED);
+  const rows = await as(C.owner, "select actor_id, target_id from account_audit where club_id = $1 and action = 'reset_password' order by id", [C.id]);
+  assert.equal(rows.length, 5);
+  assert.deepEqual([rows[0].actor_id, rows[0].target_id], [C.cs, C.c1]);
+  assert.equal((await as(C.cs, 'select * from account_audit')).length, 0);
+});
+
+test('2+ 帳號自己的電話由伺服器決定，前端改不了', async () => {
+  const C = await newClub('phones');
+  const u = await user('0987654321');
+  await rpc(u, 'join_club', C.slug, '0900-111-111', null, null);
+  assert.equal((await one('select phone from customers where user_id = $1 and club_id = $2', [u, C.id])).phone, '0987654321');
+  await rejects(as(u, "update customers set phone = '0911' where user_id = $1", [u]), DENIED);
+  const u2 = (await one("insert into auth.users (phone) values ('886955000111') returning id")).id;
+  await rpc(u2, 'join_club', C.slug, 'x', null, null);
+  assert.equal((await one('select phone from customers where user_id = $1', [u2])).phone, '0955000111');
+});
+
+test('6a 免費指定、完成條件、回報的結構化成果', async () => {
+  const C = await newClub('rules');
+  C.free = await newSub(C, '免費指定', { free_designate: true, rules: '保底 700W', price: 400 });
+  const o = await order(C, { players: ['p1'], extra: { sub_plan_id: C.free, rules: '亂改' } });
+  assert.equal(o.due, 400);
+  assert.equal((await slots(o.id))[0].designate_fee, 0);
+  assert.equal((await O(o.id)).rules, '保底 700W');
+  await rpc(C.acct, 'confirm_payment', o.id);
+  await rpc(C.p1u, 'start_order', o.id);
+  await rejects(rpc(C.p1u, 'report_done', o.id, '1', '', [shot(C, o.id)], '[1]'), /格式不正確/);
+  await rpc(C.p1u, 'report_done', o.id, '1', '', [shot(C, o.id)], { actual_value: '750W', big_red: 1 });
+  assert.deepEqual((await as(C.c1, 'select report_result from orders where id = $1', [o.id]))[0].report_result, { actual_value: '750W', big_red: 1 });
+});
+
+test('7+ 抽成預設 18', async () => {
+  const id = (await one("insert into clubs (slug, name) values ('fresh', 'x') returning id")).id;
+  assert.equal((await one('select commission_pct::float p from club_private where club_id = $1', [id])).p, 18);
+});
+
+test('8 未付款上限 3 筆（客服代建不受限；付款確認、取消、結單後釋出）', async () => {
+  const C = await newClub('spam');
+  const three = [];
+  for (let i = 0; i < 3; i++) three.push(await rawOrder(C, C.c1));
+  await rejects(rawOrder(C, C.c1), /3 筆尚未完成付款/);
+  await rpc(C.c1, 'report_payment', three[0].id, '亂填', []);
+  await rejects(rawOrder(C, C.c1), /3 筆/, '只回報、會計還沒確認，仍算未付款');
+  const cid = (await one('select customer_id c from orders where id = $1', [three[0].id])).c;
+  await rpc(C.cs, 'create_order', C.id, { ...input(C, { date: await freshDay() }), customer_id: cid });
+  await rpc(C.acct, 'confirm_payment', three[0].id);
+  await rawOrder(C, C.c1);
+  await rejects(rawOrder(C, C.c1), /3 筆/);
+  await rpc(C.c1, 'cancel_order', three[1].id);
+  await rawOrder(C, C.c1);
+  await rpc(C.owner, 'assign_slot', three[2].id, 0, C.p1);
+  await rpc(C.owner, 'set_order_status', three[2].id, '已結單');
+  await rawOrder(C, C.c1);
+});
+
+test('9 種子菜單：兩家各 20 個子方案、價目完全相同、可重複執行', async () => {
+  const list = async slug => su(`select p.name plan, s.name, s.price, s.price_duo, s.allow_duo, s.limit_kind, s.limit_group, s.free_designate, s.rules, s.description
+    from clubs c join plans p on p.club_id = c.id join sub_plans s on s.plan_id = p.id where c.slug = $1 order by p.sort, s.sort`, [slug]);
+  const lc = await list('lc'), mami = await list('mami');
+  assert.equal(lc.length, 20);
+  assert.deepEqual(mami, lc);
+  assert.deepEqual(lc.map(x => x.price), [800, 300, 900, 400, 600, 800, 2000, 3800, 1000, 2500, 8000, 1300, 3200, 10000, 1600, 1000, 1788, 1888, 500, 1788]);
+  assert.deepEqual(lc.map((x, i) => (x.free_designate ? i + 1 : 0)).filter(Boolean), [4, 5]);
+  assert.deepEqual(lc.slice(0, 3).map(x => [x.limit_kind, x.limit_group]), [['once_per_customer', ''], ['monthly_group', 'trial'], ['monthly_group', 'trial']]);
+  assert.ok(lc.every(x => x.price_duo === x.price && x.allow_duo), '每一項都能雙人，總價同單人（兩位平分）');
+  const hrs = await su(`select s.hours::float h, s.hours_is_minimum m from sub_plans s join plans p on p.id = s.plan_id join clubs c on c.id = s.club_id where c.slug = 'lc' order by p.sort, s.sort`);
+  assert.deepEqual(hrs.map(x => x.h), [1, 0.5, 1.5, 0.5, 1, 1.5, 3, 6.5, 2, 4.5, 14.5, 1.5, 2.5, 8, 2, 1, 2, 1.5, 1, 3]);
+  assert.deepEqual(hrs.map((x, i) => (x.m ? i + 1 : 0)).filter(Boolean), [12, 13, 14]);
+  assert.doesNotMatch(JSON.stringify(lc), /LC/i);
+  assert.deepEqual((await su("select name from clubs where slug in ('lc','mami') order by slug")).map(x => x.name), ['LC工作室', '媽咪純女電競']);
+  await su("update sub_plans set price = 850 where id = md5('lc:item:01')::uuid");
+  await db.query(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'clubs.sql'), 'utf8'));
+  assert.equal((await list('lc')).length, 20);
+  assert.equal((await list('lc'))[0].price, 850, '重跑不可蓋掉老闆改過的價格');
+  assert.equal((await one("select count(*)::int n from plans p join clubs c on c.id = p.club_id where c.slug in ('lc','mami')")).n, 10);
+});
+
+test('12 前端用：版本號隨資料變動、帳號清單依身分裁切', async () => {
+  const C = {};
+  await setupClub(C, 'ver', '版本測試');
+  const mk = async (roles, nick) => {
+    const id = await user();
+    await rpc(id, 'join_club', 'ver', nick, null, null);
+    if (roles) await rpc(C.owner, 'set_member_roles', C.id, id, roles);
+    return id;
+  };
+  const cust = await mk(null, '純顧客'), cs = await mk(['cs'], '客服'), acc = await mk(['accountant'], '會計');
+  const outsider = await user();
+  const ver = async uid => Number(await rpc(uid, 'club_version', C.id));
+  assert.equal(await ver(outsider), -1);
+  await rejects(as(null, 'select public.club_version($1)', [C.id]), DENIED, 'anon 不可呼叫 club_version');
+  await rejects(as(C.owner, 'select * from club_versions'), DENIED, '版本表不可直接讀');
+  const v1 = await ver(cust);
+  await as(C.owner, "update club_settings set tagline = '改了' where club_id = $1", [C.id]);
+  assert.ok(await ver(cust) > v1, '改設定後版本要變');
+  const list = async uid => as(uid, 'select * from public.account_list($1)', [C.id]);
+  assert.equal((await list(C.owner)).length, 4);
+  assert.deepEqual((await list(cs)).map(x => x.user_id), [cust]);
+  const staff = await list(acc);
+  assert.deepEqual(staff.map(x => x.user_id).sort(), [C.owner, cs, acc].sort());
+  assert.ok(staff.every(x => x.phone === null), '會計拿不到電話');
+  await rejects(list(cust), DENIED, '顧客不可列帳號');
+  await rejects(list(outsider), DENIED, '外人不可列帳號');
+});
+
+test('13 陪陪評分表：驗證、每單每人一份、誰看得到什麼、跨店隔離、平均正確', async () => {
+  const C = {};
+  await setupClub(C, 'rate', '評分測試');
+  await player(C, 'p1', '紅狼', 450, 150, 15);
+  await player(C, 'p9', '深藍', 480, 180, 20);
+  C.cs = await member(C, 'cs', '客服');
+  C.acct = await member(C, 'accountant', '會計');
+  C.c1 = await member(C, 'customer', '顧客甲');
+  C.c2 = await member(C, 'customer', '顧客乙');
+  const finish = async (o, by) => { await toReported(C, o.id, by); await rpc(C.c1, 'confirm_done', o.id); };
+  const duo = await order(C, { team: 2, players: ['p1', 'p9'] });
+  const score = (k, a, b, c, d, comment) => ({ player_id: C[k], skill: a, voice: b, emotion: c, overall: d, ...(comment === undefined ? {} : { comment }) });
+  const send = (uid, id, list) => rpc(uid, 'add_ratings', id, JSON.stringify(list));
+
+  await rejects(send(C.c1, duo.id, [score('p1', 5, 5, 5, 5)]), /訂單完成後/, '未完成不能評');
+  await finish(duo, 'p1');
+  for (const bad of [0, 6, 2.5, '5', null, undefined]) await rejects(send(C.c1, duo.id, [score('p1', bad, 5, 5, 5)]), /1 到 5/, `分數 ${bad}`);
+  await rejects(send(C.c1, duo.id, []), /請填寫評分/);
+  await rejects(send(C.c1, duo.id, [{ ...score('p1', 5, 5, 5, 5), player_id: F.A.p1 }]), /不在這張單/);
+  await rejects(send(C.c1, duo.id, [{ ...score('p1', 5, 5, 5, 5), player_id: null }]), /不在這張單/);
+  await rejects(send(C.c1, duo.id, [score('p1', 5, 5, 5, 5), score('p1', 1, 1, 1, 1)]), /已經評過/, '同一次送兩份');
+  assert.equal((await one('select count(*)::int n from reviews where order_id = $1', [duo.id])).n, 0, '失敗時整批不寫入');
+  for (const [who, uid] of [['別的顧客', C.c2], ['客服', C.cs], ['老闆', C.owner], ['打手', C.p1u]]) await rejects(send(uid, duo.id, [score('p1', 5, 5, 5, 5)]), DENIED, who + '不能代填');
+  await rejects(as(null, 'select public.add_ratings($1, $2)', [duo.id, '[]']), DENIED);
+  await rejects(as(C.c1, 'insert into reviews (club_id, order_id, nickname, player_id, skill, voice, emotion, overall) values ($1,$2,$3,$4,5,5,5,5)', [C.id, duo.id, 'x', C.p1]), DENIED, '直接寫表');
+
+  /* 只評一位，另一位之後才補 */
+  await send(C.c1, duo.id, [score('p1', 5, 4, 3, 2, '私密意見甲')]);
+  await rejects(send(C.c1, duo.id, [score('p1', 5, 5, 5, 5)]), /已經評過/);
+  await send(C.c1, duo.id, [score('p9', 1, 2, 3, 4)]);
+  const second = await order(C, { players: ['p1'] });
+  await finish(second, 'p1');
+  await send(C.c1, second.id, [score('p1', 4, 4, 4, 5)]);
+
+  const rows = uid => as(uid, 'select * from reviews where club_id = $1', [C.id]);
+  await rejects(rows(null), DENIED, '未登入');
+  for (const [who, uid, n] of [['填寫的顧客', C.c1, 3], ['客服', C.cs, 3], ['老闆', C.owner, 3], ['別的顧客', C.c2, 0], ['打手', C.p1u, 0], ['另一位打手', C.p9u, 0], ['會計', C.acct, 0], ['別店老闆', F.A.owner, 0], ['別店客服', F.A.cs, 0]]) {
+    assert.equal((await rows(uid)).length, n, `${who}應讀到 ${n} 筆`);
+  }
+  for (const uid of [null, C.c2, C.p1u, C.acct]) {
+    const sum = await as(uid, 'select * from rating_summary($1)', [C.id]);
+    assert.ok(!JSON.stringify(sum).includes('私密意見'), '平均不可帶意見');
+    const p1 = sum.find(x => x.player_id === C.p1);
+    assert.deepEqual([p1.rating_count, +p1.skill, +p1.voice, +p1.emotion, +p1.overall, +p1.average], [2, 4.5, 4, 3.5, 3.5, 3.88]);
+    const p9 = sum.find(x => x.player_id === C.p9);
+    assert.deepEqual([p9.rating_count, +p9.skill, +p9.voice, +p9.emotion, +p9.overall, +p9.average], [1, 1, 2, 3, 4, 2.5]);
+    assert.equal(sum.length, 2);
+  }
+  assert.ok(!(await as(null, 'select * from rating_summary($1)', [F.A.id])).some(x => [C.p1, C.p9].includes(x.player_id)), '別店的平均不混入');
+  /* 客服不能藏或刪 */
+  await rejects(as(C.cs, 'delete from reviews returning id').then(r => { if (!r.length) throw new Error('0 列'); }), /0 列/);
+  await as(C.owner, 'update players set active = false where id = $1', [C.p9]);
+  assert.equal((await as(null, 'select * from rating_summary($1)', [C.id])).length, 1, '下架打手不公開');
+});
+
+/* ================= 儲值與顧客頁 ================= */
+const wallet = async (C, uid) => one(`select w.principal, w.bonus from customers c left join wallets w on w.customer_id = c.id and w.club_id = c.club_id where c.club_id = $1 and c.user_id = $2`, [C.id, uid]);
+const cid = async (C, uid) => (await one('select id from customers where club_id = $1 and user_id = $2', [C.id, uid])).id;
+const walletPlan = async (C, pay, bonus, name = '儲值 ' + pay) => (await as(C.owner, 'insert into wallet_plans (club_id, name, pay_amount, bonus_amount) values ($1,$2,$3,$4) returning id', [C.id, name, pay, bonus]))[0].id;
+async function topup(C, uid, pay, bonus) {
+  const plan = await walletPlan(C, pay, bonus);
+  const id = await rpc(uid, 'request_topup', C.id, plan, C.method, '末五碼 12345', []);
+  await rpc(C.acct || C.owner, 'confirm_topup', id);
+  return id;
+}
+const walletOrder = async (C, o = {}) => rpc(o.by || C.c1, 'create_order', C.id, input(C, { ...o, date: o.date || await freshDay(), extra: { pay_with_wallet: true, pay_method_id: null, ...(o.extra || {}) } }));
+/* 兩條連線同時做：第一個交易先不 commit，第二個一定撞上鎖 */
+async function overlap(first, second) {
+  const c1 = await conn(), c2 = await conn();
+  try {
+    await begin(c1, first[0]); await begin(c2, second[0]);
+    await c1.query(first[1], first[2]);
+    const later = c2.query(second[1], second[2]).then(() => c2.query('commit').then(() => null), e => c2.query('rollback').then(() => e));
+    await new Promise(r => setTimeout(r, 300));
+    await c1.query('commit');
+    return await later;
+  } finally { await c1.end(); await c2.end(); }
+}
+/* 流水帳加總 = 餘額，且每一列的結餘接得起來 */
+async function ledgerConsistent() {
+  assert.deepEqual(await su(`select w.customer_id from wallets w left join (select customer_id, club_id, sum(principal_delta) p, sum(bonus_delta) b from wallet_txns group by 1, 2) t using (customer_id, club_id)
+    where w.principal <> coalesce(t.p,0) or w.bonus <> coalesce(t.b,0)`), [], '餘額與流水帳不一致');
+  assert.deepEqual(await su('select id from wallet_txns where principal_after < 0 or bonus_after < 0'), []);
+}
+
+test('14a 儲值申請與確認：只入帳一次；退回要寫原因；顧客、客服、打手不能加值', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值一'), c = await cid(A, u);
+  const plan = await walletPlan(A, 1000, 100);
+  await rejects(as(u, "insert into wallet_plans (club_id, name, pay_amount) values ($1,'x',1)", [A.id]), DENIED, '顧客建方案');
+  await rejects(as(A.acct, "insert into wallet_plans (club_id, name, pay_amount) values ($1,'x',1)", [A.id]), DENIED, '會計建方案');
+  const id = await rpc(u, 'request_topup', A.id, plan, A.method, '末五碼', []);
+  await rejects(rpc(u, 'request_topup', A.id, plan, A.method, '  ', []), /末五碼/);
+  await rejects(rpc(u, 'request_topup', A.id, plan, A.method, 'x', [`${A.id}/topups/${await cid(A, A.c2)}/a.jpg`]), /路徑/, '不能用別人的資料夾');
+  assert.equal((await as(A.acct, "select * from wallet_topups where id = $1 and status = '已回報'", [id])).length, 1);
+  for (const uid of [u, A.cs, A.p9u]) {
+    await rejects(rpc(uid, 'confirm_topup', id), DENIED, 'confirm_topup');
+    await rejects(rpc(uid, 'reject_topup', id, 'x'), DENIED, 'reject_topup');
+    await rejects(rpc(uid, 'staff_topup', A.id, c, plan), DENIED, 'staff_topup');
+    await rejects(rpc(uid, 'wallet_adjust', A.id, c, 100, 0, 'x'), DENIED, 'wallet_adjust');
+    await rejects(rpc(uid, 'wallet_cash_refund', A.id, c, 1), DENIED, 'wallet_cash_refund');
+  }
+  for (const uid of [u, A.cs, A.acct, A.owner]) {
+    await rejects(as(uid, 'insert into wallets (club_id, customer_id, principal) values ($1,$2,999)', [A.id, c]), DENIED, '直接寫錢包');
+    await rejects(as(uid, 'update wallet_topups set status = $1', ['已入帳']), DENIED, '直接改申請');
+    await rejects(as(uid, 'delete from wallet_txns'), DENIED, '刪流水帳');
+  }
+  const err = await overlap([A.acct, 'select confirm_topup($1)', [id]], [A.owner, 'select confirm_topup($1)', [id]]);
+  assert.match(err.message, /已經處理過了/);
+  await rejects(rpc(A.acct, 'confirm_topup', id), /已經處理過了/);
+  assert.deepEqual(await wallet(A, u), { principal: 1000, bonus: 100 });
+  assert.equal((await su('select * from wallet_txns where topup_id = $1', [id])).length, 2);
+  const no = await rpc(u, 'request_topup', A.id, plan, A.method, 'y', []);
+  await rejects(rpc(A.acct, 'reject_topup', no, ''), /原因/);
+  await rpc(A.acct, 'reject_topup', no, '查無款項');
+  await rejects(rpc(A.acct, 'confirm_topup', no), /已經處理過了/);
+  assert.deepEqual(await wallet(A, u), { principal: 1000, bonus: 100 });
+  assert.equal((await as(u, "select * from notifications where text like '%查無款項%'")).length, 1);
+  await as(A.owner, 'update wallet_plans set active = false where id = $1', [plan]);
+  await rejects(rpc(u, 'request_topup', A.id, plan, A.method, 'z', []), /找不到/);
+});
+
+test('14b 讀取權限：本人與客服／會計／老闆看得到，別的顧客、打手、別家看不到', async () => {
+  const A = F.A, B = F.B, u = await member(A, 'customer', '儲值二'), c = await cid(A, u);
+  await topup(A, u, 500, 50);
+  for (const t of ['wallets', 'wallet_txns', 'wallet_topups']) {
+    for (const uid of [u, A.cs, A.acct, A.owner]) assert.ok((await as(uid, `select * from ${t} where customer_id = $1`, [c])).length, t);
+    for (const uid of [A.c2, A.p9u, B.owner, B.cs, B.c1]) assert.equal((await as(uid, `select * from ${t} where customer_id = $1`, [c])).length, 0, t);
+    await rejects(as(null, `select * from ${t}`), DENIED, '未登入 ' + t);
+  }
+  await rejects(rpc(B.owner, 'staff_topup', B.id, c, null, 100), /找不到顧客/, '不能把 A 的顧客儲到 B');
+  await rejects(rpc(B.owner, 'staff_topup', A.id, c, null, 100), DENIED);
+  await rejects(as(u, 'select app.wallet_apply($1,$2,\'adjust\',1,0,null,null,\'\',\'x\')', [A.id, c]), DENIED, '內部函式');
+  /* 同一支電話在兩家：餘額各算各的 */
+  await rpc(u, 'join_club', B.slug, '儲值二', null, null);
+  await rejects(walletOrder(B, { by: u }), /儲值餘額不足/);
+});
+
+test('14c 用儲值付款：先扣本金、直接確認收款；不足整筆不成立；不占未付款上限', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值三');
+  await topup(A, u, 700, 600);
+  await relaxQuota();
+  for (let i = 0; i < 3; i++) await rpc(u, 'create_order', A.id, input(A, { date: await freshDay() }));
+  await rejects(rpc(u, 'create_order', A.id, input(A, { date: await freshDay() })), /尚未完成付款/);
+  const o = await walletOrder(A, { by: u, players: ['p9'], extra: { due: 1, amount: 1 } });
+  const row = await one('select * from order_bills where order_id = $1', [o.id]);
+  assert.deepEqual([row.due, row.wallet, row.wallet_principal, row.wallet_bonus, row.pay_status, row.pay_method_id], [780, true, 700, 80, '已收款', null]);
+  const full = await O(o.id);
+  assert.equal(full.received, 780); assert.equal(full.status, '已排定');
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 520 });
+  const before = (await one('select count(*)::int n from orders')).n;
+  await rejects(walletOrder(A, { by: u, qty: 2 }), /儲值餘額不足/);
+  assert.equal((await one('select count(*)::int n from orders')).n, before);
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 520 });
+  await rejects(rpc(u, 'report_payment', o.id, 'x', []), /./);
+  await rejects(rpc(A.acct, 'confirm_payment', o.id), /./);
+  await rejects(rpc(A.cs, 'create_order', A.id, input(A, { date: await freshDay(), extra: { customer_id: await cid(A, u), pay_with_wallet: true } })), /代客下單/);
+  /* 打手抽成與現金單相同 */
+  const cash = await order(A, { by: A.c2, players: ['p9'] });
+  await rpc(A.acct, 'confirm_payment', cash.id);
+  const pick = async id => (await slots(id)).map(s => [s.got, s.club_cut, s.player_share]);
+  assert.deepEqual(await pick(o.id), await pick(cash.id));
+  await ledgerConsistent();
+});
+
+test('14d 併發：兩張合計超過餘額的單只成立一張；下單與現金退款不會重複花', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值四'), c = await cid(A, u);
+  await topup(A, u, 1000, 0);
+  const sql = 'select public.create_order($1,$2)';
+  const two = async () => JSON.stringify(input(A, { date: await freshDay(), extra: { pay_with_wallet: true } }));
+  const err = await overlap([u, sql, [A.id, await two()]], [u, sql, [A.id, await two()]]);
+  assert.match(err.message, /儲值餘額不足/);
+  assert.deepEqual(await wallet(A, u), { principal: 400, bonus: 0 });
+  await rpc(A.acct, 'wallet_adjust', A.id, c, 600, 0, '測試');
+  const err2 = await overlap([A.acct, 'select wallet_cash_refund($1,$2,1000)', [A.id, c]], [u, sql, [A.id, await two()]]);
+  assert.match(err2.message, /儲值餘額不足/);
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 0 });
+  await ledgerConsistent();
+});
+
+test('14e 取消與退款：原拆分退回，任何路徑都只退一次；退過的單不能復活', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值五');
+  await topup(A, u, 500, 500);
+  const refunds = async id => (await su("select principal_delta p, bonus_delta b from wallet_txns where order_id = $1 and type = 'refund_to_wallet'", [id]));
+  /* 顧客自己取消 */
+  let o = await walletOrder(A, { by: u });
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 400 });
+  await rpc(u, 'cancel_order', o.id);
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  assert.deepEqual(await refunds(o.id), [{ p: 500, b: 100 }]);
+  await rejects(rpc(A.cs, 'cancel_order', o.id), /已經取消/);
+  await rejects(rpc(A.cs, 'set_order_status', o.id, '待確認'), /不能恢復/);
+  await rpc(A.acct, 'update_order_finance', o.id, JSON.stringify({ note: '備註可以改' }));
+  assert.equal((await refunds(o.id)).length, 1);
+  assert.equal((await O(o.id)).received, 0);
+  /* 兩個人同時取消 */
+  o = await walletOrder(A, { by: u });
+  const err = await overlap([A.cs, 'select cancel_order($1)', [o.id]], [A.owner, 'select cancel_order($1)', [o.id]]);
+  assert.match(err.message, /已經取消/);
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  /* set_order_status 取消 */
+  o = await walletOrder(A, { by: u });
+  await rpc(A.owner, 'set_order_status', o.id, '已取消');
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  /* 爭議裁定 */
+  o = await walletOrder(A, { by: u, players: ['p9'] });
+  await rpc(A.p9u, 'start_order', o.id);
+  await rpc(A.p9u, 'report_done', o.id, '1 單', '', [shot(A, o.id)]);
+  await rpc(u, 'raise_dispute', o.id, '沒打完');
+  await rpc(A.cs, 'resolve_dispute', o.id, '取消／退款', '退');
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  assert.equal((await refunds(o.id)).length, 1);
+  /* 會計標記已退款，之後再取消也不會退第二次 */
+  o = await walletOrder(A, { by: u });
+  await rpc(A.acct, 'update_order_finance', o.id, JSON.stringify({ pay_status: '已退款' }));
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  await rpc(A.cs, 'cancel_order', o.id);
+  assert.equal((await refunds(o.id)).length, 1);
+  assert.deepEqual(await wallet(A, u), { principal: 500, bonus: 500 });
+  await ledgerConsistent();
+});
+
+test('14f 儲值單不能手改金額與付款狀態；指定費取消時差額自動退回餘額', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值六');
+  await topup(A, u, 700, 600);
+  const o = await walletOrder(A, { by: u, players: ['p9'] });   // 600 + 指定費 180
+  await rejects(rpc(A.acct, 'update_order_finance', o.id, JSON.stringify({ received: 100 })), /不能改實收金額/);
+  await rejects(rpc(A.acct, 'update_order_finance', o.id, JSON.stringify({ pay_status: '未付款' })), /儲值付款的訂單/);
+  await rejects(rpc(A.acct, 'update_order_finance', o.id, JSON.stringify({ pay_method_id: A.method })), /儲值付款的訂單/);
+  await rpc(A.cs, 'assign_slot', o.id, 0, A.p4);
+  const b = await one('select b.*, f.received from order_bills b join order_finance f using (order_id) where order_id = $1', [o.id]);
+  assert.deepEqual([b.due, b.received, b.wallet_principal, b.wallet_bonus, b.note], [600, 600, 600, 0, '']);
+  assert.deepEqual(await wallet(A, u), { principal: 100, bonus: 600 });   // 後扣的贈送金先退
+  await rpc(A.cs, 'cancel_order', o.id);
+  assert.deepEqual(await wallet(A, u), { principal: 700, bonus: 600 });
+  await ledgerConsistent();
+});
+
+test('14g 現金退款只退本金；贈送金勾了才收回；調整要寫原因且不能變負數', async () => {
+  const A = F.A, u = await member(A, 'customer', '儲值七'), c = await cid(A, u);
+  await rpc(A.acct, 'staff_topup', A.id, c, null, 300, 30, A.method, '現場');
+  await rejects(rpc(A.acct, 'wallet_cash_refund', A.id, c, 301), /本金/);
+  await rejects(rpc(A.acct, 'wallet_cash_refund', A.id, c, 0), /本金/);
+  await rpc(A.acct, 'wallet_cash_refund', A.id, c, 100);
+  assert.deepEqual(await wallet(A, u), { principal: 200, bonus: 30 });
+  await rpc(A.owner, 'wallet_cash_refund', A.id, c, 200, true, '退卡');
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 0 });
+  await rejects(rpc(A.owner, 'wallet_adjust', A.id, c, 10, 0, ' '), /原因/);
+  await rejects(rpc(A.owner, 'wallet_adjust', A.id, c, -1, 0, 'x'), /餘額不足/);
+  await rpc(A.owner, 'wallet_adjust', A.id, c, 0, 5, '補償');
+  assert.deepEqual(await wallet(A, u), { principal: 0, bonus: 5 });
+  await ledgerConsistent();
+});
+
+test('15 帳務兩種看法不重複計算；未使用餘額 = 各人餘額加總；顧客頁合計 = 訂單加總', async () => {
+  const C = {};
+  await setupClub(C, 'cat', '貓貓護航俱樂部');
+  await player(C, 'p1', '貓打手', 300, 0, null);
+  C.cs = await member(C, 'cs', '貓客服'); C.acct = await member(C, 'accountant', '貓會計');
+  C.c1 = await member(C, 'customer', '貓顧客'); C.c2 = await member(C, 'customer', '貓顧客二');
+  const c1 = await cid(C, C.c1), c2 = await cid(C, C.c2);
+  const M = async () => rpc(C.acct, 'money_summary', C.id, await month());
+  await topup(C, C.c1, 2000, 200);                                  // 現金 +2000
+  const w1 = await walletOrder(C);                                  // 營業 600（全本金）
+  await topup(C, C.c2, 100, 500);                                   // 現金 +100
+  const w2 = await walletOrder(C, { by: C.c2 });                    // 營業 600，贈送金 500
+  const cash = await order(C, { by: C.c1 });                        // 現金 600、營業 600
+  await rpc(C.acct, 'confirm_payment', cash.id);
+  await order(C, { by: C.c1 });                                     // 未付款：都不算
+  const gone = await walletOrder(C); await rpc(C.cs, 'cancel_order', gone.id);   // 取消：都不算
+  await rpc(C.acct, 'wallet_cash_refund', C.id, c1, 400);           // 現金 -400
+  assert.deepEqual(await M(), { cash_orders: 600, cash_topups: 2100, cash_refunds: 400, cash_income: 2300,
+    sales: 1800, sales_wallet: 1200, sales_bonus: 500, owed_principal: 1000, owed_bonus: 200, owed_expired: 0 });
+  const owed = await one('select sum(principal)::int p, sum(bonus)::int b from wallets where club_id = $1', [C.id]);
+  assert.deepEqual([owed.p, owed.b], [1000, 200]);
+  const rows = await as(C.acct, 'select * from cash_rows($1,$2)', [C.id, await month()]);
+  assert.equal(rows.reduce((s, r) => s + r.amount, 0), 2300);
+  const led = await as(C.acct, "select * from ledger($1, current_date - 2, current_date + 2)", [C.id]);
+  assert.equal(led.find(r => r.order_id === w2.id).pay_method, '儲值（本金 100／贈 500）');
+
+  const list = await as(C.cs, 'select * from customer_list($1)', [C.id]);
+  const mine = list.find(r => r.customer_id === c1);
+  assert.deepEqual([mine.spent, mine.order_count, mine.principal, mine.bonus, mine.tips], [1200, 2, 1000, 200, 0]);
+  const det = await as(C.cs, 'select * from customer_orders($1,$2)', [C.id, c1]);
+  assert.equal(det.length, 4);
+  for (const r of list) {
+    const d = await as(C.acct, 'select * from customer_orders($1,$2)', [C.id, r.customer_id]);
+    assert.equal(r.spent, d.reduce((s, x) => s + x.spent, 0));
+    assert.equal(r.order_count, d.filter(x => x.status !== '已取消' && x.pay_status === '已收款').length);
+  }
+  assert.ok(det.find(x => x.order_id === w1.id).pay_method === '儲值');
+  /* 小費另列，不進累計消費 */
+  await rpc(C.owner, 'assign_slot', cash.id, 0, C.p1);
+  await rpc(C.p1u, 'start_order', cash.id);
+  await rpc(C.p1u, 'report_done', cash.id, '1 單', '', [shot(C, cash.id)]);
+  await rpc(C.c1, 'confirm_done', cash.id);
+  await rpc(C.c1, 'add_tip', cash.id, [50], C.method, 'x');
+  await rpc(C.acct, 'confirm_tip', (await one('select id from tips where order_id = $1', [cash.id])).id);
+  const after = (await as(C.owner, 'select * from customer_list($1)', [C.id])).find(r => r.customer_id === c1);
+  assert.deepEqual([after.spent, after.tips], [1200, 50]);
+  /* LINE 來客（沒有帳號）也在名單裡 */
+  const walk = await rpc(C.cs, 'create_order', C.id, input(C, { date: await freshDay(), extra: { customer_nick: '來客阿強' } }));
+  const w = (await as(C.cs, 'select * from customer_list($1)', [C.id])).find(r => r.nick === '來客阿強');
+  assert.equal(w.user_id, null); assert.deepEqual([w.spent, w.order_count], [0, 0]);
+  await rpc(C.acct, 'update_order_finance', walk.id, JSON.stringify({ pay_status: '已收款' }));
+  const paid = (await as(C.cs, 'select * from customer_list($1)', [C.id])).find(r => r.nick === '來客阿強');
+  assert.deepEqual([paid.spent, paid.order_count], [600, 1]);
+  /* 合併來客時儲值一起併過去 */
+  await rpc(C.acct, 'staff_topup', C.id, paid.customer_id, null, 300, 30);
+  await rpc(C.cs, 'link_walkin', C.id, paid.customer_id, C.c1);
+  assert.deepEqual(await wallet(C, C.c1), { principal: 1300, bonus: 230 });
+  for (const uid of [C.p1u, C.c1]) {
+    await rejects(rpc(uid, 'customer_list', C.id), DENIED, 'customer_list');
+    await rejects(rpc(uid, 'customer_orders', C.id, c2), DENIED, 'customer_orders');
+  }
+  await rejects(rpc(F.A.owner, 'customer_list', C.id), DENIED, '別家老闆');
+  for (const uid of [C.cs, C.p1u, C.c1]) {
+    await rejects(rpc(uid, 'money_summary', C.id, await month()), DENIED, 'money_summary');
+    await rejects(rpc(uid, 'cash_rows', C.id, await month()), DENIED, 'cash_rows');
+  }
+  await rpc(C.owner, 'set_member_active', C.id, C.cs, false);
+  await rejects(rpc(C.cs, 'customer_list', C.id), DENIED, '停用員工');
+  await ledgerConsistent();
+});
+
+test('16 雙人平分：兩位各一半、奇數的 1 元給位置 1、指定費歸被指定的位置；帳務與薪資加總一致', async () => {
+  const C = { id: (await one("select id from clubs where slug = 'lc'")).id, slug: 'lc' };
+  C.owner = await user();
+  await su("insert into memberships (club_id, user_id, roles) values ($1, $2, '{customer,owner}')", [C.id, C.owner]);
+  await rpc(C.owner, 'join_club', 'lc', 'LC老闆', null, null);
+  C.method = (await as(C.owner, "insert into payment_methods (club_id, name, account) values ($1, '轉帳', 'x') returning id", [C.id]))[0].id;
+  await player(C, 'p1', '阿一', 400, 150, 20);
+  await player(C, 'p2', '阿二', 400, 100, 10);
+  C.c1 = await member(C, 'customer', 'LC顧客');
+  const seeded = (await one("select md5('lc:item:17')::uuid s, md5('lc:plan:fun')::uuid p"));
+  C.planF = seeded.p; C.cup = seeded.s;
+  C.planT = (await as(C.owner, "insert into plans (club_id, name, billing) values ($1,'奇數測試','flat') returning id", [C.id]))[0].id;
+  C.odd = (await as(C.owner, "insert into sub_plans (club_id, plan_id, name, price, price_duo, allow_duo, hours) values ($1,$2,'奇數', 1001, 1001, true, 1) returning id", [C.id, C.planT]))[0].id;
+  const a = await order(C, { plan: 'planF', sub: 'cup', team: 2, players: ['p1', 'p2'], extra: { designate: [true, false] } });
+  const b = await order(C, { plan: 'planT', sub: 'odd', team: 2 });
+  const amounts = async o => (await slots(o.id)).map(x => [x.amount, x.designate_fee]);
+  assert.deepEqual(await amounts(a), [[894 + 150, 150], [894 + 100, 100]], '顧客自己選的兩位都算指定');
+  assert.equal((await O(a.id)).due, 1788 + 250);
+  assert.deepEqual(await amounts(b), [[501, 0], [500, 0]]);
+  assert.equal((await O(b.id)).due, 1001);
+  await rpc(C.owner, 'assign_slot', b.id, 0, C.p1);
+  await rpc(C.owner, 'assign_slot', b.id, 1, C.p2);
+  for (const o of [a, b]) {
+    await toReported(C, o.id, 'p1');
+    await rpc(C.c1, 'confirm_done', o.id);
+    const row = await O(o.id), sl = await slots(o.id);
+    assert.equal(sl.reduce((n, x) => n + x.got, 0), row.due);
+    assert.equal(sl.reduce((n, x) => n + x.club_cut + x.player_share, 0), row.due);
+    assert.equal(row.cut + row.share, row.due);
+  }
+  const led = await as(C.owner, 'select * from ledger($1, current_date - 2, current_date + 400)', [C.id]);
+  const sum = k => led.reduce((n, r) => n + r[k], 0);
+  const pay = (await as(C.owner, 'select * from payroll($1, $2)', [C.id, await month()])).filter(r => r.player_id);
+  assert.equal(sum('received'), 1788 + 250 + 1001);
+  assert.equal(pay.reduce((n, r) => n + r.received, 0), sum('received'));
+  assert.equal(pay.reduce((n, r) => n + r.share, 0), sum('share'));
+  assert.equal(pay.reduce((n, r) => n + r.cut, 0), sum('cut'));
+});
+
+test('17 半小時單位：開始時間 :00／:30、相接不算衝突、半小時班表與營業時間、預估時數進位', async () => {
+  const A = F.A, date = await freshDay();
+  const half = await newSub(A, '半小時單', { hours: 0.5 }), long = await newSub(A, '一小時半單', { hours: 1.5 });
+  A.half = half; A.h15 = long;
+  const mk = (sub, start, o = {}) => order(A, { sub, start, date, players: ['p7'], ...o });
+  await rejects(newSub(A, '怪時數', { hours: 1.3 }), /sub_plans_half_hours|check/);
+  await rejects(mk('half', '13:15'), /日期與時間/);
+  const a = await mk('half', '13:00');                       // 13:00–13:30
+  await mk('half', '13:30');                                 // 相接
+  await rejects(mk('half', '13:00'), /已滿/);
+  await mk('h15', '15:00');                                  // 15:00–16:30
+  await rejects(mk('half', '16:00'), /已滿/);
+  await rejects(mk('h15', '14:00'), /時間不足/);
+  await mk('half', '16:30');
+  const day2 = await freshDay();
+  await order(A, { sub: 'h15', start: '13:00', date: day2, players: ['p7'] });          // 13:00–14:30
+  await rejects(order(A, { sub: 'half', start: '14:00', date: day2, players: ['p7'] }), /已滿/);
+  await order(A, { sub: 'half', start: '14:30', date: day2, players: ['p7'] });
+  const busy = await as(null, 'select * from busy_hours($1,$2) where player_id = $3 and from_hour < 28 order by from_hour', [A.id, date, A.p7]);   // 視窗含隔天凌晨
+  assert.deepEqual(busy.map(x => [x.from_hour, x.to_hour]), [[13, 13.5], [13.5, 14], [15, 16.5], [16.5, 17]]);
+  const row = await one('select hours, start_hour, reserved_hours, is_long from orders where id = $1', [a.id]);
+  assert.deepEqual(row, { hours: 0.5, start_hour: 13, reserved_hours: 0.5, is_long: false });
+  const q = await rpc(null, 'quote_order', A.id, { plan_id: A.planB, sub_plan_id: half, qty: 3 });
+  assert.deepEqual([q.hours, q.reserved_hours, q.long, q.hours_min], [1.5, 1.5, false, false]);
+  /* 打手班表與營業時間可以是半點 */
+  const day3 = await freshDay(), wk = JSON.stringify(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, { s: '12:30', e: '18:30' }])));
+  await rpc(A.p8u, 'update_my_profile', A.id, null, null, wk, null);
+  await rejects(rpc(A.p8u, 'update_my_profile', A.id, null, null, JSON.stringify({ 1: { s: '12:15', e: '18:00' } }), null), /班表格式/);
+  const p8 = (sub, start) => order(A, { sub, start, date: day3, players: ['p8'] });
+  await rejects(p8('half', '12:00'), /沒上班/);
+  await p8('half', '12:30');
+  await rejects(p8('h15', '17:30'), /時間不足/);
+  await p8('half', '18:00');
+  await rejects(as(A.owner, "update club_settings set open_time = '12:15' where club_id = $1", [A.id]), /check/);
+  await as(A.owner, "update club_settings set close_time = '03:30' where club_id = $1", [A.id]);
+  await order(A, { sub: 'half', start: '03:00', players: ['p7'] });
+  await rejects(order(A, { sub: 'h15', start: '03:00', players: ['p7'] }), /時間不足/);
+  await as(A.owner, "update club_settings set close_time = '04:00' where club_id = $1", [A.id]);
+  await as(A.owner, 'update players set shifts = $2 where id = $1', [A.p8, ALL_WEEK]);
+});
+
+test('18 長單：超過門檻只卡第一段；數量乘起來超過也算；門檻由老闆設定', async () => {
+  const A = F.A, date = await freshDay();
+  A.marathon = await newSub(A, '長單', { hours: 14.5, hours_is_minimum: true }); A.three = await newSub(A, '三小時', { hours: 3 });
+  const q = await rpc(null, 'quote_order', A.id, { plan_id: A.planB, sub_plan_id: A.marathon });
+  assert.deepEqual([q.hours, q.reserved_hours, q.long, q.hours_min], [14.5, 8, true, true]);
+  const o = await order(A, { sub: 'marathon', start: '12:00', date, players: ['p7'] });
+  const row = await one('select hours, reserved_hours, is_long, hours_min, extract(epoch from ends_at - starts_at)/3600 len from orders where id = $1', [o.id]);
+  assert.deepEqual([row.hours, row.reserved_hours, row.is_long, row.hours_min, Number(row.len)], [14.5, 8, true, true, 8]);
+  await rejects(order(A, { sub: 'half', start: '19:30', date, players: ['p7'] }), /已滿/);
+  await order(A, { sub: 'half', start: '20:00', date, players: ['p7'] });
+  const three = await order(A, { sub: 'three', qty: 3, date: await freshDay() });
+  assert.deepEqual(await one('select hours, reserved_hours, is_long from orders where id = $1', [three.id]), { hours: 9, reserved_hours: 8, is_long: true });
+  const exact = await rpc(null, 'quote_order', A.id, { plan_id: A.planB, sub_plan_id: A.half, qty: 8 });
+  assert.equal(exact.long, false);
+  await rejects(as(A.cs, 'update club_settings set long_order_hours = 4 where club_id = $1 returning club_id', [A.id]).then(r => { if (!r.length) throw new Error('0 列'); }), /0 列/);
+  await as(A.owner, 'update club_settings set long_order_hours = 2.5 where club_id = $1', [A.id]);
+  const q2 = await rpc(null, 'quote_order', A.id, { plan_id: A.planB, sub_plan_id: A.three });
+  assert.deepEqual([q2.long, q2.reserved_hours], [true, 2.5]);
+  const hall = await order(A, { sub: 'three', date: await freshDay() });
+  await rpc(A.cs, 'post_to_hall', hall.id, 0, '', false);
+  const card = (await as(A.p7u, 'select * from hall_list($1)', [A.id])).find(x => x.order_id === hall.id);
+  assert.deepEqual([card.hours, card.reserved_hours, card.is_long], [3, 2.5, true]);
+  await as(A.owner, 'update club_settings set long_order_hours = 8 where club_id = $1', [A.id]);
+});
+
+/* ================= 儲值期限與指定費抽成 ================= */
+const expiryOf = async (C, uid) => (await one(`select to_char((w.expires_at - interval '1 second') at time zone 'Asia/Taipei', 'YYYY-MM-DD') d from customers c left join wallets w on w.customer_id = c.id and w.club_id = c.club_id where c.club_id = $1 and c.user_id = $2`, [C.id, uid])).d;
+
+test('19 儲值期限：只延長不縮短；過期不能付款但餘額保留；退款照樣退回；延長只有會計／老闆且有紀錄', async () => {
+  const A = F.A, u = await member(A, 'customer', '期限一'), c = await cid(A, u);
+  const give = (amount, days) => rpc(A.acct, 'staff_topup', A.id, c, null, amount, 0, null, '', days);
+  const expire = () => su("update wallets set expires_at = now() - interval '1 minute' where customer_id = $1", [c]);
+  await rejects(give(100, 0), /有效天數/);
+  await give(1000, 30);
+  assert.equal(await expiryOf(A, u), await day(30));
+  await give(100, 10);
+  assert.equal(await expiryOf(A, u), await day(30), '較短的不會縮短');
+  await give(100, 60);
+  assert.equal(await expiryOf(A, u), await day(60), '較長的會延長');
+  await give(100, null);
+  assert.equal(await expiryOf(A, u), null, '無期限的儲值 → 無期限');
+  await give(100, 5);
+  assert.equal(await expiryOf(A, u), null, '有餘額且無期限的維持無期限');
+  await rpc(A.acct, 'wallet_adjust', A.id, c, -1400, 0, '清空');
+  await give(1000, 5);
+  assert.equal(await expiryOf(A, u), await day(5), '沒有餘額時用新的期限');
+  /* 方案的天數：顧客申請當下記住 */
+  const plan = (await as(A.owner, "insert into wallet_plans (club_id, name, pay_amount, valid_days) values ($1,'九十天',500,90) returning id", [A.id]))[0].id;
+  const req = await rpc(u, 'request_topup', A.id, plan, A.method, 'x', []);
+  await as(A.owner, 'update wallet_plans set valid_days = 1 where id = $1', [plan]);
+  await rpc(A.acct, 'confirm_topup', req);
+  assert.equal(await expiryOf(A, u), await day(90));
+
+  const paid = await walletOrder(A, { by: u });                       // 600
+  await expire();
+  const before = await wallet(A, u);
+  await rejects(walletOrder(A, { by: u }), /儲值已過期，請聯絡客服/);
+  assert.deepEqual(await wallet(A, u), before, '餘額原封不動');
+  const row = (await as(A.cs, 'select * from customer_list($1)', [A.id])).find(x => x.customer_id === c);
+  assert.equal(row.expired, true);
+  const month = (await one("select to_char(now() at time zone 'Asia/Taipei','YYYY-MM') m")).m;
+  const sum = await rpc(A.acct, 'money_summary', A.id, month);
+  const owed = await one("select coalesce(sum(principal + bonus),0)::int n from wallets where club_id = $1 and expires_at <= now()", [A.id]);
+  assert.equal(sum.owed_expired, owed.n);
+  assert.ok(owed.n >= before.principal + before.bonus && sum.owed_principal + sum.owed_bonus >= owed.n);
+  await rpc(A.cs, 'cancel_order', paid.id);                            // 退回過期的錢包
+  assert.deepEqual(await wallet(A, u), { principal: before.principal + 600, bonus: before.bonus });
+  await rejects(walletOrder(A, { by: u }), /過期/);
+
+  for (const uid of [u, A.cs, A.p9u]) await rejects(rpc(uid, 'wallet_set_expiry', A.id, c, await day(30)), DENIED, '延長期限');
+  await rejects(rpc(F.B.owner, 'wallet_set_expiry', A.id, c, await day(30)), DENIED);
+  await rejects(rpc(A.acct, 'wallet_set_expiry', A.id, c, await day(-1)), /今天以後/);
+  await rpc(A.acct, 'wallet_set_expiry', A.id, c, await day(30), '客人反映');
+  assert.equal(await expiryOf(A, u), await day(30));
+  await walletOrder(A, { by: u });
+  await rpc(A.owner, 'wallet_set_expiry', A.id, c, null);
+  assert.equal(await expiryOf(A, u), null);
+  const logs = await su("select note, actor_id from wallet_txns where customer_id = $1 and note like '使用期限%' order by id", [c]);
+  assert.equal(logs.length, 2);
+  assert.equal(logs[0].actor_id, A.acct);
+  assert.match(logs[0].note, /客人反映/);
+  assert.equal((await su("select * from account_audit where target_id = $1 and action = 'wallet_expiry'", [u])).length, 2);
+  /* 過期的錢包再儲值：舊餘額跟著新期限恢復可用 */
+  await rpc(A.acct, 'wallet_set_expiry', A.id, c, await day(1));
+  await expire();
+  await give(100, 7);
+  assert.equal(await expiryOf(A, u), await day(7));
+  await ledgerConsistent();
+});
+
+test('20 指定費抽成設定：兩種算法、雙人只指定一位、進位、舊單不受影響', async () => {
+  const C = {};
+  await setupClub(C, 'fee', '指定費測試');
+  await player(C, 'p1', '指定手', 300, 155, 33);      // 故意用除不盡的數字
+  await player(C, 'p2', '一般手', 300, 100, 18);
+  C.acct = await member(C, 'accountant', '會計'); C.cs = await member(C, 'cs', '客服');
+  C.c1 = await member(C, 'customer', '顧客');
+  const flip = v => as(C.owner, 'update club_private set fee_commissioned = $2 where club_id = $1', [C.id, v]);
+  const round = x => Math.floor(x + 0.5);
+  const sf = async id => su('select s.idx, s.amount, s.designate_fee, f.got, f.club_cut, f.player_share, f.fee_exempt, f.fee_commissioned, f.commission_pct::float pct from order_slots s join slot_finance f using (order_id, idx) where s.order_id = $1 order by s.idx', [id]);
+  const paidOrder = async o => { const r = await order(C, { ...o }); await rpc(C.acct, 'confirm_payment', r.id); return r.id; };
+  const duo = { team: 2, players: ['p1', 'p2'], extra: { customer_id: await cid(C, C.c1), designate: [true, false] }, by: C.cs };
+  const solo = { players: ['p1'] };
+  assert.equal((await one('select fee_commissioned f from club_private where club_id = $1', [C.id])).f, true, '預設抽成');
+  const oldIds = [await paidOrder(solo), await paidOrder(duo)];
+  const snapshot = async () => JSON.stringify([await sf(oldIds[0]), await sf(oldIds[1])]);
+  for (const id of oldIds) for (const x of await sf(id)) {
+    assert.deepEqual([x.fee_exempt, x.fee_commissioned, x.club_cut], [0, true, round(x.got * x.pct / 100)]);
+  }
+  const before = await snapshot();
+  for (const uid of [C.acct, C.cs, C.c1]) await as(uid, 'update club_private set fee_commissioned = false where club_id = $1', [C.id]);
+  assert.equal((await one('select fee_commissioned f from club_private where club_id = $1', [C.id])).f, true, '只有老闆改得動');
+  await flip(false);
+  const ids = [await paidOrder(solo), await paidOrder(duo)];
+  const a = await sf(ids[0]);
+  assert.deepEqual([a[0].amount, a[0].got, a[0].fee_exempt, a[0].club_cut, a[0].player_share], [755, 755, 155, round(600 * 0.33), 755 - round(600 * 0.33)]);
+  const b = await sf(ids[1]);
+  assert.deepEqual(b.map(x => [x.amount, x.fee_exempt]), [[695, 155], [540, 0]]);
+  assert.deepEqual(b.map(x => x.club_cut), [round(540 * 0.33), round(540 * 0.18)]);
+  for (const id of ids) {
+    const rows = await sf(id), o = await O(id);
+    for (const x of rows) assert.equal(x.club_cut + x.player_share, x.got);
+    assert.equal(o.cut, rows.reduce((n, x) => n + x.club_cut, 0));
+    assert.equal(o.share, rows.reduce((n, x) => n + x.player_share, 0));
+    assert.equal(o.cut + o.share, o.due);
+  }
+  /* 只收到一部分時，指定費按比例 */
+  await rpc(C.acct, 'update_order_finance', ids[0], JSON.stringify({ received: 301 }));
+  const part = (await sf(ids[0]))[0];
+  assert.deepEqual([part.fee_exempt, part.club_cut], [round(155 * 301 / 755), round((301 - round(155 * 301 / 755)) * 0.33)]);
+  assert.equal(part.club_cut + part.player_share, 301);
+  await rpc(C.acct, 'update_order_finance', ids[0], JSON.stringify({ received: 755 }));
+  /* 換掉指定的人：指定費取消，整個位置照抽 */
+  await rpc(C.owner, 'assign_slot', ids[1], 0, null);
+  assert.deepEqual((await sf(ids[1]))[0].fee_exempt, 0);
+  /* 改回去也不影響任何已成立的單 */
+  assert.equal(await snapshot(), before);
+  await flip(true);
+  await rpc(C.acct, 'update_order_finance', ids[0], JSON.stringify({ note: '重算' }));
+  assert.equal((await sf(ids[0]))[0].fee_exempt, 155);
+  assert.equal(await snapshot(), before);
+  /* 帳務表與薪資跟著一致 */
+  const led = await as(C.owner, 'select * from ledger($1, current_date - 2, current_date + 400)', [C.id]);
+  const row = led.find(r => r.order_id === ids[0]);
+  assert.deepEqual([row.cut, row.share], [round(600 * 0.33), 755 - round(600 * 0.33)]);
+});
+
+(async () => {
+  db = await conn();
+  let pass = 0, fail = 0, skip = 0;
+  try { await setup(); }
+  catch (e) { console.log('FAIL  建立測試資料\n      ' + e.message + '\n' + (e.where || e.stack)); await db.end(); process.exit(1); }
+  for (const t of tests) {
+    try {
+      if (await t.fn() === SKIP) { skip++; console.log(`SKIP  ${t.name}（找不到展示版原始碼 ${DEMO_SRC}）`); }
+      else { pass++; console.log('PASS  ' + t.name); }
+    } catch (e) {
+      fail++;
+      console.log(`FAIL  ${t.name}\n      ${String(e.message).split('\n').join('\n      ')}${e.where ? '\n      ' + e.where.split('\n')[0] : ''}`);
+      await db.query('rollback').catch(() => {});
+    }
+  }
+  await db.end();
+  console.log(`\n結果：${pass} 通過、${fail} 失敗、${skip} 略過（共 ${tests.length}）`);
+  process.exit(fail ? 1 : 0);
+})();

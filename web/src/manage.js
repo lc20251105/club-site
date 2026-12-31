@@ -1,0 +1,266 @@
+/* 方案／打手管理、打手本人頁面、設定 */
+/* ---------- 方案管理 ---------- */
+PANELS.plans = el => {
+  const ps = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
+  el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">方案管理</h2><button class="btn" data-act="edit-plan" data-id="">＋ 新增方案</button></div>
+  <div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${p.subs.map(s => `${esc(s.name)} ${money(s.price)}`).join('・')}</div></div>
+  <div class="row"><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="1" aria-label="下移"${i < ps.length - 1 ? '' : ' disabled'}>↓</button>
+  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button></div></div>`).join('')}</div>`;
+};
+/* RLS 擋掉的更新不會報錯，只是 0 列：要當成失敗 */
+const mustChange = async query => { const rows = await q(query.select('id')); if (!rows.length) throw new Error('沒有權限'); return rows; };
+UI.actions['move-plan'] = b => {
+  if (!can('plans')) return;
+  const ps = [...Store.list('plans')].sort((a, c) => a.sort - c.sort);
+  const i = ps.findIndex(p => p.id === b.dataset.id), j = i + +b.dataset.d;
+  if (j < 0 || j >= ps.length) return;
+  [ps[i], ps[j]] = [ps[j], ps[i]];
+  act(async () => { for (const [k, p] of ps.entries()) if (p.sort !== k + 1) await mustChange(sb.from('plans').update({ sort: k + 1 }).eq('id', p.id)); });
+};
+UI.actions['toggle-plan'] = b => {
+  if (!can('plans')) return;
+  const p = Store.get('plans', b.dataset.id);
+  act(() => mustChange(sb.from('plans').update({ active: !p.on }).eq('id', p.id)));
+};
+const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
+const LIMITS = [['none', '不限'], ['once_per_customer', '每人限一單'], ['monthly_group', '每人每月限一單（同組共用）']];
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, unit: '單', hours: 1, desc: '', limitKind: 'none', limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+const subRow = s => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label><label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
+  <label class="f">購買限制<select data-f="limitKind">${options(LIMITS, s.limitKind)}</select></label>${inp('limitGroup', '限制組名（同名共用額度）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
+const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
+UI.actions['edit-plan'] = b => {
+  if (!can('plans')) return;
+  const p = Store.get('plans', b.dataset.id) || { id: '', name: '', icon: 'gift', intro: '', tags: [], billing: 'flat', subs: [BLANK_SUB], addons: [], on: true };
+  UI.modal({
+    title: p.id ? '編輯方案' : '新增方案', wide: true,
+    body: `<div class="form-grid"><label class="f">方案名稱 *<input id="ep-name" maxlength="40" value="${esc(p.name)}"></label>
+      <label class="f">標籤（用逗號分隔）<input id="ep-tags" value="${esc(p.tags.join('，'))}"></label>
+      <label class="f full">簡介<textarea id="ep-intro" maxlength="200">${esc(p.intro)}</textarea></label>
+      <label class="f">圖示<select id="ep-icon">${options([['gift', '禮物'], ['shield', '盾牌'], ['clock', '時鐘'], ['bed', '床'], ['box', '箱子'], ['dice', '骰子'], ['mic', '麥克風'], ['moon', '月亮'], ['rocket', '火箭'], ['paw', '腳印']], p.icon)}</select></label>
+      <label class="f">計價方式<select id="ep-billing">${options([['flat', '一口價'], ['hourly', '計時（依打手時薪）']], p.billing || 'flat')}</select></label>
+      <label class="check"><input type="checkbox" id="ep-on"${p.on ? ' checked' : ''}>上架中</label>
+      <div class="full row"><div class="lk-mini" id="ep-imgprev"></div><label class="f">方案圖片（卡片上方橫幅）<input type="file" accept="image/*" id="ep-image"></label><button class="btn sm soft" type="button" id="ep-imgdel">移除圖片</button></div></div>
+      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-duo-help">雙護總價和單護價相同時，顧客付的錢不變，由兩位打手平分（除不盡的 1 元給位置 1）；比單護價高就照雙護總價收再平分；留空表示不開放雙人。</p><div class="rows-edit" id="ep-subs">${p.subs.map(subRow).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
+      <h4 style="margin-top:16px">加購</h4><div class="rows-edit" id="ep-addons">${p.addons.map(addonRow).join('')}</div><button class="btn sm ghost" id="ep-addaddon" style="margin-top:8px">＋ 加購</button><p class="err" id="ep-err" role="alert"></p>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
+    onMount: (m, close) => {
+      m.addEventListener('click', e => { if (e.target.closest('[data-del]')) e.target.closest('.rowbox').remove(); });
+      let image = p.image || '', picked = '';
+      const showImage = () => { $('#ep-imgprev', m).innerHTML = safeImage(image) ? `<img src="${image}" alt="">` : icon($('#ep-icon', m).value); };
+      showImage();
+      $('#ep-icon', m).addEventListener('change', showImage);
+      $('#ep-image', m).addEventListener('change', async e => { if (!e.target.files[0]) return; const d = await readPicture(e.target.files[0], 'plan'); if (d) { image = picked = d; showImage(); } });
+      $('#ep-imgdel', m).addEventListener('click', () => { image = picked = ''; $('#ep-image', m).value = ''; showImage(); });
+      $('#ep-addsub', m).addEventListener('click', () => $('#ep-subs', m).insertAdjacentHTML('beforeend', subRow(BLANK_SUB)));
+      $('#ep-addaddon', m).addEventListener('click', () => $('#ep-addons', m).insertAdjacentHTML('beforeend', addonRow({ name: '', price: 100 })));
+      $('#ep-save', m).addEventListener('click', async () => {
+        const read = sel => $$(sel, m).map(r => ({ id: r.dataset.id, ...Object.fromEntries($$('[data-f]', r).map(i => [i.dataset.f, i.type === 'checkbox' ? i.checked : i.value.trim()])) }));
+        const name = $('#ep-name', m).value.trim();
+        const billing = $('#ep-billing', m).value;
+        const subs = read('[data-row="sub"]').filter(s => s.name);
+        const addons = read('[data-row="addon"]').filter(a => a.name);
+        if (!name || !subs.length) { $('#ep-err', m).textContent = '請填方案名稱，並至少一個子方案'; return; }
+        const data = { club_id: clubId(), name, icon: $('#ep-icon', m).value, intro: $('#ep-intro', m).value.trim(), tags: splitList($('#ep-tags', m).value), billing, active: $('#ep-on', m).checked };
+        const ok = await act(async () => {
+          let id = p.id;
+          if (picked) data.image_path = await Look.uploadPublic(picked);
+          else if (!image) data.image_path = '';
+          if (id) await mustChange(sb.from('plans').update(data).eq('id', id));
+          else id = (await q(sb.from('plans').insert({ ...data, sort: Math.max(0, ...Store.list('plans').map(x => x.sort)) + 1 }).select('id').single())).id;
+          /* 子方案一定要就地更新：限購紀錄是用子方案的 id 認的 */
+          const sync = async (tableName, old, rows, toRow) => {
+            const keep = rows.map(r => r.id).filter(Boolean);
+            const gone = old.filter(x => x.id && !keep.includes(x.id)).map(x => x.id);
+            for (const [k, r] of rows.entries()) {
+              const row = { ...toRow(r), club_id: clubId(), plan_id: id, sort: k + 1 };
+              if (r.id) await mustChange(sb.from(tableName).update(row).eq('id', r.id));
+              else await q(sb.from(tableName).insert(row));
+            }
+            if (gone.length) await q(sb.from(tableName).delete().in('id', gone));
+          };
+          await sync('sub_plans', p.subs, subs, s => ({ name: s.name, price: toMoney(s.price), price_duo: s.priceDuo === '' ? null : toMoney(s.priceDuo), allow_duo: s.allowDuo, description: s.desc,
+            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_kind: s.limitKind, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
+          await sync('addons', p.addons, addons, a => ({ name: a.name, price: toMoney(a.price) }));
+        }, '方案已儲存', $('#ep-err', m));
+        if (ok) close();
+      });
+    }
+  });
+};
+
+/* ---------- 打手管理與個人資料 ---------- */
+PANELS.players = el => {
+  el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">打手管理</h2><button class="btn" data-act="edit-player" data-id="">＋ 新增打手</button></div>
+  <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
+  <div class="row" style="margin-top:12px"><button class="btn sm" data-act="edit-player" data-id="${esc(p.id)}">編輯</button><button class="btn sm soft" data-act="toggle-player" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button></div></div>`).join('')}</div>`;
+};
+UI.actions['toggle-player'] = b => {
+  if (!can('players')) return;
+  const p = Store.get('players', b.dataset.id);
+  act(() => mustChange(sb.from('players').update({ active: !p.on }).eq('id', p.id)));
+};
+const HOURS = Array.from({ length: 48 }, (_, i) => hourLabel(i / 2));
+const shiftEditor = p => [1, 2, 3, 4, 5, 6, 0].map(d => {
+  const sh = p.shifts[d];
+  return `<div class="shift" data-day="${d}"><label class="check"><input type="checkbox"${sh ? ' checked' : ''}>週${WEEK[d]}</label><select aria-label="週${WEEK[d]}上班">${options(HOURS, sh ? sh.s : '18:00')}</select><select aria-label="週${WEEK[d]}下班">${options(HOURS, sh ? sh.e : '00:00')}</select></div>`;
+}).join('');
+const readShifts = root => Object.fromEntries($$('.shift', root).filter(r => $('input', r).checked).map(r => { const [a, b] = $$('select', r); return [r.dataset.day, { s: a.value, e: b.value }]; }));
+
+const photoBlock = p => `<div class="row"><div class="ava lg" id="ph-prev">${avatarSVG(p)}</div><div class="stack" style="flex:1;min-width:180px"><label class="f">上傳照片<input type="file" accept="image/*" id="ph-file"></label><button class="btn sm soft" id="ph-del">刪除照片，恢復預設頭像</button></div></div>`;
+function bindPhoto(root, draft, after) {
+  $('#ph-file', root).addEventListener('change', async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { draft.photo = draft.picked = await resizeImage(f, 480, 0.8); } catch (err) { UI.toast('這個檔案讀不出圖片', 'bad'); return; }
+    $('#ph-prev', root).innerHTML = avatarSVG(draft);
+    if (after) after();
+  });
+  $('#ph-del', root).addEventListener('click', () => {
+    draft.photo = draft.picked = draft.photoPath = '';
+    $('#ph-file', root).value = '';
+    $('#ph-prev', root).innerHTML = avatarSVG(draft);
+    if (after) after();
+  });
+}
+/* 有新照片就上傳，回傳要存的路徑 */
+const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-images', `${clubId()}/players/${pid}`, draft.picked) : draft.photoPath || '');
+
+UI.actions['edit-player'] = b => {
+  if (!can('players')) return;
+  const old = Store.get('players', b.dataset.id);
+  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: '男打手', cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
+  UI.modal({
+    title: old ? `編輯打手：${p.name}` : '新增打手', wide: true,
+    body: `${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
+      <label class="f">名字 *<input id="pp-name" maxlength="20" value="${esc(p.name)}"></label>
+      <label class="f">分類<select id="pp-cat">${options(['男打手', '女打手', '女陪'], p.cat)}</select></label>
+      <label class="f">兵種<select id="pp-cls">${options(['突擊', '支援', '工程', '偵察'], p.cls)}</select></label>
+      <label class="f">年齡<input type="number" id="pp-age" min="18" max="80" value="${esc(p.age)}"></label>
+      <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>
+      <label class="f">指定費（一般方案被指定時加收）<input type="number" id="pp-fee" min="0" step="10" value="${esc(p.designateFee)}"></label>
+      <label class="f">個人抽成 %（空白 = 預設）<input type="number" id="pp-rate" min="0" max="100" value="${p.rate == null ? '' : esc(p.rate)}"></label>
+      <label class="f">標籤（逗號分隔）<input id="pp-tags" value="${esc(p.tags.join('，'))}"></label>
+      <label class="f">擅長角色（逗號分隔）<input id="pp-roles" value="${esc(p.roles.join('，'))}"></label>
+      <label class="f full">自介<textarea id="pp-bio" maxlength="300">${esc(p.bio)}</textarea></label>
+      <div class="row full"><label class="f">頭像底色<input type="color" id="pp-bg" value="${safeColor(p.look.bg)}"></label><label class="f">裝備色<input type="color" id="pp-gear" value="${safeColor(p.look.gear)}"></label><label class="f">髮色<input type="color" id="pp-hair" value="${safeColor(p.look.hair)}"></label><label class="check"><input type="checkbox" id="pp-on"${p.on ? ' checked' : ''}>上架中</label></div></div>
+      <h4>上班時段</h4><div class="stack" style="gap:6px" id="pp-shifts">${shiftEditor(p)}</div><p class="err" id="pp-err" role="alert"></p>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="pp-save">儲存打手</button>',
+    onMount: (m, close) => {
+      const v = id => $('#pp-' + id, m).value.trim();
+      const sync = () => { p.name = v('name') || '新打手'; p.cat = v('cat'); p.cls = v('cls'); p.look = { ...p.look, bg: v('bg'), gear: v('gear'), hair: v('hair') }; $('#ph-prev', m).innerHTML = avatarSVG(p); };
+      ['cat', 'cls', 'bg', 'gear', 'hair'].forEach(k => $('#pp-' + k, m).addEventListener('change', sync));
+      bindPhoto(m, p);
+      $('#pp-save', m).addEventListener('click', async () => {
+        const name = v('name');
+        if (!name) { $('#pp-err', m).textContent = '請填名字'; return; }
+        const age = Math.round(+v('age') || 0);
+        if (age < 18) { $('#pp-err', m).textContent = '打手需年滿 18 歲'; return; }
+        const rate = v('rate') === '' ? null : Math.min(100, Math.max(0, +v('rate') || 0));
+        const data = { name, hourly_rate: toMoney(v('hourly')), designate_fee: toMoney(v('fee')), category: v('cat'), class: v('cls'), age, tags: splitList(v('tags')), roles: splitList(v('roles')), bio: v('bio'), shifts: readShifts(m), active: $('#pp-on', m).checked, look: { ...p.look, bg: v('bg'), gear: v('gear'), hair: v('hair') } };
+        const ok = await act(async () => {
+          const id = old ? old.id : (await q(sb.from('players').insert({ ...data, club_id: clubId() }).select('id').single())).id;
+          await mustChange(sb.from('players').update({ ...data, photo_path: await photoPathFor(p, id) }).eq('id', id));
+          await q(sb.from('player_private').update({ commission_pct: rate }).eq('player_id', id));
+        }, '打手資料已儲存', $('#pp-err', m));
+        if (ok) close();
+      });
+    }
+  });
+};
+
+/* ---------- 打手本人 ---------- */
+const myId = () => (Store.me || {}).playerId;
+const myOrders = () => Store.list('orders').filter(o => Orders.members(o).includes(myId()));
+PANELS.board = el => {
+  const list = payrollQuery(curMonth());
+  const p = Store.get('players', myId());
+  const r = (list || []).find(x => x.player_id === myId()) || { remain: 0, cut: 0, tip: 0, order_count: 0, total: 0, paid: 0, fixed_pay: 0, share: 0 };
+  el.innerHTML = `<div class="phead" style="margin-bottom:16px"><div class="ava">${avatarSVG(p)}</div><div><h2 style="margin:0">嗨，${esc(p.name)}</h2><div class="muted">${monthLabel(curMonth())}・今天也平安撤離</div></div></div>
+  ${p.on ? '' : '<p class="small" id="unlisted"><span class="badge warn">尚未上架</span> 老闆上架後顧客才能指定你，也才能搶單。</p>'}
+  ${!list ? loading : `<div class="stats">${stat('月底尚可領', money(Math.max(0, r.remain)), 'wallet', '#ffe7a3', 'pb-remain')}${stat('已扣抽成', money(r.cut), 'tag', '#f6b7a8', 'pb-cut')}${stat('加給（不抽成）', money(r.tip), 'gift', '#bfdccf', 'pb-tip')}${stat('已結單訂單數', r.order_count, 'check', '#cfe0f5', 'pb-count')}</div>
+  <div class="card"><p style="margin:0">分潤 <b id="pb-share">${money(r.share)}</b>＋固定薪資 <b id="pb-fixed">${money(r.fixed_pay)}</b>＝本月應發合計 <b id="pb-total">${money(r.total)}</b>，已發放 <b>${money(r.paid)}</b>。</p></div>`}
+  <div class="card" id="pb-score" style="margin-top:18px"><h3>我的評分</h3>${p.score ? `<p class="small muted">${p.score.count} 份評分的平均</p>${scoreRows(p.score)}` : '<p class="muted">還沒有人評分。</p>'}</div>`;
+};
+PANELS.mine = el => {
+  const today = ymd(nowTpe());
+  const byStart = (a, b) => Orders.startsAt(a) - Orders.startsAt(b);
+  const up = myOrders().filter(o => o.status === '進行中' || (o.date >= today && ['待確認', '已排定'].includes(o.status))).sort(byStart);
+  const wait = myOrders().filter(o => ['待顧客確認', '有爭議'].includes(o.status)).sort(byStart);
+  const month = myOrders().filter(o => o.createdAt.startsWith(curMonth()) || o.closedAt.startsWith(curMonth())).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const btn = (op, id, label, cls = '') => `<button class="btn sm ${cls}" data-act="op" data-op="${op}" data-id="${esc(id)}">${label}</button>`;
+  const card = o => {
+    const c = Store.get('customers', o.customerId) || {};
+    const s = o.slots.find(x => x.playerId === myId());
+    const show = !['待確認', '已取消'].includes(o.status);
+    const mates = o.slots.filter(x => x !== s).map(x => (x.playerId ? Orders.pname(x.playerId) : x.invite ? `邀請中（${Orders.pname(x.invite.playerId)}）` : '等隊友'));
+    return `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(startText(o))}</b>${statusBadge(o)}</div>
+    <div class="kv"><span>訂單</span><b>${esc(o.no)}</b></div><div class="kv"><span>顧客</span><b>${esc(c.nick)}</b></div>
+    <div class="kv"><span>遊戲 ID</span><b>${show ? esc(c.gameId) : '排定後顯示'}</b></div><div class="kv"><span>LINE ID</span><b>${show ? esc(c.line || '—') : '排定後顯示'}</b></div>
+    <div class="kv"><span>內容</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div><div class="kv"><span>時數</span><b>${longBadge(o.isLong)} ${durText(o.hours, o.hoursMin)}</b></div>${mates.length ? `<div class="kv"><span>隊友</span><b>${esc(mates.join('、'))}</b></div>` : ''}
+    <div class="kv"><span>我的金額／分潤</span><b>${money(s.amount)}／${s.got ? money(s.playerShare) : '待收款'}</b></div>${ruleBox(o.rules)}
+    ${o.status === '待顧客確認' && o.report ? `<p class="small" style="margin:8px 0 0"><b>${esc(Orders.pname(o.report.by))} 已回報打完了</b>，等顧客確認。</p>` : ''}
+    <div class="row" style="margin-top:12px">${o.status === '已排定' ? btn('start', o.id, '開始') : ''}${o.status === '進行中' ? btn('done', o.id, '回報打完了', 'cream') : ''}${['待確認', '已排定'].includes(o.status) ? btn('quit', o.id, '退單', 'danger') : ''}<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`;
+  };
+  el.innerHTML = `<h2>今天與之後的排程</h2><div class="grid">${up.map(card).join('') || '<div class="card empty">目前沒有排程，去搶單大廳看看</div>'}</div>
+  ${wait.length ? `<h2 style="margin-top:26px">等待確認</h2><div class="grid">${wait.map(card).join('')}</div>` : ''}
+  <h2 style="margin-top:26px">本月明細</h2>${table(['預約', '訂單編號', '方案', '狀態', '#我的金額', '#抽成', '#加給', '#分潤'], month.map(o => { const s = o.slots.find(x => x.playerId === myId()); return `<tr data-order="${esc(o.id)}"><td>${esc(fmtDate(o.date))} ${esc(o.start)}<div class="small muted">${durText(o.hours, o.hoursMin)}</div></td><td>${esc(o.no)}</td><td>${esc(o.planName)}</td><td>${statusBadge(o)}</td><td class="n">${money(s.got)}</td><td class="n">${money(s.clubCut)}</td><td class="n">${money(s.bonus + s.extra + s.tipShare)}</td><td class="n">${money(s.playerShare)}</td></tr>`; }))}`;
+};
+PANELS.profile = el => {
+  const p = Store.get('players', myId());
+  const draft = { ...p };
+  el.innerHTML = `<h2>我的資料</h2><div class="card">${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
+    <label class="f full">自介<textarea id="me-bio" maxlength="300">${esc(p.bio)}</textarea></label><label class="f full">標籤（逗號分隔）<input id="me-tags" value="${esc(p.tags.join('，'))}"></label></div>
+    <h4 style="margin-top:14px">上班時段</h4><div class="stack" style="gap:6px" id="me-shifts">${shiftEditor(p)}</div><button class="btn" style="margin-top:16px" id="me-save">儲存</button></div>`;
+  bindPhoto(el, draft, () => UI.toast('照片已預覽，記得按儲存'));
+  $('#me-save', el).addEventListener('click', () => {
+    const bio = $('#me-bio').value.trim(), tags = splitList($('#me-tags').value), shifts = readShifts($('#me-shifts'));
+    UI.dirty = false;
+    act(async () => rpc('update_my_profile', { p_club: clubId(), p_bio: bio, p_tags: tags, p_shifts: shifts, p_photo_path: await photoPathFor(draft, p.id) }), '資料已更新');
+  });
+};
+
+/* ---------- 設定 ---------- */
+const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
+PANELS.settings = el => {
+  const s = Store.settings();
+  el.innerHTML = `<h2>設定</h2><div class="card"><div class="form-grid">
+    <label class="f">俱樂部名稱<input id="st-name" maxlength="20" value="${esc(s.name)}"></label>
+    <label class="f">LINE 客服 ID<input id="st-line" maxlength="30" value="${esc(s.lineId)}"></label>
+    <label class="f full">標語<input id="st-tag" maxlength="80" value="${esc(s.tagline)}"></label>
+    <label class="f">預設抽成 %<input type="number" id="st-rate" min="0" max="100" step="1" value="${esc(s.rate)}"><span class="small muted">${esc(s.rateNote)}。只影響之後成立的新訂單。</span></label>
+    <label class="f">指定費是否抽成<select id="st-feecut">${options([['yes', '是（指定費一起抽成）'], ['no', '否（指定費全給打手）']], s.feeCommissioned ? 'yes' : 'no')}</select><span class="small muted">只影響之後成立的新訂單。</span></label>
+    <label class="f">抽成範圍說明<input id="st-note" maxlength="40" value="${esc(s.rateNote)}"></label>
+    <label class="f">長單門檻（小時）<input type="number" id="st-long" min="0.5" max="24" step="0.5" value="${esc(s.longHours)}"><span class="small muted">預估超過這個時數的單，只先保留前面這一段時段。</span></label>
+    <label class="f">營業開始<select id="st-open">${options(HOURS, s.open)}</select></label><label class="f">營業結束（可跨日）<select id="st-close">${options(HOURS, s.close)}</select></label></div>
+    <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
+    <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
+    ${Wallet.settingsCard()}`;
+};
+UI.actions['add-pay'] = () => { $('#st-pays').insertAdjacentHTML('beforeend', payRow({ name: '', desc: '', account: '', on: true })); UI.dirty = true; };
+UI.actions['del-pay'] = b => { b.closest('.rowbox').remove(); UI.dirty = true; };
+UI.actions['save-settings'] = () => {
+  if (!can('settings')) return;
+  const rate = Number($('#st-rate').value);
+  if ($('#st-rate').value === '' || !(rate >= 0 && rate <= 100)) return UI.toast('抽成請填 0–100', 'bad');
+  if ($('#st-open').value === $('#st-close').value) return UI.toast('營業開始和結束不能相同', 'bad');
+  const long = Number($('#st-long').value);
+  if (!(long >= 0.5 && long <= 24 && Number.isInteger(long * 2))) return UI.toast('長單門檻請填 0.5–24，以半小時為單位', 'bad');
+  const pays = $$('#st-pays .rowbox').map(r => ({ id: r.dataset.id, name: $('[data-f="name"]', r).value.trim(), description: $('[data-f="desc"]', r).value.trim(), account: $('[data-f="account"]', r).value.trim(), active: $('[data-f="on"]', r).checked })).filter(m => m.name);
+  const name = $('#st-name').value.trim() || Store.settings().name;
+  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long };
+  const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
+  const old = Store.settings().payments, cid = clubId();
+  UI.dirty = false;
+  act(async () => {
+    await mustChange(sb.from('clubs').update({ name }).eq('id', cid));
+    await q(sb.from('club_settings').update(settings).eq('club_id', cid));
+    await q(sb.from('club_private').update(priv).eq('club_id', cid));
+    const gone = old.filter(o => !pays.some(x => x.id === o.id)).map(o => o.id);
+    for (const [k, { id, ...row }] of pays.entries()) {
+      if (id) await mustChange(sb.from('payment_methods').update({ ...row, sort: k + 1 }).eq('id', id));
+      else await q(sb.from('payment_methods').insert({ ...row, club_id: cid, sort: k + 1 }));
+    }
+    if (gone.length) await q(sb.from('payment_methods').delete().in('id', gone));
+  }, '設定已儲存', $('#st-err'));
+};
