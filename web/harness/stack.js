@@ -119,6 +119,7 @@ function serve(db) {
       if (!email || String(body.password || '').length < 8) return authErr(res, 422, 'weak_password', 'Password should be at least 8 characters');
       const r = await db.query('insert into auth.users (email, encrypted_password) values ($1, $2) on conflict (email) do nothing returning id, email', [email, bcrypt.hashSync(body.password, 6)]);
       if (!r.rows[0]) return authErr(res, 422, 'user_already_exists', 'User already registered');
+      await db.query("insert into auth.identities (user_id, provider, provider_id, identity_data) values ($1::uuid, 'email', $1::text, jsonb_build_object('sub', $1::text, 'email', $2::text))", [r.rows[0].id, email]);
       return send(res, 200, session(r.rows[0]));
     }
     if (p === 'token') {
