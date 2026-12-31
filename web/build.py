@@ -18,4 +18,6 @@ for cfg in sorted((root / "config").glob("*.js")):
     (out / "admin" / "index.html").write_text(page("admin", "../"), encoding="utf-8")
     shutil.copy(cfg, out / "config.js")
     shutil.copy(root / "vendor" / "supabase.js", out / "vendor" / "supabase.js")
+    (out / "bg").mkdir(exist_ok=True)
+    for f in (root / "bg").glob("*.webp"): shutil.copy(f, out / "bg" / f.name)
     print("built", out.relative_to(root))

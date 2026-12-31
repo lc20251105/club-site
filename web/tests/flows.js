@@ -374,6 +374,19 @@ test('B8b 外觀設定：背景色選粉紅後訪客看到粉紅底，選回米�
   await shot(guest, 'bg-pink-dark');
   const other = await open({ slug: 'mami' });
   eq(await other.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(246, 239, 226)', '另一家不受影響');
+  /* 背景花樣：粉紅水彩，圖檔要真的載得到；深色模式不鋪 */
+  await boss.click('[data-act="lk-color"][data-k="pattern"][data-v="watercolor-pink"]'); await idle(boss);
+  await guest.click('#themebtn'); await reload(guest);
+  const url = await guest.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
+  assert(/bg\/watercolor-pink\.webp/.test(url), '花樣沒鋪上：' + url);
+  eq(await guest.evaluate(async u => (await fetch(u.replace(/^url\("?|"?\)$/g, ''))).status, url), 200, '花樣圖檔');
+  const pc = await guest.evaluate(() => { const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(); return [Look.contrast(v('--ink'), '#f9b7c7'), Look.contrast(v('--muted'), '#f9b7c7'), Look.contrast(v('--green'), '#f9b7c7')]; });
+  assert(Math.min(...pc) >= 4.5, '花樣最深處的文字對比 ' + pc.map(x => x.toFixed(1)).join(' '));
+  await shot(guest, 'bg-watercolor-mobile');
+  const wide = await open({}); await shot(wide, 'bg-watercolor-desktop');
+  await guest.click('#themebtn');
+  eq(await guest.evaluate(() => getComputedStyle(document.body, '::before').content), 'none', '深色模式不鋪花樣');
+  await boss.click('[data-act="lk-color"][data-k="pattern"][data-v=""]'); await idle(boss);
   /* 自選很深的顏色：會被調淡，內文對比仍 ≥ 4.5 */
   await boss.evaluate(() => Look.save({ bg: '#7a0030' })); await idle(boss);
   await guest.click('#themebtn'); await reload(guest);
