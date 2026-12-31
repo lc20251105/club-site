@@ -24,14 +24,22 @@ UI.actions['toggle-plan'] = b => {
 };
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
 const LIMITS = [['none', '不限'], ['once_per_customer', '每人限一單'], ['monthly_group', '每人每月限一單（同組共用）']];
-const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, unit: '單', hours: 1, desc: '', limitKind: 'none', limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
-const subRow = s => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label><label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitKind: 'none', limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+/* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
+const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
+const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
+  : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
   <label class="f">購買限制<select data-f="limitKind">${options(LIMITS, s.limitKind)}</select></label>${inp('limitGroup', '限制組名（同名共用額度）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
 const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
 UI.actions['edit-plan'] = b => {
   if (!can('plans')) return;
   const p = Store.get('plans', b.dataset.id) || { id: '', name: '', icon: 'gift', intro: '', tags: [], billing: 'flat', subs: [BLANK_SUB], addons: [], on: true };
+  const duo = !!Store.settings().defaultDuo, hourlyNow = p.billing === 'hourly';
+  const duoHelp = !duo ? '雙護總價和單護價相同時，顧客付的錢不變，由兩位打手平分（除不盡的 1 元給位置 1）；比單護價高就照雙護總價收再平分；留空表示不開放雙人。'
+    : !feat('duo') ? '「雙人單」功能目前關閉：每張單都是 1 位打手、收這裡的「價格」，可單護與單護價用不到。重新打開後恢復預設雙護，「價格」就是雙護價。'
+      : '本店預設雙護：「雙護價」是兩位打手合計（平分，除不盡的 1 元給位置 1）。只有勾「可單護」的子方案能只找 1 位，收「單護價」（另外訂的價錢，不是自動對半）。限時特價只換雙護價。';
+  const hourlyHelp = duo && feat('duo') ? '計時單依打手時薪計價：雙護＝兩位時薪相加 × 時數；勾「可單護」就能只找 1 位，不用另外填單護價。' : '';
   UI.modal({
     title: p.id ? '編輯方案' : '新增方案', wide: true,
     body: `<div class="form-grid"><label class="f">方案名稱 *<input id="ep-name" maxlength="40" value="${esc(p.name)}"></label>
@@ -41,7 +49,7 @@ UI.actions['edit-plan'] = b => {
       <label class="f">計價方式<select id="ep-billing">${options([['flat', '一口價'], ['hourly', '計時（依打手時薪）']], p.billing || 'flat')}</select></label>
       <label class="check"><input type="checkbox" id="ep-on"${p.on ? ' checked' : ''}>上架中</label>
       <div class="full row"><div class="lk-mini" id="ep-imgprev"></div><label class="f">方案圖片（卡片上方橫幅）<input type="file" accept="image/*" id="ep-image"></label><button class="btn sm soft" type="button" id="ep-imgdel">移除圖片</button></div></div>
-      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-duo-help">雙護總價和單護價相同時，顧客付的錢不變，由兩位打手平分（除不盡的 1 元給位置 1）；比單護價高就照雙護總價收再平分；留空表示不開放雙人。</p><div class="rows-edit" id="ep-subs">${p.subs.map(subRow).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
+      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-duo-help">${duoHelp}</p><p class="small muted" id="ep-hourly-help"${hourlyNow && hourlyHelp ? '' : ' hidden'}>${hourlyHelp}</p><div class="rows-edit" id="ep-subs">${p.subs.map(s => subRow(s, duo, hourlyNow)).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
       <h4 style="margin-top:16px">加購</h4><div class="rows-edit" id="ep-addons">${p.addons.map(addonRow).join('')}</div><button class="btn sm ghost" id="ep-addaddon" style="margin-top:8px">＋ 加購</button><p class="err" id="ep-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
     onMount: (m, close) => {
@@ -52,7 +60,13 @@ UI.actions['edit-plan'] = b => {
       $('#ep-icon', m).addEventListener('change', showImage);
       $('#ep-image', m).addEventListener('change', async e => { if (!e.target.files[0]) return; const d = await readPicture(e.target.files[0], 'plan'); if (d) { image = picked = d; showImage(); } });
       $('#ep-imgdel', m).addEventListener('click', () => { image = picked = ''; $('#ep-image', m).value = ''; showImage(); });
-      $('#ep-addsub', m).addEventListener('click', () => $('#ep-subs', m).insertAdjacentHTML('beforeend', subRow(BLANK_SUB)));
+      $('#ep-addsub', m).addEventListener('click', () => $('#ep-subs', m).insertAdjacentHTML('beforeend', subRow(BLANK_SUB, duo, $('#ep-billing', m).value === 'hourly')));
+      $('#ep-billing', m).addEventListener('change', e => {
+        const hourly = e.target.value === 'hourly';
+        if (duo) $$('.price-label', m).forEach(x => { x.textContent = priceLabel(duo, hourly); });
+        $$('.solo-price-field', m).forEach(x => { x.hidden = hourly; });
+        $('#ep-hourly-help', m).hidden = !(hourly && hourlyHelp);
+      });
       $('#ep-addaddon', m).addEventListener('click', () => $('#ep-addons', m).insertAdjacentHTML('beforeend', addonRow({ name: '', price: 100 })));
       $('#ep-save', m).addEventListener('click', async () => {
         const read = sel => $$(sel, m).map(r => ({ id: r.dataset.id, ...Object.fromEntries($$('[data-f]', r).map(i => [i.dataset.f, i.type === 'checkbox' ? i.checked : i.value.trim()])) }));
@@ -61,6 +75,16 @@ UI.actions['edit-plan'] = b => {
         const subs = read('[data-row="sub"]').filter(s => s.name);
         const addons = read('[data-row="addon"]').filter(a => a.name);
         if (!name || !subs.length) { $('#ep-err', m).textContent = '請填方案名稱，並至少一個子方案'; return; }
+        const soloValue = s => { const v = Number(s.priceSolo); return Number.isInteger(v) && v > 0 ? v : null; };
+        const noSolo = duo && billing !== 'hourly' && subs.find(s => s.allowSolo && soloValue(s) == null);
+        if (noSolo) { $('#ep-err', m).textContent = `「${noSolo.name}」勾了可單護，請填單護價（大於 0 的整數）`; return; }
+        /* 預設雙護的店只改雙護價與單護欄位；雙護總價原本就跟價格相同（或新子方案）才一起跟著改，之後切回原本模式才不會對不上 */
+        const priceFields = s => {
+          const price = toMoney(s.price);
+          if (!duo) return { price, price_duo: s.priceDuo === '' ? null : toMoney(s.priceDuo), allow_duo: s.allowDuo };
+          const old = p.subs.find(x => x.id && x.id === s.id);
+          return { price, allow_solo: s.allowSolo, price_solo: soloValue(s), ...(!old ? { price_duo: price, allow_duo: true } : old.priceDuo === old.price ? { price_duo: price } : {}) };
+        };
         const data = { club_id: clubId(), name, icon: $('#ep-icon', m).value, intro: $('#ep-intro', m).value.trim(), tags: splitList($('#ep-tags', m).value), billing, active: $('#ep-on', m).checked };
         const ok = await act(async () => {
           let id = p.id;
@@ -79,7 +103,7 @@ UI.actions['edit-plan'] = b => {
             }
             if (gone.length) await q(sb.from(tableName).delete().in('id', gone));
           };
-          await sync('sub_plans', p.subs, subs, s => ({ name: s.name, price: toMoney(s.price), price_duo: s.priceDuo === '' ? null : toMoney(s.priceDuo), allow_duo: s.allowDuo, description: s.desc,
+          await sync('sub_plans', p.subs, subs, s => ({ name: s.name, ...priceFields(s), description: s.desc,
             unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_kind: s.limitKind, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
           await sync('addons', p.addons, addons, a => ({ name: a.name, price: toMoney(a.price) }));
         }, '方案已儲存', $('#ep-err', m));
@@ -262,7 +286,7 @@ const FEATURES = [
   ['overdue', '逾時警示與鎖定', '關閉：不警示、不鎖接單、沒有相關按鈕。重新開啟時，超過時間仍沒回報的單會立刻列入逾時。'],
   ['designate', '顧客指定打手', '關閉：顧客預約時不能挑人（不收指定費，計時單用子方案基本時薪），由客服安排；客服代客下單仍可指定。'],
   ['self_cancel', '顧客自行取消', '關閉：顧客不能在網站取消訂單，只能請客服或老闆取消。'],
-  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單）；已成立的雙人單照常完成。']
+  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。']
 ];
 const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 PANELS.settings = el => {
@@ -283,7 +307,8 @@ PANELS.settings = el => {
     <div class="form-grid" id="st-features">
     <label class="f">客人匯款回報<select id="st-report">${options([['yes', '開啟（客人可在網站按「我已匯款」）'], ['no', '關閉（客人只把明細傳官方 LINE）']], s.reportOn ? 'yes' : 'no')}</select><span class="small muted">關閉後，訂單、儲值、小費都不再讓客人回報匯款，由會計收到明細後直接確認收款（儲值用代客儲值）。</span></label>
     <label class="f">結單要顧客確認<select id="st-confirm">${options([['no', '關閉（打手回報就結單）'], ['yes', '開啟（顧客確認才結單）']], s.confirmRequired ? 'yes' : 'no')}</select><span class="small muted">關閉：打手回報完成就結單，顧客的評分、小費只是回饋。開啟：回報後要等顧客確認，逾時才自動結單。</span></label>
-    ${FEATURES.map(([k, label, help]) => `<label class="f">${label}<select id="st-f-${k}">${options([['yes', '開啟'], ['no', '關閉']], feat(k) ? 'yes' : 'no')}</select><span class="small muted">${help}</span></label>`).join('')}</div>
+    ${FEATURES.map(([k, label, help]) => `<label class="f">${label}<select id="st-f-${k}">${options([['yes', '開啟'], ['no', '關閉']], feat(k) ? 'yes' : 'no')}</select><span class="small muted">${help}</span></label>`).join('')}
+    <label class="f">預設雙護<select id="st-duodef">${options([['yes', '開啟（預設 2 位，勾「可單護」的項目才能 1 位）'], ['no', '關閉（預設 1 位，開放雙護的項目才能選 2 位）']], s.defaultDuo ? 'yes' : 'no')}</select><span class="small muted">開啟時，子方案的價格是兩位合計的雙護價。切換會改變價格的意思，切換後請檢查方案價錢。</span><span class="small muted" id="st-duodef-off" hidden>「雙人單」關閉時用不到：每張單都是 1 位打手。</span></label></div>
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
     ${Wallet.settingsCard()}`;
@@ -294,6 +319,13 @@ PANELS.settings = el => {
   };
   $('#st-confirm', el).addEventListener('change', autoState);
   autoState();
+  const duoState = () => {
+    const off = $('#st-f-duo', el).value === 'no';
+    $('#st-duodef', el).disabled = off;
+    $('#st-duodef-off', el).hidden = !off;
+  };
+  $('#st-f-duo', el).addEventListener('change', duoState);
+  duoState();
   /* 邊打邊顯示實際會開的連結，讓老闆點開確認 */
   const lineTest = () => {
     const href = buildLineHref($('#st-line', el).value, $('#st-lineurl', el).value.trim(), '測試訊息');
@@ -319,7 +351,7 @@ UI.actions['save-settings'] = () => {
   const name = $('#st-name').value.trim() || Store.settings().name;
   const lineUrl = $('#st-lineurl').value.trim();
   if (lineUrl && !buildLineHref('', lineUrl)) return UI.toast('官方 LINE 連結請填 https://line.me/ 或 https://lin.ee/ 開頭，最多 200 字', 'bad');
-  const settings = { line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes' };
+  const settings = { line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
   FEATURES.forEach(([k]) => { settings['feat_' + k] = $(`#st-f-${k}`).value === 'yes'; });
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
   const old = Store.settings().payments, cid = clubId();

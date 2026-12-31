@@ -22,6 +22,8 @@ async function setup() {
   T.data = await seed(T.env);
   /* 既有情境走「顧客確認」流程；預設（關閉）由 H4 另外測 */
   await sql('update club_settings set customer_confirm_required = true');
+  /* 既有情境照原本的人數規則（預設 1 位）；預設雙護由 D 系列另外打開來測 */
+  await sql('update club_settings set default_duo = false');
   T.browser = await chromium.launch();
 }
 async function teardown() {

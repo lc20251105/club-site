@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～29`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～30`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -22,6 +22,7 @@
 - `27_confirm_switch.sql`：「結單要顧客確認」開關（`club_settings.customer_confirm_required`），規則見「結單要顧客確認」
 - `28_feature_switches.sql`：官方 LINE 連結（`club_settings.line_url`）與功能開關（`club_settings.feat_*`），規則見「功能開關」
 - `29_cancel_refund.sql`：已付款的單顧客不能自行取消（`order_bills.money_received`）、老闆「退款並取消」，規則見「取消與退款」。要在換上新版前端之前跑
+- `30_duo_default.sql`：預設雙護（`club_settings.default_duo`、`sub_plans.allow_solo`／`price_solo`），規則見「預設雙護與單護」。**要和新版前端一起上**
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -61,10 +62,21 @@
 | notifications | 通知（每位收件人一列） | 本人 |
 
 ## 雙人平分與時數
+- 以下「雙護總價」指 `default_duo` 關閉時的 `price_duo`；預設雙護的店看下一節。
 - **雙人金額**：`雙護總價 × 數量` 平分給兩個位置；除不盡時多出的 1 元給位置 1（例：$1,001 → 501＋500），兩個位置加起來一定等於總價。抽成之後各位置照常計算；指定費加在被指定的那個位置。種子菜單的雙護總價＝單人價。計時單不受影響（各打手時薪 × 時數）。
 - **預估時數**：`每單位時數 × 數量`，無條件進位到半小時，最少 0.5。種子值的算法是每 700W 半小時（依保底／上限），#1、#17、#19 沒有可換算的數字，用暫估值 1、2、1（1 把）／3（4 把）小時。
 - **長單**：預估時數超過俱樂部的門檻時，只卡住開始後「門檻」那麼長的時段（撞單、班表、營業時間都只看這一段）；後續場次由客服另外跟顧客約，系統不排。
 - 營業時間、班表、預約開始時間都只能是 :00 或 :30。
+
+## 預設雙護與單護
+- `club_settings.default_duo`（預設 `true`，含套用 30 時既有的兩家與新開的店；只有老闆能改）。實際生效還要 `feat_duo` 開著（`app.duo_default`）。
+- **生效時**：`sub_plans.price`＝雙護價（兩位合計，原本的菜單價原封不動），平分給兩個位置（奇數 1 元給位置 1），指定費加在被指定的位置。`price_duo`／`allow_duo` 不使用（值保留）。下單／試算沒帶 `team_size` 就是 2。
+- **單護**：`allow_solo`（預設 `false`）＋`price_solo`（整數 > 0，另訂的價錢）。沒勾的子方案 `team_size = 1` 一律回「這個項目只開放雙護（2 位打手），不能單護下單」，顧客、客服、老闆相同。一口價勾了卻沒填單護價，資料庫 trigger 擋下。
+- **計時單**：雙護＝兩位打手時薪（未指定用基本時薪）相加 × 數量，不看 `allow_duo`；勾 `allow_solo` 才能 1 位，不需要 `price_solo`。
+- **限時特價**：只換雙護價（特價要低於 `price`）。單護收 `price_solo`，不記特價、不占名額。
+- **不生效時**（`default_duo=false` 或 `feat_duo=false`）：與套用 30 之前完全相同（`price`＝單人價；`feat_duo` 關閉時只能單人，收 `price`）。
+- 例外（原本就有）：客服發懸賞時勾「可單獨接整單」的雙護單，打手可一個人接下整張（`claim_solo`），不受 `allow_solo` 限制。
+- 套用 30 不改任何子方案價錢與訂單。若有一口價子方案的 `price_duo` 和 `price` 不同，套用時會出警告列出來：上線後雙護收 `price`。
 
 ## 儲值期限
 - 老闆在方案上填「有效天數」（1～3650，留空＝無期限）；員工自訂金額儲值也可填。顧客的方案卡會寫「儲值後 N 天內有效」或「無使用期限」。
@@ -126,7 +138,7 @@
 - 一個特價掛在一個子方案上：`price`（低於原價）、`starts_at`／`ends_at`（可跨日）、`quota`（前 N 張單，null＝不限）、`label`（20 字內，預設「限時特價」）、`active`。同一子方案同時只能有一個「啟用中且還沒結束」的特價（已額滿也算，要先停用才能開新的）。計時單不能設（價錢來自打手時薪）。
 - 用不用特價看**下單當下**的伺服器時間，和預約哪一天無關。條件：啟用、`starts_at ≤ now() < ends_at`、已用 < quota、特價仍低於目前原價。不符合就用原價，不會擋下單。
 - 一張單占一個名額（不論數量）。`used`＝用了這個特價且未取消的訂單數，每次現算（沒有計數器）；取消的單自動還名額。`create_order` 先 `for update` 鎖住特價列再算價，同時搶最後一個名額只有一張拿到。已取消的單被員工改回其他狀態時保留原價錢，已用數可能超過 quota。
-- 只換掉子方案的單價；指定費、加購照舊。雙護總價折掉和單人一樣的金額（雙護總價＝單人價時，結果就是特價）。
+- 只換掉子方案的單價；指定費、加購照舊。雙護總價折掉和單人一樣的金額（雙護總價＝單人價時，結果就是特價）。預設雙護的店見「預設雙護與單護」。
 - 訂單把 `flash_sale_id`、`flash_label`、`flash_price`、`flash_list_price` 記在 `order_bills`，金額照舊存在位置與帳單上，之後改特價或原價不影響舊單。
 - `create_order` 的 `p_input.expected_total`（選填）＝畫面上的應付金額；和伺服器算的不同就整筆不成立（「特價已結束或名額已滿，價格已更新，請再確認一次」）。不帶就照伺服器算的收。
 - 員工代客下單一樣套用；員工自己改了應收金額（`due_override`）的單不算用特價、不占名額。

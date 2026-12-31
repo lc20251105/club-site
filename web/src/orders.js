@@ -9,7 +9,13 @@ const Orders = (() => {
   const player = id => (id ? Store.get('players', id) : null);
   const pname = id => (player(id) || {}).name || '（已移除）';
   const split = (total, n) => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
-  const canDuo = (plan, sub) => feat('duo') && !!sub.allowDuo && (plan.billing === 'hourly' || sub.priceDuo != null);
+  /* 預設雙護（本店設定，雙人單功能開著才算）：sub.price 是雙護價（兩位合計），勾了可單護才有 1 位 */
+  const duoDefault = () => feat('duo') && !!Store.settings().defaultDuo;
+  const soloOk = (plan, sub) => !!sub.allowSolo && (plan.billing === 'hourly' || sub.priceSolo != null);
+  /* 這個子方案能選的人數，第一個是預設（和資料庫 app.quote 同一套規則） */
+  const sizes = (plan, sub) => (duoDefault() ? (soloOk(plan, sub) ? [2, 1] : [2])
+    : feat('duo') && sub.allowDuo && (plan.billing === 'hourly' || sub.priceDuo != null) ? [1, 2] : [1]);
+  const canDuo = (plan, sub) => sizes(plan, sub).includes(2);
 
   const openH = () => hm(Store.settings().open);
   const toSlot = t => { const h = hm(t); return h < openH() ? h + 24 : h; };
@@ -70,5 +76,5 @@ const Orders = (() => {
   const openSlots = o => o.slots.filter(s => !s.playerId && !s.invite);
   const isBounty = o => feat('hall') && !!o.bounty && o.status === '待確認';
 
-  return { get, split, canDuo, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
+  return { get, split, canDuo, duoDefault, soloOk, sizes, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
 })();

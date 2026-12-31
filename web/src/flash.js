@@ -7,15 +7,17 @@ const flashState = (f, now = Date.now()) => (!feat('flash') ? 'paused' : !f.acti
 const flashOf = (plan, sub) => (plan.billing === 'hourly' ? null : Store.list('flashSales').find(f => f.subId === sub.id && ['on', 'soon'].includes(flashState(f))) || null);
 const flashOn = (plan, sub) => { const f = flashOf(plan, sub); return f && flashState(f) === 'on' ? f : null; };
 const priceNow = (plan, sub) => { const f = flashOn(plan, sub); return f ? f.price : sub.price; };
-/* 雙護總價折掉和單人一樣的金額（和資料庫 app.quote 同一個算法） */
-const duoNow = (plan, sub) => { const f = flashOn(plan, sub); return f ? Math.min(sub.priceDuo, Math.max(f.price, sub.priceDuo - (sub.price - f.price))) : sub.priceDuo; };
+/* 雙護總價折掉和單人一樣的金額（和資料庫 app.quote 同一個算法）；預設雙護的店，特價本身就是雙護價 */
+const duoNow = (plan, sub) => { if (Orders.duoDefault()) return priceNow(plan, sub); const f = flashOn(plan, sub); return f ? Math.min(sub.priceDuo, Math.max(f.price, sub.priceDuo - (sub.price - f.price))) : sub.priceDuo; };
 const flashTime = iso => { const s = tpeStamp(iso); return `${fmtDate(s)} ${s.slice(11, 16)}`; };
 const flashTag = label => `<span class="tag flash">${esc(label)}</span>`;
 const flashInfo = f => (flashState(f) === 'on'
   ? `${f.remaining != null ? `<b class="flash-left">剩 ${esc(f.remaining)} 單</b>・` : ''}<span class="flash-end">到 ${esc(flashTime(f.endsAt))} 截止</span>`
   : `<span class="flash-end">${esc(flashTime(f.startsAt))} 開始特價</span>`);
+/* 預設雙護又開放單護的子方案：講清楚特價不含單護 */
+const flashDuoOnly = (plan, sub) => (Orders.duoDefault() && Orders.soloOk(plan, sub) ? '<span class="small flash-duo-only">（特價僅限雙護）</span>' : '');
 /* 子方案列裡的一行 */
-const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}</span></span>` : ''; };
+const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
 const priceHTML = (plan, sub) => (flashOn(plan, sub) ? `<s class="was">${money(sub.price)}</s> <span class="now">${money(priceNow(plan, sub))}</span>` : money(sub.price));
 /* 方案卡片：挑一個最該讓顧客看到的（進行中裡最便宜的，沒有就最早開始的） */
 const flashCard = plan => {
@@ -23,7 +25,7 @@ const flashCard = plan => {
   if (!all.length) return '';
   const on = all.filter(x => flashState(x.f) === 'on').sort((a, b) => a.f.price - b.f.price);
   const { sub, f } = on[0] || all.sort((a, b) => Date.parse(a.f.startsAt) - Date.parse(b.f.startsAt))[0];
-  return `<div class="flash-box"><div>${flashTag(f.label)} <span class="small">${esc(sub.name)}</span></div>${on[0] ? `<div class="flash-price">${priceHTML(plan, sub)}<span class="small muted">／${esc(sub.unit)}</span></div>` : ''}<div class="small">${flashInfo(f)}</div></div>`;
+  return `<div class="flash-box"><div>${flashTag(f.label)} <span class="small">${esc(sub.name)}</span></div>${on[0] ? `<div class="flash-price">${priceHTML(plan, sub)}<span class="small muted">／${esc(sub.unit)}</span></div>` : ''}<div class="small">${flashInfo(f)}${flashDuoOnly(plan, sub)}</div></div>`;
 };
 
 /* 訂單上記的特價（單價；雙護是兩位合計） */
@@ -37,7 +39,7 @@ const findSub = subId => { for (const p of Store.list('plans')) { const s = p.su
 /* 方案管理卡片裡的子方案清單 */
 const flashSubRows = p => `<div class="fs-subs">${p.subs.map(s => {
   const f = Store.list('flashSales').find(x => x.subId === s.id && flashOpen(x));
-  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
+  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
 }).join('')}${p.billing === 'hourly' ? '<p class="small muted" style="margin:4px 0 0">計時單的價錢依打手時薪計算，不支援限時特價。</p>' : ''}</div>`;
 const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `／${f.quota} 單，剩 ${f.remaining}`}`;
 function flashList() {
@@ -67,7 +69,7 @@ UI.actions['flash-edit'] = b => {
   const f = old || { price: '', startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), quota: null, label: '限時特價', active: true };
   UI.modal({
     title: `限時特價：${plan.name}・${sub.name}`,
-    body: `<p class="small muted" style="margin-top:0">原價 <b>${money(sub.price)}</b>／${esc(sub.unit)}。下單時間落在期間內、而且名額還有，就用特價；其他時候自動用原價。一張訂單算一個名額（不論數量），取消的單會把名額還回來。指定費與加購照原價。${sub.allowDuo && sub.priceDuo != null && sub.priceDuo !== sub.price ? '雙護總價會折掉和單人一樣的金額。' : ''}</p>
+    body: `<p class="small muted" style="margin-top:0">${Orders.duoDefault() ? '雙護原價' : '原價'} <b>${money(sub.price)}</b>／${esc(sub.unit)}。${Orders.duoDefault() ? '特價只換雙護價，單護一律收單護價。' : ''}下單時間落在期間內、而且名額還有，就用特價；其他時候自動用原價。一張訂單算一個名額（不論數量），取消的單會把名額還回來。指定費與加購照原價。${sub.allowDuo && sub.priceDuo != null && sub.priceDuo !== sub.price ? '雙護總價會折掉和單人一樣的金額。' : ''}</p>
       ${old ? `<p id="fs-usage">${flashBadge(old)} 已用 ${esc(flashUsage(old))}</p>` : ''}
       <div class="form-grid"><label class="f">特價 *<input id="fs-price" type="number" min="1" step="1" value="${esc(f.price)}"></label>
       <label class="f">限量單數（空白＝不限）<input id="fs-quota" type="number" min="1" step="1" value="${f.quota == null ? '' : esc(f.quota)}"></label>

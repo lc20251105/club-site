@@ -43,6 +43,13 @@ const payBadge = o => (APP === 'site' && !reportOn() && o.payStatus === '已收�
 /* 訂單的付款方式：儲值付款的單附上本金／贈送金拆分 */
 const payText = o => (o.wallet ? `儲值（本金 ${o.walletPrincipal}／贈 ${o.walletBonus}）` : methodName(o.payMethod));
 const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => priceNow(p, s))) : 0);
+/* 預設雙護：單護最低價（沒有任何子方案開放單護就是 null）。計時單看基本時薪 */
+const minSolo = p => { const v = p.subs.filter(s => Orders.soloOk(p, s)).map(s => (p.billing === 'hourly' ? s.price : s.priceSolo)); return v.length ? Math.min(...v) : null; };
+const planFrom = p => {
+  if (!Orders.duoDefault()) return `<span class="price">${money(minPrice(p))}<span class="small muted"> 起</span></span>`;
+  const solo = minSolo(p), hourly = p.billing === 'hourly';
+  return `<span><span class="price"><span class="small">雙護${hourly ? '每位' : ''} </span>${money(minPrice(p))}<span class="small muted">${hourly ? '／時' : ''} 起</span></span>${solo == null ? '' : `<br><span class="small muted solo-from">單護 ${money(solo)}${hourly ? '／時' : ''} 起</span>`}</span>`;
+};
 const stars = n => `<span class="star" aria-label="${esc(n)} 顆星">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
 const onToday = p => !!p.shifts[nowTpe().getDay()];
 const startText = o => `${fmtDate(o.date)} ${o.start}${Orders.toSlot(o.start) >= 24 ? '（凌晨）' : ''}`;
@@ -50,7 +57,7 @@ const startText = o => `${fmtDate(o.date)} ${o.start}${Orders.toSlot(o.start) >=
 const planCard = (p, i) => `<article class="card stripe lift plan-card" style="--stripe:${['#7ba68a', '#e2a93f', '#d98a74'][i % 3]}" data-act="plan" data-id="${esc(p.id)}" role="button" tabindex="0">
   ${safeImage(p.image) ? `<img class="plan-img" src="${p.image}" alt="">` : ''}<div class="row between">${safeImage(p.image) ? '' : `<span class="emo">${icon(p.icon)}</span>`}<span class="tags">${p.tags.map((t, k) => `<span class="tag${k ? '' : ' cream'}">${esc(t)}</span>`).join('')}</span></div>
   <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.intro)}</p>${flashCard(p)}
-  <div class="foot"><span class="price">${money(minPrice(p))}<span class="small muted"> 起</span></span><span class="btn sm ghost">看內容</span></div></article>`;
+  <div class="foot">${planFrom(p)}<span class="btn sm ghost">看內容</span></div></article>`;
 
 const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">
   <div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><h3>${esc(p.name)}</h3>

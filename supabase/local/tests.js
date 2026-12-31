@@ -78,7 +78,7 @@ async function setupClub(C, slug, name) {
   await su("insert into memberships (club_id, user_id, roles) values ($1, $2, '{customer,owner}')", [C.id, C.owner]);  // 第一位老闆：手動 SQL
   await rpc(C.owner, 'join_club', slug, '老闆', null, null);
   // 既有測試走「顧客確認」流程；關閉（預設）的行為由 27 系列另外測
-  await su('update club_settings set customer_confirm_required = true where club_id = $1', [C.id]);
+  await su('update club_settings set customer_confirm_required = true, default_duo = false where club_id = $1', [C.id]);   // 預設雙護由 30 系列另外測
   await as(C.owner, 'update club_private set commission_pct = 18 where club_id = $1', [C.id]);
   C.method = (await as(C.owner, "insert into payment_methods (club_id, name, account) values ($1, '銀行轉帳', '示範帳號') returning id", [C.id]))[0].id;
   const plan = async (n, billing) => (await as(C.owner, 'insert into plans (club_id, name, billing) values ($1,$2,$3) returning id', [C.id, n, billing]))[0].id;
@@ -1734,7 +1734,7 @@ test('16 雙人平分：兩位各一半、奇數的 1 元給位置 1、指定費
   C.owner = await user();
   await su("insert into memberships (club_id, user_id, roles) values ($1, $2, '{customer,owner}')", [C.id, C.owner]);
   await rpc(C.owner, 'join_club', 'lc', 'LC老闆', null, null);
-  await su('update club_settings set customer_confirm_required = true where club_id = $1', [C.id]);
+  await su('update club_settings set customer_confirm_required = true, default_duo = false where club_id = $1', [C.id]);
   C.method = (await as(C.owner, "insert into payment_methods (club_id, name, account) values ($1, '轉帳', 'x') returning id", [C.id]))[0].id;
   await player(C, 'p1', '阿一', 400, 150, 20);
   await player(C, 'p2', '阿二', 400, 100, 10);
@@ -2919,6 +2919,150 @@ test('29d 已結單退款並取消：分潤從薪資移除、已發薪會提醒�
   const after = await payrollOf(C, C.p1);
   assert.deepEqual([after.share, after.order_count, after.total, after.paid, after.remain], [0, 0, 0, before.share, -before.share]);
   assert.equal(await used(), 0, '特價名額退回');
+});
+
+/* ---------- 30 預設雙護 ---------- */
+const SOLO_MSG = /只開放雙護/;
+const setDef = (C, on) => as(C.owner, 'update club_settings set default_duo = $2 where club_id = $1', [C.id, on]);
+const allowSolo = (C, key, price, on = true) => as(C.owner, 'update sub_plans set allow_solo = $2, price_solo = $3 where id = $1', [C[key], on, price]);
+const q30 = (C, o = {}) => rpc(null, 'quote_order', C.id, { plan_id: C[o.plan || 'planB'], sub_plan_id: C[o.sub || (o.plan === 'planC' ? 'subC' : 'subB')], qty: o.qty || 1,
+  ...(o.team ? { team_size: o.team } : {}), player_ids: (o.players || []).map(k => (k ? C[k] : null)) });
+async function duoClub(slug) {
+  const C = await newClub(slug);
+  await setDef(C, true);
+  return C;
+}
+/* 不帶 team_size 下單 */
+const bare = async (C, o = {}) => { const i = input(C, { ...o, date: await freshDay() }); delete i.team_size; await relaxQuota(); return rpc(o.by || C.c1, 'create_order', C.id, i); };
+
+test('30a 升級既有資料：菜單價原封不動成為雙護價、單護未開放也沒有價錢、既有訂單一個欄位都沒變', async () => {
+  await su('create database mig30');
+  const c = new Client({ user: 'postgres', database: 'mig30' });
+  await c.connect();
+  try {
+    const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+    await c.query(read('local/00_local_shim.sql').replace(/^create role .*$/gm, ''));
+    const files = fs.readdirSync(path.join(root, 'migrations')).sort();
+    for (const f of files.filter(f => f < '30')) await c.query(read('migrations/' + f));
+    await c.query(read('seeds/clubs.sql'));
+    const uid = (await c.query("insert into auth.users (email) values ('0911999999@phone.invalid') returning id")).rows[0].id;
+    await c.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: uid, role: 'authenticated' })]);
+    await c.query("select join_club('lc', '舊客', null, null)");
+    const lc = (await c.query("select id from clubs where slug = 'lc'")).rows[0].id;
+    const method = (await c.query("insert into payment_methods (club_id, name) values ($1, '轉帳') returning id", [lc])).rows[0].id;
+    const it = (await c.query("select id, plan_id from sub_plans where id = md5('lc:item:05')::uuid")).rows[0];
+    for (const team of [1, 2]) await c.query('select create_order($1, $2)', [lc, { plan_id: it.plan_id, sub_plan_id: it.id, qty: 1, team_size: team, player_ids: [], date: await day(2 + team), start: '18:00', pay_method_id: method }]);
+    const snap = async () => {
+      const out = {};
+      for (const [t, order] of [['orders', 'id'], ['order_bills', 'order_id'], ['order_slots', 'order_id, idx'], ['order_finance', 'order_id'], ['slot_finance', 'order_id, idx']]) out[t] = (await c.query(`select * from ${t} order by ${order}`)).rows;
+      out.subs = (await c.query('select id, price, price_duo, allow_duo from sub_plans order by id')).rows;
+      return out;
+    };
+    const before = await snap();
+    assert.equal(before.orders.length, 2);
+    for (const f of files.filter(f => f >= '30')) await c.query(read('migrations/' + f));
+    assert.deepEqual(await snap(), before);
+    assert.deepEqual((await c.query('select distinct allow_solo, price_solo from sub_plans')).rows, [{ allow_solo: false, price_solo: null }]);
+    assert.deepEqual((await c.query('select distinct default_duo from club_settings')).rows, [{ default_duo: true }]);
+    const quote = async team => (await c.query('select quote_order($1, $2) q', [lc, { plan_id: it.plan_id, sub_plan_id: it.id, ...(team ? { team_size: team } : {}) }])).rows[0].q;
+    const q = await quote();
+    assert.deepEqual([q.team_size, q.amounts, q.due], [2, [300, 300], 600], '原菜單價 $600 就是雙護價');
+    await assert.rejects(quote(1), SOLO_MSG);
+  } finally { await c.end(); }
+});
+
+test('30b 預設雙護：沒勾可單護的下不了單護（顧客、客服、老闆都一樣）；勾了照單護價；雙護分法不變', async () => {
+  const C = await duoClub('duo-b'), count = async () => (await one('select count(*)::int n from orders where club_id = $1', [C.id])).n;
+  const cust = await cid(C, C.c1);
+  /* subB：price 600 是雙護價；原本的 price_duo 1080 不再使用 */
+  for (const sub of ['subB', 'subSolo']) {
+    await rejects(order(C, { sub, team: 1 }), SOLO_MSG, sub + ' 顧客');
+    for (const by of [C.cs, C.owner]) await rejects(order(C, { sub, team: 1, by, extra: { customer_id: cust } }), SOLO_MSG, sub + ' 員工');
+    await rejects(q30(C, { sub, team: 1 }), SOLO_MSG, sub + ' 試算');
+  }
+  assert.equal(await count(), 0);
+  const a = await bare(C, { players: ['p1'] });
+  assert.deepEqual([(await O(a.id)).team_size, (await slots(a.id)).map(s => [s.amount, s.designate_fee]), a.due], [2, [[450, 150], [300, 0]], 750], '指定費照舊');
+  const odd = await newSub(C, '奇數', { price: 1001 });
+  C.odd = odd;
+  assert.deepEqual((await q30(C, { sub: 'odd' })).amounts, [501, 500]);
+  assert.equal((await q30(C, { qty: 2 })).due, 1200);
+
+  await rejects(as(C.owner, 'update sub_plans set allow_solo = true where id = $1', [C.subB]), /請填單護價/);
+  await rejects(as(C.owner, 'update sub_plans set price_solo = 0 where id = $1', [C.subB]), /price_solo/);
+  for (const uid of [C.cs, C.acct, C.c1, C.p1u]) await as(uid, 'update sub_plans set allow_solo = true, price_solo = 1 where id = $1', [C.subB]).catch(() => {});
+  assert.equal((await one('select allow_solo a from sub_plans where id = $1', [C.subB])).a, false, '只有老闆能改');
+  await allowSolo(C, 'subB', 420);
+  const solo = await order(C, { team: 1, players: ['p1'], addons: [C.addon], extra: { expected_total: 420 + 150 + 50 } });
+  assert.deepEqual([(await O(solo.id)).team_size, (await slots(solo.id)).map(s => s.amount), solo.due], [1, [570], 620]);
+  assert.equal((await order(C, { team: 1, by: C.cs, extra: { customer_id: cust } })).due, 420);
+  assert.equal((await q30(C, { team: 1, qty: 3 })).due, 1260);
+  assert.equal((await q30(C)).due, 600, '沒帶人數仍是雙護');
+  assert.equal((await bare(C)).due, 600);
+  /* 儲值付款、搶單大廳兩個空位照常 */
+  const u = await member(C, 'customer', '儲值客');
+  await topup(C, u, 1000, 0);
+  const w = await order(C, { team: 2, by: u, extra: { pay_with_wallet: true } });
+  assert.equal((await O(w.id)).received, 600);
+  const hall = await order(C, { team: 2 });
+  await rpc(C.owner, 'post_to_hall', hall.id, 0, '', false);
+  assert.deepEqual((await slots(hall.id)).map(s => s.amount), [300, 300]);
+  await allowSolo(C, 'subB', 420, false);
+  await rejects(order(C, { team: 1 }), SOLO_MSG, '取消勾選後又擋下');
+  assert.equal((await O(solo.id)).due, 620, '舊單不變');
+});
+
+test('30c 計時單：預設兩位＝兩人時薪相加 × 時數；勾了可單護才能一位，不需要單護價', async () => {
+  const C = await duoClub('duo-c');
+  await as(C.owner, 'update sub_plans set allow_duo = false where id = $1', [C.subC]);   // 原本沒開雙護的計時單也一樣預設兩位
+  const q = await q30(C, { plan: 'planC', qty: 2, players: ['p1'] });
+  assert.deepEqual([q.team_size, q.amounts, q.due], [2, [900, 600], 1500]);
+  assert.deepEqual((await q30(C, { plan: 'planC', qty: 2, players: ['p1', 'p9'] })).amounts, [900, 960]);
+  await rejects(order(C, { plan: 'planC', team: 1 }), SOLO_MSG);
+  await allowSolo(C, 'subC', null);
+  assert.equal((await order(C, { plan: 'planC', team: 1, players: ['p1'], qty: 2 })).due, 900);
+  assert.equal((await order(C, { plan: 'planC', team: 2 })).due, 600);
+});
+
+test('30d default_duo 關閉＝原本行為；雙人單功能關閉時一律單人且不看 default_duo；別家不受影響', async () => {
+  const C = await duoClub('duo-d'), D = await duoClub('duo-d-other');
+  await allowSolo(C, 'subB', 420);
+  await setDef(C, false);
+  const legacy = async () => {
+    const one_ = await q30(C), two = await q30(C, { team: 2 }), no = await q30(C, { sub: 'subSolo', team: 2 });
+    return [one_.team_size, one_.due, two.team_size, two.amounts, no.team_size, no.due];
+  };
+  assert.deepEqual(await legacy(), [1, 600, 2, [540, 540], 1, 199], '預設單人、雙護收雙護總價、不開放雙人的照舊');
+  assert.equal((await bare(C)).due, 600);
+  assert.equal((await order(D, { team: 2 })).due, 600);
+  await rejects(order(D, { team: 1 }), SOLO_MSG, '別家仍是預設雙護');
+  await setDef(C, true);
+  await setF(C, 'duo', false);
+  for (const o of [await q30(C), await q30(C, { team: 1 })]) assert.deepEqual([o.team_size, o.due], [1, 600]);
+  assert.equal((await bare(C)).due, 600);
+  assert.equal((await order(C, { team: 1 })).due, 600);
+  await rejects(order(C, { team: 2 }), /本店目前不開放雙人單/);
+  await setF(C, 'duo', true);
+  await rejects(order(C, { sub: 'subSolo', team: 1 }), SOLO_MSG);
+  assert.equal((await q30(D)).team_size, 2);
+  /* 只有該店老闆能改 */
+  for (const uid of [C.cs, C.acct, C.c1, D.owner]) await as(uid, 'update club_settings set default_duo = false where club_id = $1', [C.id]).catch(() => {});
+  assert.equal((await one('select default_duo v from club_settings where club_id = $1', [C.id])).v, true);
+});
+
+test('30e 限時特價：只換雙護價；單護收單護價、不占名額', async () => {
+  const C = await duoClub('duo-e');
+  await allowSolo(C, 'subB', 420);
+  await rejects(saveFlash(C, 'subB', { price: 600 }), /要比原價/);
+  const id = await saveFlash(C, 'subB', { price: 500, quota: 1 });
+  const solo = await order(C, { team: 1, extra: { expected_total: 420 } });
+  assert.deepEqual([solo.due, (await bill(solo.id)).flash_sale_id], [420, null]);
+  assert.equal((await q30(C, { team: 1 })).flash, null);
+  const q = await q30(C);
+  assert.deepEqual([q.due, q.amounts, q.flash.unit_price, q.flash.list_unit_price], [500, [250, 250], 500, 600]);
+  const duo = await order(C, { team: 2, extra: { expected_total: 500 } });
+  assert.deepEqual([duo.due, (await bill(duo.id)).flash_sale_id], [500, id]);
+  assert.equal((await q30(C)).due, 600, '名額用完回雙護原價');
 });
 
 (async () => {

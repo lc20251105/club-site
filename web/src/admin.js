@@ -225,10 +225,12 @@ UI.actions['new-order'] = () => {
   const plans = activePlans();
   if (!plans.length) return UI.toast('請先上架至少一個方案', 'bad');
   const subs = [];
-  plans.forEach(p => p.subs.forEach((s, i) => subs.push([`${p.id}|${i}`, `${p.name}・${s.name} ${money(priceNow(p, s))}${flashOn(p, s) ? '（特價中）' : ''}`])));
+  plans.forEach(p => p.subs.forEach((s, i) => subs.push([`${p.id}|${i}`, `${p.name}・${s.name} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(priceNow(p, s))}${flashOn(p, s) ? '（特價中）' : ''}`])));
   const methods = Store.settings().payments.filter(m => m.on);
   const people = `<option value="" selected>未指派</option>${activePlayers().map(p => `<option value="${esc(p.id)}"${Overdue.optionAttr(p.id)}>${esc(p.name + Overdue.optionText(p.id))}</option>`).join('')}`;
   const today = ymd(nowTpe());
+  const duoDef = Orders.duoDefault();
+  const teamOptions = duoDef ? options([['2', '雙護（2 位，預設）'], ['1', '單護（1 位）']], '2') : options([['1', '1 位'], ['2', '2 位（雙護）']], '1');
   UI.modal({
     title: '手動新增訂單', wide: true,
     body: `<div class="form-grid">
@@ -237,7 +239,7 @@ UI.actions['new-order'] = () => {
       <label class="f">新顧客手機<input id="no-phone" type="tel" maxlength="16" placeholder="09xx-xxx-xxx"></label>
       <label class="f">方案<select id="no-sub">${options(subs, subs[0][0])}</select></label>
       <label class="f">數量<input type="number" id="no-qty" min="1" max="12" value="1"></label>
-      <label class="f">人數<select id="no-team">${options([['1', '1 位'], ['2', '2 位（雙護）']], '1')}</select></label>
+      <label class="f">人數<select id="no-team">${teamOptions}</select></label>
       <label class="f">打手（位置 1）<select id="no-player-0">${people}</select></label>
       <label class="f" id="no-p1">打手（位置 2）<select id="no-player-1">${people}</select></label>
       ${[0, 1].map(k => `<label class="check" id="no-dg-wrap-${k}"><input type="checkbox" id="no-dg-${k}"><span>位置 ${k + 1}：顧客指定（收指定費）<span class="small muted" id="no-fee-${k}"></span></span></label>`).join('')}
@@ -253,13 +255,14 @@ UI.actions['new-order'] = () => {
       const form = () => {
         const [pid, i] = $('#no-sub', m).value.split('|');
         const plan = Store.get('plans', pid), sub = plan.subs[+i];
-        const team = $('#no-team', m).value === '2' && Orders.canDuo(plan, sub) ? 2 : 1;
+        const sizes = Orders.sizes(plan, sub), picked = +$('#no-team', m).value;
+        const team = sizes.includes(picked) ? picked : sizes[0];
         const ids = [0, 1].slice(0, team).map(k => $(`#no-player-${k}`, m).value);
         return { plan, sub, team, qty: Math.max(1, Math.round(+$('#no-qty', m).value || 1)), ids, designate: ids.map((id, k) => !!id && $(`#no-dg-${k}`, m).checked) };
       };
       const price = async () => {
         const f = form(), hourly = f.plan.billing === 'hourly', mine = ++seq, cid = $('#no-cust', m).value;
-        $('#no-team', m).disabled = !Orders.canDuo(f.plan, f.sub);
+        $('#no-team', m).disabled = Orders.sizes(f.plan, f.sub).length < 2;
         $('#no-team', m).value = String(f.team);
         $('#no-p1', m).hidden = f.team === 1;
         [0, 1].forEach(k => { $(`#no-dg-wrap-${k}`, m).hidden = hourly || f.sub.freeDesignate || k >= f.team; $(`#no-dg-${k}`, m).disabled = !f.ids[k]; });
@@ -274,6 +277,7 @@ UI.actions['new-order'] = () => {
           $('#no-limit', m).textContent = cid && quote.limit && !quote.limit.available ? quote.limit.reason : '';
         } catch (e) { if (mine === seq) $('#no-err', m).textContent = errText(e); }
       };
+      if (duoDef) $('#no-sub', m).addEventListener('change', () => { $('#no-team', m).value = '2'; });   // 換項目回到預設雙護
       ['#no-cust', '#no-sub', '#no-team', '#no-player-0', '#no-player-1', '#no-dg-0', '#no-dg-1'].forEach(x => $(x, m).addEventListener('change', price));
       $('#no-qty', m).addEventListener('change', price);
       price();

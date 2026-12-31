@@ -1992,7 +1992,7 @@ test('S1 功能開關：老闆關掉小費、儲值、搶單大廳→畫面收�
   };
   try {
     await tab(boss, 'settings');
-    eq(await boss.$$eval('#st-features select', s => s.length), 12, '功能開關區塊列出全部');
+    eq(await boss.$$eval('#st-features select', s => s.length), 13, '功能開關區塊列出全部');   // 12 個舊開關＋預設雙護
     await look(true);
     await set('no');
     const s = await lcSettings();
@@ -2112,6 +2112,108 @@ test('R1 已付款不能自行取消（顧客只看到說明與官方 LINE）→
   assert(text.includes('已取消') && text.includes('已退款'), '顧客看到的狀態：' + text);
   eq(await c.$(card(c, o.id, '.paid-note')), null, '取消後不再顯示說明');
   return `${no} 老闆退款並取消`;
+});
+
+/* ---------- D. 預設雙護 ---------- */
+test('D1 預設雙護：老闆勾可單護並定單護價→卡片兩個價錢、顧客可選單護；沒勾的項目沒得選、直接開兩個位置；代客下單同一套', async () => {
+  const lc = club('lc'), money = n => `$${n.toLocaleString('en-US')}`;
+  const pl = await plan('lc', '絕密護航單');
+  const subs = await sql('select id, price, price_duo, allow_duo from sub_plans where plan_id = $1 order by sort limit 2', [pl.id]);
+  const [a, b] = subs, solo = a.price - 130;
+  await sql('update flash_sales set active = false where club_id = $1', [lc]);
+  try {
+    const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+    await tab(boss, 'settings');
+    eq(await boss.inputValue('#st-duodef'), 'no', '目前是原本模式');
+    await boss.selectOption('#st-f-duo', 'no');
+    eq(await boss.isDisabled('#st-duodef'), true, '雙人單關閉時不能設');
+    assert(await boss.isVisible('#st-duodef-off'), '要說明用不到');
+    await boss.selectOption('#st-f-duo', 'yes');
+    await boss.selectOption('#st-duodef', 'yes');
+    await boss.click('[data-act="save-settings"]');
+    await idle(boss);
+    eq((await one('select default_duo v from club_settings where club_id = $1', [lc])).v, true, '設定沒存');
+    await reload(boss);
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
+    const row = boss.locator(`[data-row="sub"][data-id="${a.id}"]`);
+    const text = await row.textContent();
+    assert(text.includes('雙護價（預設）') && text.includes('單護價') && text.includes('可單護'), '編輯欄位標籤：' + text);
+    eq(await row.locator('[data-f="priceDuo"]').count(), 0, '原本的雙護總價欄位收起');
+    await boss.selectOption('#ep-billing', 'hourly');
+    eq(await row.locator('[data-f="priceSolo"]').isVisible(), false, '計時單不填單護價');
+    assert(await boss.isVisible('#ep-hourly-help'), '計時單說明');
+    await boss.selectOption('#ep-billing', 'flat');
+    await row.locator('[data-f="allowSolo"]').check();
+    await boss.click('#ep-save');
+    assert((await boss.textContent('#ep-err')).includes('請填單護價'), '沒填單護價要擋');
+    await row.locator('[data-f="priceSolo"]').fill(String(solo));
+    await shot(boss, 'duo-editor-mobile');
+    await boss.click('#ep-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    const saved = await one('select price, price_duo, allow_duo, allow_solo, price_solo from sub_plans where id = $1', [a.id]);
+    eq([saved.price, saved.allow_solo, saved.price_solo].join(), [a.price, true, solo].join(), '子方案');
+    eq([saved.price_duo, saved.allow_duo].join(), [a.price_duo, a.allow_duo].join(), '原本欄位不動');
+
+    const me = await newCustomer('單護客');
+    const c = await open({ user: me, view: 'mobile' });
+    await go(c, 'plans');
+    const cardText = await c.textContent(`[data-act="plan"][data-id="${pl.id}"]`);
+    assert(cardText.includes('雙護') && cardText.includes(`單護 ${money(solo)}`), '卡片兩個價錢：' + cardText);
+    await noOverflow(c, '預設雙護 方案卡');
+    await shot(c, 'duo-plans-mobile');
+    await c.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    assert((await c.textContent('.modal [data-sub="0"]')).includes(`單護 ${money(solo)}`), '子方案列寫單護價');
+    eq((await c.textContent('.modal [data-sub="1"]')).includes('單護 $'), false, '沒開放的不寫單護價');
+    await c.waitForFunction(v => document.querySelector('#pm-total').textContent === v, money(a.price));
+    await c.click('.modal [data-book]');
+    await c.waitForSelector('[data-act="bteam"]');
+    eq(await c.getAttribute('[data-act="bteam"][data-n="2"]', 'aria-checked'), 'true', '預設雙護');
+    assert((await c.textContent('[data-act="bteam"][data-n="2"]')).includes(`雙護 ${money(a.price)}（預設）`), '雙護選項');
+    assert((await c.textContent('[data-act="bteam"][data-n="1"]')).includes(`單護 ${money(solo)}`), '單護選項');
+    await c.click('[data-act="bteam"][data-n="1"]');
+    await c.waitForFunction(v => document.querySelector('#due').textContent === v, money(solo));
+    await noOverflow(c, '預設雙護 選人數');
+    await shot(c, 'duo-choose-mobile');
+    const finishBooking = async (day, due) => {
+      await c.click('#bnext');
+      await c.locator('[data-act="bdate"]').nth(day).click();
+      await c.locator('.slot.ok').first().click();
+      await c.click('#bnext');
+      await c.waitForFunction(v => document.querySelector('#due').textContent === v, money(due));
+      await c.click('#bsubmit');
+      await c.waitForSelector('#done-id', { timeout: 15000 });
+      return orderByNo('lc', (await c.textContent('#done-id')).trim());
+    };
+    const single = await finishBooking(3, solo);
+    eq([single.team_size, single.due, (await slotsOf(single.id)).length].join(), [1, solo, 1].join(), '單護單');
+
+    await go(c, 'plans');
+    await c.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    await c.click('.modal [data-sub="1"]');
+    await c.click('.modal [data-book]');
+    await c.waitForSelector('#bk-duo-only');
+    eq(await c.$('[data-act="bteam"]'), null, '沒開放單護就沒得選');
+    eq(await c.locator('[data-act="bpos"]').count(), 2, '兩個位置');
+    const two = await finishBooking(4, b.price);
+    eq([two.team_size, two.due, (await slotsOf(two.id)).length].join(), [2, b.price, 2].join(), '雙護單');
+
+    await reload(boss);
+    await tab(boss, 'orders');
+    await boss.click('[data-act="new-order"]');
+    await boss.waitForSelector('#no-team');
+    const ids = (await sql('select id from sub_plans where plan_id = $1 order by sort', [pl.id])).map(x => x.id);
+    await boss.selectOption('#no-sub', `${pl.id}|${ids.indexOf(b.id)}`);
+    eq([await boss.inputValue('#no-team'), await boss.isDisabled('#no-team')].join(), '2,true', '沒開放單護：固定雙護');
+    await boss.selectOption('#no-sub', `${pl.id}|${ids.indexOf(a.id)}`);
+    eq([await boss.inputValue('#no-team'), await boss.isDisabled('#no-team')].join(), '2,false', '開放單護：預設仍是雙護');
+    await boss.selectOption('#no-team', '1');
+    await boss.waitForFunction(v => document.querySelector('#no-due').value === v, String(solo));
+    return `單護 ${single.order_no} ${money(solo)}、雙護 ${two.order_no} ${money(b.price)}`;
+  } finally {
+    await sql('update club_settings set default_duo = false, feat_duo = true where club_id = $1', [lc]);
+    await sql('update sub_plans set allow_solo = false, price_solo = null where club_id = $1', [lc]);
+  }
 });
 
 module.exports = tests;
