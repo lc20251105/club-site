@@ -102,6 +102,12 @@ function serve(db) {
   const refresh = new Map();   // refresh_token -> user id
   const files = new Map();     // bucket/path -> { type, data }
   const LIMIT = 2 * 1024 * 1024, TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+  /* 和正式環境的 bucket 設定一致（80_storage.sql、migrations/33） */
+  const BUCKETS = {
+    'public-images': { public: true, fn: 'can_write_public_image', limit: LIMIT, types: TYPES },
+    'public-media': { public: true, fn: 'can_write_public_media', limit: 8 * 1024 * 1024, types: ['audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav'] },
+    'order-shots': { public: false, fn: 'can_access_shot', limit: LIMIT, types: TYPES }
+  };
 
   const userOut = u => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, app_metadata: { provider: 'email' }, user_metadata: {}, created_at: new Date().toISOString() });
   const session = u => {
@@ -176,7 +182,7 @@ function serve(db) {
       return f ? send(res, 200, f.data, { 'content-type': f.type, 'cache-control': 'max-age=3600' }) : stErr(res, 404, 'Object not found');
     };
     if (req.method === 'GET' && parts[0] === 'public') {
-      return parts[1] === 'public-images' ? serveFile(parts.slice(1).join('/')) : stErr(res, 400, 'Bucket not found');
+      return BUCKETS[parts[1]] && BUCKETS[parts[1]].public ? serveFile(parts.slice(1).join('/')) : stErr(res, 400, 'Bucket not found');
     }
     const claims = verify(bearer(req));
     if (parts[0] === 'sign') {
@@ -200,8 +206,8 @@ function serve(db) {
     if (req.method === 'POST' || req.method === 'PUT') {
       const [bucket, ...rest] = parts, name = rest.join('/'), key = `${bucket}/${name}`;
       if (!claims || !claims.sub) return stErr(res, 401, 'Unauthorized');
-      if (!['public-images', 'order-shots'].includes(bucket) || !name || name.includes('..')) return stErr(res, 400, 'Bucket not found');
-      if (!(await allowed(bucket === 'public-images' ? 'can_write_public_image' : 'can_access_shot', claims, name))) return stErr(res, 403, 'new row violates row-level security policy');
+      if (!BUCKETS[bucket] || !name || name.includes('..')) return stErr(res, 400, 'Bucket not found');
+      if (!(await allowed(BUCKETS[bucket].fn, claims, name))) return stErr(res, 403, 'new row violates row-level security policy');
       const raw = await readBody(req);
       let data = raw, type = req.headers['content-type'] || '';
       if (type.startsWith('multipart/form-data')) {
@@ -210,8 +216,8 @@ function serve(db) {
         if (!file) return stErr(res, 400, 'no file');
         data = Buffer.from(await file.arrayBuffer()); type = file.type;
       }
-      if (data.length > LIMIT) return stErr(res, 413, 'The object exceeded the maximum allowed size');
-      if (!TYPES.includes(type)) return stErr(res, 415, 'mime type not supported');
+      if (data.length > BUCKETS[bucket].limit) return stErr(res, 413, 'The object exceeded the maximum allowed size');
+      if (!BUCKETS[bucket].types.includes(type)) return stErr(res, 415, 'mime type not supported');
       if (files.has(key) && (bucket === 'order-shots' || req.headers['x-upsert'] !== 'true')) return stErr(res, 409, 'The resource already exists');
       files.set(key, { type, data });
       return send(res, 200, { Key: key, Id: crypto.randomUUID() });

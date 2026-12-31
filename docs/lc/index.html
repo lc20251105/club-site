@@ -165,6 +165,9 @@ textarea{min-height:84px;resize:vertical}
 .kv.total{border:0;font-size:1.15rem;align-items:center}
 .pick{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:2px solid var(--line);background:var(--card);border-radius:18px;padding:10px 14px;cursor:pointer;font:inherit;color:var(--ink);min-height:60px;min-width:0}
 .pick.on{border-color:var(--green);background:color-mix(in srgb,var(--sky) 40%,var(--card));box-shadow:0 0 0 2px var(--green) inset}
+.pick:disabled{opacity:.55;cursor:not-allowed}
+.limit-box{gap:10px;align-items:flex-end}
+.limit-next{white-space:nowrap}
 .pick .grow{flex:1;min-width:0}
 .pick .ava svg{width:100%;height:100%}
 .picks{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr))}
@@ -578,6 +581,14 @@ const Files = (() => {
     return path;
   }
   const publicUrl = path => (path ? sb.storage.from('public-images').getPublicUrl(path).data.publicUrl : '');
+  const mediaUrl = path => (path ? sb.storage.from('public-media').getPublicUrl(path).data.publicUrl : '');
+  /* 背景音樂：照副檔名給固定的類型（手機回報的類型很雜），放在 public-media */
+  async function uploadAudio(dir, file, ext, type) {
+    const path = `${dir}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { error } = await sb.storage.from('public-media').upload(path, new Blob([file], { type }), { contentType: type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
   /* 私有截圖：<img data-shot="路徑">，畫完後換成有時效的網址 */
   async function hydrate(root) {
     const imgs = [...root.querySelectorAll('img[data-shot]')].filter(i => !i.getAttribute('src'));
@@ -589,7 +600,7 @@ const Files = (() => {
     }
     imgs.forEach(i => { const s = signed.get(i.dataset.shot); if (s) i.src = s.url; });
   }
-  return { upload, publicUrl, hydrate, clear: () => signed.clear() };
+  return { upload, uploadAudio, publicUrl, mediaUrl, hydrate, clear: () => signed.clear() };
 })();
 /* 資料層：雲端資料放在記憶體快取（形狀和展示版相同，畫面照舊同步讀取）；寫入走 RPC 後重新載入。 */
 const pad2 = n => String(n).padStart(2, '0');
@@ -623,7 +634,7 @@ const Store = (() => {
   const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
-    flashSales: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
+    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
   let data = empty();
   let me = null;             // { userId, roles, active, customer, playerId, application }
   let notice = '';           // 要顯示給使用者的狀態（例如帳號已停用）
@@ -663,7 +674,7 @@ const Store = (() => {
   const mapPlan = p => ({ id: p.id, name: p.name, icon: p.icon, intro: p.intro, tags: p.tags, billing: p.billing, on: p.active, sort: p.sort,
     imagePath: p.image_path, image: Files.publicUrl(p.image_path),
     subs: [...p.sub_plans].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(s => ({ id: s.id, name: s.name, price: s.price, priceDuo: s.price_duo, allowDuo: s.allow_duo, allowSolo: !!s.allow_solo, priceSolo: s.price_solo,
-      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitKind: s.limit_kind, limitGroup: s.limit_group, freeDesignate: s.free_designate, rules: s.rules })),
+      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitCount: s.limit_count, limitPeriod: s.limit_period || 'forever', limitGroup: s.limit_group, newOnly: !!s.new_only, freeDesignate: s.free_designate, rules: s.rules })),
     addons: [...p.addons].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(a => ({ id: a.id, name: a.name, price: a.price })) });
   const mapPlayer = p => ({ id: p.id, name: p.name, cat: p.category, cls: p.class, rating: null, score: null, age: p.age, tags: p.tags, bio: p.bio, roles: p.roles,
     hourlyRate: p.hourly_rate, designateFee: p.designate_fee, shifts: p.shifts || {}, look: p.look || {}, photoPath: p.photo_path, photo: Files.publicUrl(p.photo_path), on: p.active, rate: null, userId: null });
@@ -746,10 +757,12 @@ const Store = (() => {
     Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
-        bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });
+        bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '',
+        musicMode: ['upload', 'off'].includes(look.music_mode) ? look.music_mode : 'builtin', musicPath: look.music_path || '', musicUrl: Files.mediaUrl(look.music_path),
+        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50 } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
-    next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active }));
+    next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active, perCount: f.per_account_count, perPeriod: f.per_account_period }));
     next.players = players.map(mapPlayer);
     /* 公開的只有每位打手的平均；逐筆評分另外依身分讀 */
     summary.forEach(x => {
@@ -770,6 +783,8 @@ const Store = (() => {
       nextMe.application = apps[0] || null;
       next.notices = notes.map(n => ({ id: n.id, audience: n.audience, text: n.text, orderId: n.order_id || '', at: tpeStamp(n.created_at), read: !!n.read_at }));
       next.customers = [nextMe.customer];
+      /* 限購：自己哪些子方案現在不能買、還能買幾次（下單時資料庫會再檢查一次） */
+      if (APP === 'site' && nextMe.customer.id) next.myLimits = await rpc('my_purchase_limits', { p_club: cid });
       if (APP === 'site' && nextMe.customer.id) {
         const own = t => mine(t).eq('customer_id', nextMe.customer.id);
         const [w, txns, ups] = await Promise.all([q(own('wallets').maybeSingle()), fetchAll(() => own('wallet_txns').order('id', { ascending: false })), q(own('wallet_topups').order('created_at', { ascending: false }).limit(20))]);
@@ -1326,6 +1341,8 @@ const UI = {
     u.title = u.textContent;
     const dark = document.documentElement.dataset.theme === 'dark';
     $('#themebtn').innerHTML = icon(dark ? 'sun' : 'moon');
+    Music.sync();
+    $('#musicbtn').hidden = Music.mode() === 'off';
     $('#musicbtn').innerHTML = icon(Music.playing ? 'music' : 'mute');
     $('#musicbtn').classList.toggle('playing', Music.playing);
     $('#musicbtn').setAttribute('aria-pressed', String(Music.playing));
@@ -1481,7 +1498,8 @@ UI.actions.theme = () => {
 };
 UI.actions.music = () => { Music.toggle(); UI.renderChrome(); UI.toast(Music.playing ? '♪ 音樂開啟' : '音樂與音效已關閉'); };
 UI.actions.copy = el => UI.copy(el.dataset.text);
-/* 原創八位元音樂盒循環曲（C 大調，104 BPM，24 小節）＋輕點擊音。全部即時合成。 */
+/* 原創八位元音樂盒循環曲（C 大調，104 BPM，24 小節）＋輕點擊音。全部即時合成。
+   老闆可在外觀設定改成自己上傳的音樂檔，或不要音樂（音樂按鈕整個收起來、也沒有點擊音）。 */
 const Music = (() => {
   const BPM = 104, STEP = 60 / BPM / 2;
   const N = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -1498,6 +1516,34 @@ const Music = (() => {
   const ROOT = { C: ['C3', 'G3', 'E4'], G: ['G2', 'D3', 'B3'], F: ['F2', 'C3', 'A3'], Am: ['A2', 'E3', 'C4'], Dm: ['D3', 'A3', 'F4'] };
 
   let ctx = null, master = null, noise = null, timer = null, step = 0, nextAt = 0, playing = false;
+  let audio = null, source = '', broken = '';   // source：正在播的是哪一個；broken：播不出來的檔案，不自動重試
+  const look = () => Store.settings().look || {};
+  const mode = () => (look().musicMode === 'off' ? 'off' : look().musicMode === 'upload' && look().musicUrl ? 'upload' : 'builtin');
+  const wanted = () => (mode() === 'upload' ? look().musicUrl : mode());
+  const volume = () => (look().musicVolume == null ? 50 : look().musicVolume);
+  const gain = () => 0.11 * volume() / 50;   // 內建音樂：音量 50＝原本的大小
+
+  function fail(url) {
+    if (!playing || source !== url) return;
+    playing = false;
+    broken = url;
+    UI.renderChrome();
+  }
+  /* 音樂檔要等使用者按下播放才下載（preload=none，省流量） */
+  function playFile(url) {
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.id = 'bgm';
+      audio.preload = 'none';
+      audio.loop = true;
+      audio.addEventListener('error', () => fail(audio.getAttribute('src')));
+      document.body.appendChild(audio);
+    }
+    if (audio.getAttribute('src') !== url || audio.error) audio.src = url;
+    audio.volume = volume() / 100;
+    const p = audio.play();
+    if (p) p.catch(e => { if (e.name !== 'AbortError') fail(url); });
+  }
 
   function ensure() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx; }
@@ -1505,7 +1551,7 @@ const Music = (() => {
     if (!AC) return null;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     master.connect(ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate);
     const d = noise.getChannelData(0);
@@ -1553,31 +1599,42 @@ const Music = (() => {
     }
   }
   function start() {
-    if (playing || !ensure()) return;
+    if (playing || mode() === 'off') return;
+    if (mode() === 'upload') { playing = true; source = look().musicUrl; playFile(source); return; }
+    if (!ensure()) return;
     playing = true;
+    source = 'builtin';
     step = 0;
     nextAt = ctx.currentTime + 0.08;
     master.gain.cancelScheduledValues(ctx.currentTime);
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     schedule();
     timer = setInterval(schedule, 80);
   }
   function stop() {
     playing = false;
     clearInterval(timer);
+    if (audio) audio.pause();
     if (!ctx) return;
     /* 換一個 master，已排程的音符直接斷開 */
     master.disconnect();
     master = ctx.createGain();
-    master.gain.value = 0.11;
+    master.gain.value = gain();
     master.connect(ctx.destination);
   }
   function toggle() {
+    if (mode() === 'off') return;
     if (playing) { stop(); Store.setPref('music', 'off'); }
-    else { start(); Store.setPref('music', 'on'); }
+    else { broken = ''; start(); Store.setPref('music', 'on'); }
+  }
+  /* 老闆改了設定：正在播就換成新的（或停掉）；只是調音量就直接套用 */
+  function sync() {
+    if (!playing) return;
+    if (source !== wanted()) { stop(); start(); return; }
+    if (source === 'builtin') master.gain.value = gain(); else audio.volume = volume() / 100;
   }
   function click() {
-    if (Store.pref('music') === 'off' || !ensure()) return;
+    if (Store.pref('music') === 'off' || mode() === 'off' || !ensure()) return;
     tone(880, ctx.currentTime, 0.07, 'sine', 0.25);
     tone(1320, ctx.currentTime + 0.03, 0.06, 'sine', 0.15);
   }
@@ -1585,11 +1642,11 @@ const Music = (() => {
     document.addEventListener('click', e => {
       const onToggle = e.target.closest('#musicbtn');
       /* 上次有開音樂：等使用者第一次點擊才接著播 */
-      if (!onToggle && !playing && Store.pref('music') === 'on') { start(); UI.renderChrome(); }
+      if (!onToggle && !playing && Store.pref('music') === 'on' && mode() !== 'off' && broken !== wanted()) { start(); UI.renderChrome(); }
       if (!onToggle && e.target.closest('button,a,summary,[data-act]')) click();
     }, true);
   }
-  return { init, toggle, start, stop, get playing() { return playing; } };
+  return { init, toggle, start, stop, sync, mode, get playing() { return playing; } };
 })();
 /* 前台：首頁、方案、打手、預約精靈、付款、評價、我的訂單 */
 const PAY_BADGE = { 未付款: 'bad', 已回報: 'warn', 已收款: 'ok', 已退款: 'dim' };
@@ -1615,6 +1672,19 @@ const showFee = p => feat('designate') && p.designateFee > 0;
 const filled = list => (list || []).filter(v => String(v == null ? '' : v).trim());
 const tagList = list => filled(list).map(t => `<span class="tag">${esc(t)}</span>`).join('');
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
+/* ---------- 限購（規則由資料庫執行，這裡只顯示） ---------- */
+const PERIODS = [['forever', '永久'], ['day', '每天'], ['week', '每週'], ['month', '每月']];
+const periodWord = p => ({ day: '每天', week: '每週', month: '每月' }[p] || '');
+const limitText = s => [s.newOnly ? '限首次下單的新客' : '', s.limitCount ? `${periodWord(s.limitPeriod) || '每個帳號'}限購 ${s.limitCount} 次` : ''].filter(Boolean).join('・');
+/* 登入顧客在這個子方案的狀態；「下次可購買」的日子到了就當作可以買 */
+const myLimit = s => { const r = Store.list('myLimits').find(x => x.sub_plan_id === s.id); return r && !(r.next && ymd(nowTpe()) >= r.next) ? r : null; };
+const soldOut = s => { const r = myLimit(s); return !!r && !r.available; };
+/* 還能買幾個（沒限購就是 Infinity） */
+const limitLeft = s => { const r = myLimit(s); return r && r.remaining != null ? r.remaining : Infinity; };
+const qtyMax = s => Math.max(1, Math.min(rule('qty_max_customer'), limitLeft(s)));
+const firstOpenSub = p => Math.max(0, p.subs.findIndex(s => !soldOut(s)));
+const soldText = s => { const r = myLimit(s); return r.next ? `下次可購買：${+r.next.slice(5, 7)}/${+r.next.slice(8, 10)}` : s.newOnly && !s.limitCount ? '限新客，你已下過單' : '已達限購次數'; };
+const limitLine = s => { const t = limitText(s); return t ? `<br><span class="small limit-text">${t}${soldOut(s) ? `・<b class="limit-next">${soldText(s)}</b>` : ''}</span>` : ''; };
 /* 指定費明細列（訂單） */
 const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(Orders.slotMembers(s)[0]))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
 const slotLines = o => o.slots.map((s, i) => `<div class="kv"><span>${o.teamSize === 2 ? `位置 ${i + 1}` : '打手費用'}</span><b>${money(s.amount - s.designateFee)}</b></div>`).join('');
@@ -1802,6 +1872,7 @@ const qtyStepper = (unit, qty, act) => `<div class="row qty"><b>數量（${esc(u
 const radioCard = (on, attrs, title, desc, right = '') => `<button type="button" class="pick radio${on ? ' on' : ''}" role="radio" aria-checked="${on}" ${attrs}><span class="mark" aria-hidden="true">✓</span><span class="grow"><b>${title}</b>${desc ? `<br><span class="small muted">${desc}</span>` : ''}</span>${right ? `<span class="right">${right}</span>` : ''}</button>`;
 const addonChecks = (plan, chosen, attr) => (plan.addons.length ? `<h4 style="margin-top:16px">加購（可複選）</h4>${plan.addons.map(a => `<label class="check opt"><input type="checkbox" ${attr} value="${esc(a.id)}"${chosen.includes(a.id) ? ' checked' : ''}><span class="grow">${esc(a.name)}</span><b>+${money(a.price)}</b></label>`).join('')}` : '');
 
+const FLASH_USED = '你已用過本次特價，這次以原價計算';
 /* 方案彈窗：選子方案、加購、數量，再帶進預約 */
 const quoteRpc = input => rpc('quote_order', { p_club: Store.settings().clubId, p_input: input });
 const quoteCached = input => Store.query(`quote:${Store.me ? Store.me.userId : ''}:${JSON.stringify(input)}`, () => quoteRpc(input));
@@ -1809,13 +1880,13 @@ const freeTag = sub => (sub.freeDesignate && feat('designate') ? '<span class="t
 UI.actions.plan = btn => {
   const p = Store.get('plans', btn.dataset.id);
   if (!p || !p.subs.length) return;
-  const sel = { sub: 0, qty: 1, addons: [] };
+  const sel = { sub: firstOpenSub(p), qty: 1, addons: [] };
   UI.modal({
     title: p.name,
-    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(!i, `data-sub="${i}"`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}<br>${teamLine(p, s)} ${freeTag(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
+    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(i === sel.sub, `data-sub="${i}"${soldOut(s) ? ' disabled' : ''}`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}<br>${teamLine(p, s)} ${freeTag(s)}${limitLine(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
       <div id="pm-rules"></div>
       ${p.billing === 'hourly' ? `<p class="small muted" style="margin-top:10px">${HOURLY_NOTE}。未指定用上面的基本時薪。${Orders.duoDefault() ? '雙護是兩位打手的時薪相加。' : ''}</p>` : ''}
-      <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="err" id="pm-limit" role="status"></p>`,
+      <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="small" id="pm-flash-used" role="status"></p><p class="err" id="pm-limit" role="status"></p>`,
     foot: `<div class="subtotal">小計 <b class="price" id="pm-total">…</b></div><button class="btn" data-book>預約這個方案</button>`,
     onMount: m => {
       let seq = 0;
@@ -1829,6 +1900,7 @@ UI.actions.plan = btn => {
           $('#pm-total', m).textContent = money(quote.due);
           const no = quote.limit && !quote.limit.available;
           $('#pm-limit', m).textContent = no ? quote.limit.reason : '';
+          $('#pm-flash-used', m).textContent = quote.flash_used_up ? FLASH_USED : '';
           $('[data-book]', m).disabled = no;
         } catch (e) { if (mine === seq) { $('#pm-total', m).textContent = '—'; $('#pm-limit', m).textContent = errText(e); } }
       };
@@ -1836,10 +1908,11 @@ UI.actions.plan = btn => {
         const r = e.target.closest('[data-sub]'), qq = e.target.closest('[data-q]');
         if (r) {
           sel.sub = +r.dataset.sub;
+          sel.qty = Math.min(sel.qty, qtyMax(p.subs[sel.sub]));
           $$('[data-sub]', m).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-checked', String(x === r)); });
           draw();
         }
-        if (qq) { sel.qty = Math.min(rule('qty_max_customer'), Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
+        if (qq) { sel.qty = Math.min(qtyMax(p.subs[sel.sub]), Math.max(1, sel.qty + +qq.dataset.d)); draw(); }
       });
       m.addEventListener('change', e => {
         if (!e.target.matches('[data-addon]')) return;
@@ -1905,18 +1978,19 @@ function summaryHTML() {
     ${qt ? qt.amounts.map((a, i) => `<div class="kv"><span>${qt.team_size === 2 ? `位置 ${i + 1}` : '打手'}・${esc(playerName(s.players[i]))}</span><b data-amount="${i}">${money(a - qt.fees[i])}</b></div>${qt.fees[i] ? `<div class="kv fee"><span>指定費（${esc(playerName(s.players[i]))}）</span><b>+${money(qt.fees[i])}</b></div>` : ''}`).join('') : ''}
     ${addonNames.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
     ${fl ? `<div class="kv flash-sum" id="sum-flash"><span>${flashTag(fl.label)}</span><b><s class="was">${money(fl.list_total)}</s> ${money(fl.total)}</b></div><p class="small muted" style="margin:2px 0">${fl.remaining != null ? `剩 ${esc(fl.remaining)} 單・` : ''}到 ${esc(flashTime(fl.ends_at))} 截止，以送出預約的時間為準。</p>` : ''}
+    ${qt && qt.flash_used_up ? `<p class="small" id="sum-flash-used" style="margin:2px 0">${FLASH_USED}</p>` : ''}
     ${p && s.teamSize === 1 && Orders.duoDefault() && flashOn(p, sb) ? '<p class="small muted" id="sum-solo-noflash" style="margin:2px 0">限時特價僅限雙護，單護照單護價。</p>' : ''}
     <div class="kv"><span>時間</span><b>${s.hour != null ? `${esc(fmtDate(s.date))} ${hourLabel(s.hour)}` : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>時數</span><b id="sum-dur">${durText(Booking.duration(), sb.hoursMin)}</b></div>${Booking.isLong() ? `<p class="small">${LONG_NOTE}。</p>` : ''}` : ''}
     <div class="kv total"><span>應付金額</span><span class="price" id="due">${qt ? money(qt.due) : p ? '計算中…' : money(0)}</span></div>
     ${p && sb.rules ? ruleBox(sb.rules) : ''}
-    ${qt && qt.limit && !qt.limit.available ? `<p class="err" id="limit-reason">${esc(qt.limit.reason)}，請改選其他方案。</p>` : ''}</aside>`;
+    ${qt && qt.limit && !qt.limit.available ? `<p class="err" id="limit-reason">${esc(qt.limit.reason)}${qt.limit.remaining ? '。' : '，請改選其他方案。'}</p>` : ''}</aside>`;
 }
 
 function stepPlan() {
   const s = Booking.s, p = Booking.plan();
   return `<h3>1. 選方案</h3><div class="picks">${activePlans().map(x => `<button class="pick${x.id === s.planId ? ' on' : ''}" data-act="bplan" data-id="${esc(x.id)}"><span class="pic">${icon(x.icon)}</span><span class="grow"><b>${esc(x.name)}</b><br><span class="small muted">${Orders.duoDefault() ? `雙護${x.billing === 'hourly' ? '每位' : ''} ` : ''}${money(minPrice(x))} 起</span></span></button>`).join('')}</div>
-  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}${flashLine(p, x)}`, `<b class="price">${Orders.duoDefault() ? subPrice(p, x) : priceHTML(p, x)}</b>`)).join('')}</div>
+  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"${soldOut(x) ? ' disabled' : ''}`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}${limitLine(x)}${flashLine(p, x)}`, `<b class="price">${Orders.duoDefault() ? subPrice(p, x) : priceHTML(p, x)}</b>`)).join('')}</div>
   <div style="margin-top:14px">${qtyStepper(Booking.subPlan().unit, s.qty, 'data-act="bqty"')}<span class="small muted" id="bk-dur">${durText(Booking.duration(), Booking.subPlan().hoursMin)}</span></div>
   ${Booking.isLong() ? `<p class="small" id="bk-long">${LONG_NOTE}。</p>` : ''}
   ${addonChecks(p, s.addons, 'data-change="baddon"')}` : ''}`;
@@ -2011,9 +2085,9 @@ UI.pages.booking = el => {
 };
 const bUpdate = fn => { fn(Booking.s); UI.refresh(); };
 const bGo = n => { Booking.s.step = n; UI.render(); window.scrollTo(0, 0); };
-UI.actions.bplan = b => bUpdate(s => { if (s.planId !== b.dataset.id) { s.planId = b.dataset.id; s.sub = 0; s.qty = 1; s.addons = []; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; } });
+UI.actions.bplan = b => bUpdate(s => { if (s.planId !== b.dataset.id) { s.planId = b.dataset.id; s.sub = firstOpenSub(Store.get('plans', b.dataset.id)); s.qty = 1; s.addons = []; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; } });
 UI.actions.bsub = b => bUpdate(s => { s.sub = +b.dataset.i; s.qty = 1; s.hour = null; if (Orders.duoDefault()) s.teamSize = 0; });
-UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(rule('qty_max_customer'), Math.max(1, s.qty + +b.dataset.d)); });
+UI.actions.bqty = b => bUpdate(s => { s.qty = Math.min(qtyMax(Booking.subPlan()), Math.max(1, s.qty + +b.dataset.d)); });
 UI.changes.baddon = b => bUpdate(s => { s.addons = s.addons.filter(x => x !== b.value); if (b.checked) s.addons.push(b.value); });
 UI.actions.bteam = b => bUpdate(s => { s.teamSize = +b.dataset.n; s.pos = 0; s.hour = null; });
 UI.actions.bpos = b => bUpdate(s => { s.pos = +b.dataset.i; });
@@ -2949,7 +3023,7 @@ UI.actions['new-order'] = () => {
       <label class="f">預約日期<input type="date" id="no-date" value="${today}"></label>
       <label class="f">開始時間<select id="no-start">${options(Orders.hoursList().map(h => hourLabel(h)), hourLabel(Orders.hoursList()[16] || Orders.hoursList()[0]))}</select></label>
       <label class="f">付款方式<select id="no-method">${options(methods.map(m => [m.id, m.name]), methods[0] && methods[0].id)}</select></label>
-      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="small" id="no-flash"></p><p class="err" id="no-limit"></p><p class="err" id="no-err" role="alert"></p>`,
+      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="small" id="no-flash"></p><p class="err" id="no-limit"></p><label class="check" id="no-override-wrap" hidden><input type="checkbox" id="no-override">不受限購限制（老闆）</label><p class="err" id="no-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="no-ok">建立訂單</button>',
     onMount: m => {
       let auto = null, seq = 0;
@@ -2970,17 +3044,21 @@ UI.actions['new-order'] = () => {
         $('#no-hourly', m).hidden = !hourly;
         try {
           /* 一口價：只有「顧客指定」的位置才帶打手進去算指定費 */
-          const quote = await quoteRpc({ plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map((id, k) => (id && (hourly || f.designate[k]) ? id : null)), addon_ids: [], ...(cid ? { customer_id: cid } : {}) });
+          const quote = await quoteRpc({ plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map((id, k) => (id && (hourly || f.designate[k]) ? id : null)), addon_ids: [], customer_id: cid || null, customer_phone: cid ? '' : $('#no-phone', m).value });
           if (mine !== seq) return;
           [0, 1].forEach(k => { $(`#no-fee-${k}`, m).textContent = quote.fees[k] ? `　+${money(quote.fees[k])}` : ''; });
           $('#no-due', m).value = auto = quote.due;
-          $('#no-flash', m).innerHTML = quote.flash ? `${flashTag(quote.flash.label)} 目前用特價（原價合計 ${money(quote.flash.list_total)}）。自己改應收金額的話，這張單就不算用特價、不占名額。` : '';
-          $('#no-limit', m).textContent = cid && quote.limit && !quote.limit.available ? quote.limit.reason : '';
+          const over = !!(quote.limit && !quote.limit.available);
+          $('#no-override-wrap', m).hidden = !(over && role() === 'boss');
+          if (!over) $('#no-override', m).checked = false;
+          $('#no-flash', m).innerHTML = quote.flash_used_up ? '這位顧客已用過本次特價，這次以原價計算。' : quote.flash ? `${flashTag(quote.flash.label)} 目前用特價（原價合計 ${money(quote.flash.list_total)}）。自己改應收金額的話，這張單就不算用特價、不占名額。` : '';
+          $('#no-limit', m).textContent = over ? quote.limit.reason : '';
         } catch (e) { if (mine === seq) $('#no-err', m).textContent = errText(e); }
       };
       if (duoDef) $('#no-sub', m).addEventListener('change', () => { $('#no-team', m).value = '2'; });   // 換項目回到預設雙護
       ['#no-cust', '#no-sub', '#no-team', '#no-player-0', '#no-player-1', '#no-dg-0', '#no-dg-1'].forEach(x => $(x, m).addEventListener('change', price));
       $('#no-qty', m).addEventListener('change', price);
+      $('#no-phone', m).addEventListener('change', price);
       price();
       $('#no-ok', m).addEventListener('click', async () => {
         const err = t => { $('#no-err', m).textContent = t; };
@@ -2995,7 +3073,8 @@ UI.actions['new-order'] = () => {
         const due = toMoney($('#no-due', m).value);
         const input = { plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map(x => x || null), designate: f.designate, addon_ids: [], date, start,
           pay_method_id: $('#no-method', m).value, note: $('#no-note', m).value.trim(),
-          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null ? { expected_total: auto } : {}), ...(auto != null && due !== auto ? { due_override: due } : {}) };
+          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null ? { expected_total: auto } : {}), ...(auto != null && due !== auto ? { due_override: due } : {}),
+          ...(!$('#no-override-wrap', m).hidden && $('#no-override', m).checked ? { override_limit: true } : {}) };
         let made;
         if (await act(async () => { made = await rpc('create_order', { p_club: clubId(), p_input: input }); }, '', $('#no-err', m))) { after(); UI.toast(`已建立 ${made.order_no}`); }
         else if ($('#no-err', m).textContent.includes('價格已更新')) price();   // 換上新價格讓員工再確認
@@ -3486,13 +3565,14 @@ UI.actions['toggle-plan'] = b => {
   act(() => mustChange(sb.from('plans').update({ active: !p.on }).eq('id', p.id)));
 };
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
-const LIMITS = [['none', '不限'], ['once_per_customer', '每人限一單'], ['monthly_group', '每人每月限一單（同組共用）']];
-const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitKind: 'none', limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+/* 限購：次數、期間、同組共用、限新客。規則由資料庫在下單時執行 */
+const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f">次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f">期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label>${inp('limitGroup', '共用額度組名（選填，同名一起算）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
 const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
-  <label class="f">購買限制<select data-f="limitKind">${options(LIMITS, s.limitKind)}</select></label>${inp('limitGroup', '限制組名（同名共用額度）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
 const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
 UI.actions['edit-plan'] = b => {
@@ -3512,7 +3592,7 @@ UI.actions['edit-plan'] = b => {
       <label class="f">計價方式<select id="ep-billing">${options([['flat', '一口價'], ['hourly', '計時（依打手時薪）']], p.billing || 'flat')}</select></label>
       <label class="check"><input type="checkbox" id="ep-on"${p.on ? ' checked' : ''}>上架中</label>
       <div class="full row"><div class="lk-mini" id="ep-imgprev"></div><label class="f">方案圖片（卡片上方橫幅）<input type="file" accept="image/*" id="ep-image"></label><button class="btn sm soft" type="button" id="ep-imgdel">移除圖片</button></div></div>
-      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-duo-help">${duoHelp}</p><p class="small muted" id="ep-hourly-help"${hourlyNow && hourlyHelp ? '' : ' hidden'}>${hourlyHelp}</p><div class="rows-edit" id="ep-subs">${p.subs.map(s => subRow(s, duo, hourlyNow)).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
+      <h4 style="margin-top:16px">子方案</h4><p class="small muted" id="ep-limit-help">「每個帳號限購」：依下單時間（台灣時間）計算，每天／每週（週一起）／每月 1 號重新算，沒用完不累積。買幾個就算幾次（計時單 1 小時算 1 次），取消的訂單會還回來。</p><p class="small muted" id="ep-duo-help">${duoHelp}</p><p class="small muted" id="ep-hourly-help"${hourlyNow && hourlyHelp ? '' : ' hidden'}>${hourlyHelp}</p><div class="rows-edit" id="ep-subs">${p.subs.map(s => subRow(s, duo, hourlyNow)).join('')}</div><button class="btn sm ghost" id="ep-addsub" style="margin-top:8px">＋ 子方案</button>
       <h4 style="margin-top:16px">加購</h4><div class="rows-edit" id="ep-addons">${p.addons.map(addonRow).join('')}</div><button class="btn sm ghost" id="ep-addaddon" style="margin-top:8px">＋ 加購</button><p class="err" id="ep-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
     onMount: (m, close) => {
@@ -3534,6 +3614,8 @@ UI.actions['edit-plan'] = b => {
       $('#ep-save', m).addEventListener('click', async () => {
         const read = sel => $$(sel, m).map(r => ({ id: r.dataset.id, ...Object.fromEntries($$('[data-f]', r).map(i => [i.dataset.f, i.type === 'checkbox' ? i.checked : i.value.trim()])) }));
         const name = $('#ep-name', m).value.trim();
+        const badLimit = read('[data-row="sub"]').find(s => s.name && s.limitOn && !(Number.isInteger(Number(s.limitCount)) && Number(s.limitCount) >= 1));
+        if (badLimit) { $('#ep-err', m).textContent = `「${badLimit.name}」的限購次數要是 1 以上的整數`; return; }
         const billing = $('#ep-billing', m).value;
         const subs = read('[data-row="sub"]').filter(s => s.name);
         const addons = read('[data-row="addon"]').filter(a => a.name);
@@ -3567,7 +3649,7 @@ UI.actions['edit-plan'] = b => {
             if (gone.length) await q(sb.from(tableName).delete().in('id', gone));
           };
           await sync('sub_plans', p.subs, subs, s => ({ name: s.name, ...priceFields(s), description: s.desc,
-            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_kind: s.limitKind, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
+            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_count: s.limitOn ? Number(s.limitCount) : null, limit_period: s.limitPeriod, new_only: s.newOnly, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
           await sync('addons', p.addons, addons, a => ({ name: a.name, price: toMoney(a.price) }));
         }, '方案已儲存', $('#ep-err', m));
         if (ok) close();
@@ -3911,13 +3993,14 @@ const priceNow = (plan, sub) => { const f = flashOn(plan, sub); return f ? f.pri
 const duoNow = (plan, sub) => { if (Orders.duoDefault()) return priceNow(plan, sub); const f = flashOn(plan, sub); return f ? Math.min(sub.priceDuo, Math.max(f.price, sub.priceDuo - (sub.price - f.price))) : sub.priceDuo; };
 const flashTime = iso => { const s = tpeStamp(iso); return `${fmtDate(s)} ${s.slice(11, 16)}`; };
 const flashTag = label => `<span class="tag flash">${esc(label)}</span>`;
+const flashPerText = f => (f.perCount ? `每個帳號${periodWord(f.perPeriod)}限用特價 ${f.perCount} 次` : '');
 const flashInfo = f => (flashState(f) === 'on'
   ? `${f.remaining != null ? `<b class="flash-left">剩 ${esc(f.remaining)} 單</b>・` : ''}<span class="flash-end">到 ${esc(flashTime(f.endsAt))} 截止</span>`
   : `<span class="flash-end">${esc(flashTime(f.startsAt))} 開始特價</span>`);
 /* 預設雙護又開放單護的子方案：講清楚特價不含單護 */
 const flashDuoOnly = (plan, sub) => (Orders.duoDefault() && Orders.soloOk(plan, sub) ? '<span class="small flash-duo-only">（特價僅限雙護）</span>' : '');
 /* 子方案列裡的一行 */
-const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
+const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}${f.perCount ? `・${flashPerText(f)}` : ''}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
 const priceHTML = (plan, sub) => (flashOn(plan, sub) ? `<s class="was">${money(sub.price)}</s> <span class="now">${money(priceNow(plan, sub))}</span>` : money(sub.price));
 /* 方案卡片：挑一個最該讓顧客看到的（進行中裡最便宜的，沒有就最早開始的） */
 const flashCard = plan => {
@@ -3945,7 +4028,7 @@ const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `�
 function flashList() {
   const rank = f => (flashOpen(f) ? 0 : 1);
   const all = [...Store.list('flashSales')].sort((a, b) => rank(a) - rank(b) || Date.parse(b.startsAt) - Date.parse(a.startsAt));
-  return `<h3 style="margin-top:24px">限時特價清單</h3>${feat('flash') ? '' : '<p class="small muted" id="fs-paused">「限時特價」功能已關閉：下單一律照原價，下面的特價暫停中。到「設定」打開就恢復。</p>'}<div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div></td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
+  return `<h3 style="margin-top:24px">限時特價清單</h3>${feat('flash') ? '' : '<p class="small muted" id="fs-paused">「限時特價」功能已關閉：下單一律照原價，下面的特價暫停中。到「設定」打開就恢復。</p>'}<div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div>${f.perCount ? `<div class="small muted">${flashPerText(f)}</div>` : ''}</td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
     <td class="nowrap">${f.subId && feat('flash') ? `<button class="btn sm soft" data-act="flash-edit" data-id="${esc(f.id)}">編輯</button> ` : ''}${f.subId && (feat('flash') || f.active) ? `<button class="btn sm soft" data-act="flash-toggle" data-id="${esc(f.id)}">${f.active ? '停用' : '啟用'}</button> ` : ''}${f.used ? '' : `<button class="btn sm danger" data-act="flash-del" data-id="${esc(f.id)}">刪除</button>`}</td></tr>`), '還沒有設定過限時特價')}</div>`;
 }
 /* datetime-local 的值一律當台灣時間 */
@@ -3966,7 +4049,7 @@ UI.actions['flash-edit'] = b => {
   const found = findSub(old ? old.subId : b.dataset.sub);
   if (!found) return;
   const { plan, sub } = found;
-  const f = old || { price: '', startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), quota: null, label: '限時特價', active: true };
+  const f = old || { price: '', startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString(), quota: null, label: '限時特價', active: true, perCount: null, perPeriod: 'forever' };
   UI.modal({
     title: `限時特價：${plan.name}・${sub.name}`,
     body: `<p class="small muted" style="margin-top:0">${Orders.duoDefault() ? '雙護原價' : '原價'} <b>${money(sub.price)}</b>／${esc(sub.unit)}。${Orders.duoDefault() ? '特價只換雙護價，單護一律收單護價。' : ''}下單時間落在期間內、而且名額還有，就用特價；其他時候自動用原價。一張訂單算一個名額（不論數量），取消的單會把名額還回來。指定費與加購照原價。${sub.allowDuo && sub.priceDuo != null && sub.priceDuo !== sub.price ? '雙護總價會折掉和單人一樣的金額。' : ''}</p>
@@ -3976,7 +4059,9 @@ UI.actions['flash-edit'] = b => {
       <label class="f">開始（台灣時間）*<input id="fs-start" type="datetime-local" value="${esc(tpeStamp(f.startsAt))}"></label>
       <label class="f">結束（台灣時間）*<input id="fs-end" type="datetime-local" value="${esc(tpeStamp(f.endsAt))}"></label>
       <label class="f">標籤<input id="fs-label" maxlength="20" placeholder="限時特價" value="${esc(f.label)}"></label>
-      <label class="check"><input type="checkbox" id="fs-on"${f.active ? ' checked' : ''}>啟用</label></div><p class="err" id="fs-err" role="alert"></p>`,
+      <label class="f">每個帳號可用特價次數（空白＝不限）<input id="fs-per" type="number" min="1" step="1" value="${f.perCount == null ? '' : esc(f.perCount)}"></label>
+      <label class="f">次數的計算期間<select id="fs-period">${options(PERIODS, f.perPeriod || 'forever')}</select></label>
+      <label class="check"><input type="checkbox" id="fs-on"${f.active ? ' checked' : ''}>啟用</label></div><p class="small muted">用完次數的顧客仍可下單，改收原價。每天／每週（週一起）／每月 1 號重新計算，沒用完不累積；一張訂單算一次。</p><p class="err" id="fs-err" role="alert"></p>`,
     foot: `${old && !old.used ? '<button class="btn danger" id="fs-del">刪除</button>' : ''}<button class="btn soft" data-close>取消</button><button class="btn" id="fs-save">儲存特價</button>`,
     onMount: (m, close) => {
       if ($('#fs-del', m)) $('#fs-del', m).addEventListener('click', async () => { if (await flashDelete(old)) close(); });
@@ -3989,16 +4074,18 @@ UI.actions['flash-edit'] = b => {
         if (!start || !end) return err('請填開始與結束時間');
         if (tpeIso(end) <= tpeIso(start)) return err('結束時間要晚於開始時間');
         if (quota != null && (!Number.isInteger(quota) || quota < 1)) return err('限量單數至少 1，不限量請留空');
+        const per = $('#fs-per', m).value === '' ? null : Number($('#fs-per', m).value);
+        if (per != null && (!Number.isInteger(per) || per < 1)) return err('每個帳號可用次數至少 1，不限請留空');
         err('');
-        const args = { p_club: clubId(), p_id: old ? old.id : null, p_sub: sub.id, p_price: price, p_starts: tpeIso(start), p_ends: tpeIso(end), p_quota: quota, p_label: $('#fs-label', m).value.trim(), p_active: on };
+        const args = { p_club: clubId(), p_id: old ? old.id : null, p_sub: sub.id, p_price: price, p_starts: tpeIso(start), p_ends: tpeIso(end), p_quota: quota, p_label: $('#fs-label', m).value.trim(), p_active: on, p_per_account: per, p_period: $('#fs-period', m).value };
         if (await act(() => rpc('save_flash_sale', args), '限時特價已儲存', $('#fs-err', m))) close();
       });
     }
   });
 };
-/* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片 */
+/* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片、背景音樂 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '' };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50 };
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
   const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
   const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7', 'grid-pink': '#f7c3d2' };
@@ -4099,7 +4186,8 @@ const Look = (() => {
   async function save(patch) {
     const l = get();
     const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '',
-      bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '', ...patch };
+      bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '',
+      music_mode: l.musicMode, music_path: l.musicPath || '', music_volume: l.musicVolume, ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
@@ -4131,6 +4219,33 @@ const ownBackground = look => `<div class="lk-own"><h4>自己的背景圖</h4><p
   <label class="f">上傳自己的背景圖<input type="file" accept="image/*" id="lk-bgimage" data-change="lk-bgimage"></label>
   ${look.bgImagePath ? '<button class="btn sm soft" data-act="lk-bgimage-clear" style="margin-top:10px">移除背景圖</button>' : ''}</div>`;
 
+/* ---------- 背景音樂 ---------- */
+const AUDIO_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav' };
+const AUDIO_MAX = 8 * 1024 * 1024;
+const musicCard = look => `<div class="card" data-look="music"><h3>背景音樂</h3><p class="muted small">顧客按右上角的音樂鈕才會播放（瀏覽器不允許自動播放），會一直重複。<b>請使用自己有權使用的音樂。</b></p>
+  <div class="row" role="group" aria-label="背景音樂">${[['內建音樂', 'builtin'], ['自己上傳', 'upload'], ['不要音樂', 'off']].map(([n, v]) => `<button class="swatch${look.musicMode === v ? ' on' : ''}" data-act="lk-music" data-v="${v}" aria-pressed="${look.musicMode === v}">${n}</button>`).join('')}</div>
+  <p class="small muted">${look.musicMode === 'off' ? '目前前台沒有音樂按鈕，也沒有點擊音效。' : ''}</p>
+  <label class="f">上傳音樂（mp3、m4a、ogg、wav，最大 8 MB）<input type="file" id="lk-music-file" accept=".mp3,.m4a,.ogg,.wav,audio/*" data-change="lk-music-file"></label><p class="err" id="lk-music-err" role="alert"></p>
+  ${look.musicPath ? `<div class="small muted">已上傳的音樂（試聽）</div><audio id="lk-audio" controls preload="none" src="${esc(look.musicUrl)}" style="width:100%"></audio>` : ''}
+  <label class="f"><span>音量（<span id="lk-volume-n">${esc(look.musicVolume)}</span>）</span><input type="range" min="0" max="100" step="5" id="lk-volume" data-change="lk-volume" value="${esc(look.musicVolume)}"></label>
+  <p class="small muted">iPhone 不讓網頁調音樂檔的音量，會照手機音量播放。</p>
+  ${look.musicMode === 'builtin' ? '' : '<button class="btn sm soft" data-act="lk-music" data-v="builtin">換回內建</button>'}</div>`;
+UI.actions['lk-music'] = b => {
+  if (!can('look')) return;
+  if (b.dataset.v === 'upload' && !Look.get().musicPath) return UI.toast('請先在下面上傳音樂檔', 'bad');
+  act(() => Look.save({ music_mode: b.dataset.v }), '背景音樂已更新');
+};
+UI.changes['lk-music-file'] = b => {
+  const f = b.files[0];
+  if (!can('look') || !f) return;
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  const bad = !AUDIO_TYPES[ext] || (f.type && !/^(audio\/|video\/(mp4|ogg)$)/.test(f.type)) ? '只能上傳 mp3、m4a、ogg、wav 音樂檔' : f.size > AUDIO_MAX ? '音樂檔太大了，最大 8 MB' : '';
+  $('#lk-music-err').textContent = bad;
+  if (bad) { b.value = ''; return UI.toast(bad, 'bad'); }
+  act(async () => Look.save({ music_path: await Files.uploadAudio(`${Store.settings().clubId}/music`, f, ext, AUDIO_TYPES[ext]), music_mode: 'upload' }), '音樂已上傳並套用');
+};
+UI.changes['lk-volume'] = b => { if (can('look')) act(() => Look.save({ music_volume: Number(b.value) }), '音量已套用'); };
+
 PANELS.look = el => {
   const look = Look.get(), plans = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   const sample = plans.find(p => p.on && p.image) || plans.find(p => p.on) || plans[0];
@@ -4143,6 +4258,7 @@ PANELS.look = el => {
     ${swatches('bg', '背景色', Look.BG, look.bg)}
     <div class="card" data-look="pattern"><h3>背景花樣</h3><p class="muted small">選了花樣就會蓋過上面的背景色；深色模式不顯示花樣。</p><div class="row">${Look.PATTERN.map(([n, v]) => `<button class="swatch${(look.pattern || '') === v ? ' on' : ''}" data-act="lk-color" data-k="pattern" data-v="${v}" aria-pressed="${(look.pattern || '') === v}">${n}</button>`).join('')}</div>${ownBackground(look)}</div>
     <p class="muted small" style="margin-top:-8px">背景色可以自選任何顏色；選得太深時會自動調淡，確保文字看得清楚。深色模式會換成同色調的深底。</p>
+    ${musicCard(look)}
     <div class="card"><h3>方案圖片</h3><p class="muted small">有圖片的方案，卡片和介紹視窗上方會顯示橫幅。</p>${plans.map(p => `<div class="lk-plan" data-planimg="${esc(p.id)}"><div class="lk-mini">${safeImage(p.image) ? `<img src="${p.image}" alt="">` : icon(p.icon)}</div><b>${esc(p.name)}</b>
       <label class="f"><span class="small">上傳</span><input type="file" accept="image/*" id="lk-plan-${esc(p.id)}" data-change="lk-plan" data-id="${esc(p.id)}"></label>${p.image ? `<button class="btn sm soft" data-act="lk-plan-clear" data-id="${esc(p.id)}">移除</button>` : ''}</div>`).join('')}</div>
     <div><button class="btn danger" data-act="lk-reset">全部恢復預設外觀</button></div></div>
