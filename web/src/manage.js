@@ -3,9 +3,9 @@
 PANELS.plans = el => {
   const ps = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">方案管理</h2><button class="btn" data-act="edit-plan" data-id="">＋ 新增方案</button></div>
-  <div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${p.subs.map(s => `${esc(s.name)} ${money(s.price)}`).join('・')}</div></div>
+  <div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div>
   <div class="row"><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="1" aria-label="下移"${i < ps.length - 1 ? '' : ' disabled'}>↓</button>
-  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button></div></div>`).join('')}</div>`;
+  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button></div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
 };
 /* RLS 擋掉的更新不會報錯，只是 0 列：要當成失敗 */
 const mustChange = async query => { const rows = await q(query.select('id')); if (!rows.length) throw new Error('沒有權限'); return rows; };
@@ -202,11 +202,13 @@ const myOrders = () => Store.list('orders').filter(o => Orders.members(o).includ
 PANELS.board = el => {
   const list = payrollQuery(curMonth());
   const p = Store.get('players', myId());
-  const r = (list || []).find(x => x.player_id === myId()) || { remain: 0, cut: 0, tip: 0, order_count: 0, total: 0, paid: 0, fixed_pay: 0, share: 0 };
+  const r = (list || []).find(x => x.player_id === myId()) || { remain: 0, cut: 0, tip: 0, order_count: 0, total: 0, paid: 0, fixed_pay: 0, share: 0, adjust: 0 };
   el.innerHTML = `<div class="phead" style="margin-bottom:16px"><div class="ava">${avatarSVG(p)}</div><div><h2 style="margin:0">嗨，${esc(p.name)}</h2><div class="muted">${monthLabel(curMonth())}・今天也平安撤離</div></div></div>
+  ${Overdue.playerHTML()}
   ${p.on ? '' : '<p class="small" id="unlisted"><span class="badge warn">尚未上架</span> 老闆上架後顧客才能指定你，也才能搶單。</p>'}
   ${!list ? loading : `<div class="stats">${stat('月底尚可領', money(Math.max(0, r.remain)), 'wallet', '#ffe7a3', 'pb-remain')}${stat('已扣抽成', money(r.cut), 'tag', '#f6b7a8', 'pb-cut')}${stat('加給（不抽成）', money(r.tip), 'gift', '#bfdccf', 'pb-tip')}${stat('已結單訂單數', r.order_count, 'check', '#cfe0f5', 'pb-count')}</div>
-  <div class="card"><p style="margin:0">分潤 <b id="pb-share">${money(r.share)}</b>＋固定薪資 <b id="pb-fixed">${money(r.fixed_pay)}</b>＝本月應發合計 <b id="pb-total">${money(r.total)}</b>，已發放 <b>${money(r.paid)}</b>。</p></div>`}
+  <div class="card"><p style="margin:0">分潤 <b id="pb-share">${money(r.share)}</b>＋固定薪資 <b id="pb-fixed">${money(r.fixed_pay)}</b>＋加扣 <b id="pb-adjust">${signedMoney(r.adjust)}</b>＝本月應發合計 <b id="pb-total">${money(r.total)}</b>，已發放 <b>${money(r.paid)}</b>。</p></div>`}
+  ${myAdjustments(null)}
   <div class="card" id="pb-score" style="margin-top:18px"><h3>我的評分</h3>${p.score ? `<p class="small muted">${p.score.count} 份評分的平均</p>${scoreRows(p.score)}` : '<p class="muted">還沒有人評分。</p>'}</div>`;
 };
 PANELS.mine = el => {
@@ -218,20 +220,22 @@ PANELS.mine = el => {
   const btn = (op, id, label, cls = '') => `<button class="btn sm ${cls}" data-act="op" data-op="${op}" data-id="${esc(id)}">${label}</button>`;
   const card = o => {
     const c = Store.get('customers', o.customerId) || {};
-    const s = o.slots.find(x => x.playerId === myId());
+    const s = Relay.myPart(o, myId());
     const show = !['待確認', '已取消'].includes(o.status);
-    const mates = o.slots.filter(x => x !== s).map(x => (x.playerId ? Orders.pname(x.playerId) : x.invite ? `邀請中（${Orders.pname(x.invite.playerId)}）` : '等隊友'));
+    const relay = o.slots[s.idx].relay;
+    const mates = [...relay.filter(x => x.playerId !== myId()).map(x => `${Orders.pname(x.playerId)}（接力）`),
+      ...o.slots.filter((x, i) => i !== s.idx).map(x => (x.playerId ? Orders.slotMembers(x).map(Orders.pname).join('→') : x.invite ? `邀請中（${Orders.pname(x.invite.playerId)}）` : '等隊友'))];
     return `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(startText(o))}</b>${statusBadge(o)}</div>
     <div class="kv"><span>訂單</span><b>${esc(o.no)}</b></div><div class="kv"><span>顧客</span><b>${esc(c.nick)}</b></div>
     <div class="kv"><span>遊戲 ID</span><b>${show ? esc(c.gameId) : '排定後顯示'}</b></div><div class="kv"><span>LINE ID</span><b>${show ? esc(c.line || '—') : '排定後顯示'}</b></div>
     <div class="kv"><span>內容</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div><div class="kv"><span>時數</span><b>${longBadge(o.isLong)} ${durText(o.hours, o.hoursMin)}</b></div>${mates.length ? `<div class="kv"><span>隊友</span><b>${esc(mates.join('、'))}</b></div>` : ''}
     <div class="kv"><span>我的金額／分潤</span><b>${money(s.amount)}／${s.got ? money(s.playerShare) : '待收款'}</b></div>${ruleBox(o.rules)}
     ${o.status === '待顧客確認' && o.report ? `<p class="small" style="margin:8px 0 0"><b>${esc(Orders.pname(o.report.by))} 已回報打完了</b>，等顧客確認。</p>` : ''}
-    <div class="row" style="margin-top:12px">${o.status === '已排定' ? btn('start', o.id, '開始') : ''}${o.status === '進行中' ? btn('done', o.id, '回報打完了', 'cream') : ''}${['待確認', '已排定'].includes(o.status) ? btn('quit', o.id, '退單', 'danger') : ''}<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`;
+    <div class="row" style="margin-top:12px">${o.status === '已排定' ? btn('start', o.id, '開始') : ''}${o.status === '進行中' && s.holder ? btn('done', o.id, '回報打完了', 'cream') : ''}${['待確認', '已排定'].includes(o.status) && s.holder && !s.relayed ? btn('quit', o.id, '退單', 'danger') : ''}${s.relayed ? `<button class="btn sm cream" data-act="detail" data-id="${esc(o.id)}">填打了多少</button>` : ''}<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`;
   };
-  el.innerHTML = `<h2>今天與之後的排程</h2><div class="grid">${up.map(card).join('') || '<div class="card empty">目前沒有排程，去搶單大廳看看</div>'}</div>
+  el.innerHTML = `${Overdue.playerHTML()}<h2>今天與之後的排程</h2><div class="grid">${up.map(card).join('') || '<div class="card empty">目前沒有排程，去搶單大廳看看</div>'}</div>
   ${wait.length ? `<h2 style="margin-top:26px">等待確認</h2><div class="grid">${wait.map(card).join('')}</div>` : ''}
-  <h2 style="margin-top:26px">本月明細</h2>${table(['預約', '訂單編號', '方案', '狀態', '#我的金額', '#抽成', '#加給', '#分潤'], month.map(o => { const s = o.slots.find(x => x.playerId === myId()); return `<tr data-order="${esc(o.id)}"><td>${esc(fmtDate(o.date))} ${esc(o.start)}<div class="small muted">${durText(o.hours, o.hoursMin)}</div></td><td>${esc(o.no)}</td><td>${esc(o.planName)}</td><td>${statusBadge(o)}</td><td class="n">${money(s.got)}</td><td class="n">${money(s.clubCut)}</td><td class="n">${money(s.bonus + s.extra + s.tipShare)}</td><td class="n">${money(s.playerShare)}</td></tr>`; }))}`;
+  <h2 style="margin-top:26px">本月明細</h2>${table(['預約', '訂單編號', '方案', '狀態', '#我的金額', '#抽成', '#加給', '#分潤'], month.map(o => { const s = Relay.myPart(o, myId()); return `<tr data-order="${esc(o.id)}"><td>${esc(fmtDate(o.date))} ${esc(o.start)}<div class="small muted">${durText(o.hours, o.hoursMin)}</div></td><td>${esc(o.no)}</td><td>${esc(o.planName)}</td><td>${statusBadge(o)}</td><td class="n">${money(s.got)}</td><td class="n">${money(s.clubCut)}</td><td class="n">${money(s.bonus + s.extra + s.tipShare)}</td><td class="n">${money(s.playerShare)}</td></tr>`; }))}`;
 };
 PANELS.profile = el => {
   const p = Store.get('players', myId());
@@ -259,6 +263,8 @@ PANELS.settings = el => {
     <label class="f">指定費是否抽成<select id="st-feecut">${options([['yes', '是（指定費一起抽成）'], ['no', '否（指定費全給打手）']], s.feeCommissioned ? 'yes' : 'no')}</select><span class="small muted">只影響之後成立的新訂單。</span></label>
     <label class="f">抽成範圍說明<input id="st-note" maxlength="40" value="${esc(s.rateNote)}"></label>
     <label class="f">長單門檻（小時）<input type="number" id="st-long" min="0.5" max="24" step="0.5" value="${esc(s.longHours)}"><span class="small muted">預估超過這個時數的單，只先保留前面這一段時段。</span></label>
+    <label class="f">自動完成時數<input type="number" id="st-auto" min="1" max="168" step="1" value="${esc(s.autoHours)}"><span class="small muted">打手回報打完後，顧客超過這麼多小時沒動作就自動結單（1–168）。</span></label>
+    <label class="f">逾時寬限（分鐘）<input type="number" id="st-grace" min="0" max="600" step="1" value="${esc(s.graceMin)}"><span class="small muted">超過預計結束時間這麼久還沒回報，打手會列入逾時並暫停接單（0–600）。</span></label>
     <label class="f">營業開始<select id="st-open">${options(HOURS, s.open)}</select></label><label class="f">營業結束（可跨日）<select id="st-close">${options(HOURS, s.close)}</select></label></div>
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
@@ -273,9 +279,13 @@ UI.actions['save-settings'] = () => {
   if ($('#st-open').value === $('#st-close').value) return UI.toast('營業開始和結束不能相同', 'bad');
   const long = Number($('#st-long').value);
   if (!(long >= 0.5 && long <= 24 && Number.isInteger(long * 2))) return UI.toast('長單門檻請填 0.5–24，以半小時為單位', 'bad');
+  const auto = Number($('#st-auto').value);
+  if (!(Number.isInteger(auto) && auto >= 1 && auto <= 168)) return UI.toast('自動完成時數請填 1–168 的整數', 'bad');
+  const grace = $('#st-grace').value === '' ? -1 : Number($('#st-grace').value);
+  if (!(Number.isInteger(grace) && grace >= 0 && grace <= 600)) return UI.toast('逾時寬限請填 0–600 的整數', 'bad');
   const pays = $$('#st-pays .rowbox').map(r => ({ id: r.dataset.id, name: $('[data-f="name"]', r).value.trim(), description: $('[data-f="desc"]', r).value.trim(), account: $('[data-f="account"]', r).value.trim(), active: $('[data-f="on"]', r).checked })).filter(m => m.name);
   const name = $('#st-name').value.trim() || Store.settings().name;
-  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long };
+  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace };
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
   const old = Store.settings().payments, cid = clubId();
   UI.dirty = false;

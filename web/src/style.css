@@ -414,3 +414,19 @@ body.is-admin .tabbar{display:none}
 .lk-own{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .lk-own .row{margin-bottom:10px}
 .lk-own .lk-thumb{margin-bottom:10px}
+/* 限時特價 */
+.tag.flash{background:var(--danger);color:var(--card)}
+s.was{color:var(--muted);font-weight:500;font-size:.85em}
+.flash-box{border:2px dashed var(--danger);border-radius:14px;padding:8px 10px}
+.flash-price{font-weight:900;font-size:1.5rem;color:var(--danger)}
+.flash-price .was{font-size:1rem}
+.price .now{color:var(--danger)}
+.kv.flash-sum{align-items:center}
+.kv.flash-sum b{color:var(--danger)}
+.fs-subs{flex:1 0 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
+.fs-sub{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
+.fs-sub>span{min-width:0;overflow-wrap:anywhere}
+.fs-sub .btn{flex:none}
+.relay-row{border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}
+.relay-log{margin-top:8px}
+.due-banner{border-color:var(--danger);color:var(--danger);margin-bottom:12px}

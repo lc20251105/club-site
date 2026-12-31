@@ -8,7 +8,7 @@ const Dispatch = {
     UI.modal({
       title: `直接指派 ${o.no}`,
       body: `<p>${esc(o.planName)}・${esc(startText(o))}・${staffDur(o)}</p><p class="small muted">只列出該時段在班且沒被訂走的打手。</p>
-        <div class="stack">${empty.map(([s, i]) => `<label class="f">位置 ${i + 1}${s.invite ? `（邀請中：${esc(Orders.pname(s.invite.playerId))}，指派會取代邀請）` : ''}<select data-slot="${i}" id="as-${i}"><option value="">先不指派</option>${free.map(p => `<option value="${esc(p.id)}">${esc(p.name)}・今天已接 ${Orders.todayCount(p.id)} 單</option>`).join('')}</select></label>`).join('')}</div>
+        <div class="stack">${empty.map(([s, i]) => `<label class="f">位置 ${i + 1}${s.invite ? `（邀請中：${esc(Orders.pname(s.invite.playerId))}，指派會取代邀請）` : ''}<select data-slot="${i}" id="as-${i}"><option value="">先不指派</option>${free.map(p => `<option value="${esc(p.id)}"${Overdue.optionAttr(p.id)}>${esc(p.name)}・今天已接 ${Orders.todayCount(p.id)} 單${Overdue.optionText(p.id)}</option>`).join('')}</select></label>`).join('')}</div>
         ${free.length ? '' : '<p class="err">這個時段沒有人有空，可以改發到搶單大廳。</p>'}<p class="err" id="as-err" role="alert"></p>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="as-ok">指派</button>',
       onMount: m => $('#as-ok', m).addEventListener('click', async () => {
@@ -51,7 +51,10 @@ PANELS.dispatch = el => {
   const det = o => `<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button>`;
   const act = (op, o, label, cls = '') => `<button class="btn sm ${cls}" data-act="op" data-op="${op}" data-id="${esc(o.id)}">${label}</button>`;
   const head = o => `<div class="kv"><span>時間</span><b>${longBadge(o.isLong)} ${esc(startText(o))}・${staffDur(o)}</b></div><div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)}</b></div><div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div>`;
+  const unfilled = all.filter(Relay.missing).sort(byStart);
   el.innerHTML = `<h2>派單台</h2>
+  ${Overdue.staffHTML()}
+  ${unfilled.length ? `<section id="relay-missing" style="margin-bottom:24px"><h3>接力單比例未填（${unfilled.length}）</h3><div class="grid">${unfilled.map(o => `<article class="card stripe" style="--stripe:var(--danger)" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${o.slots.map((s, i) => (Relay.warning(s) ? `<p class="err">位置 ${i + 1}（${esc(Orders.slotMembers(s).map(Orders.pname).join('→'))}）：${esc(Relay.warning(s))}</p>` : '')).join('')}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('')}</div></section>` : ''}
   <section id="disputes"><h3>爭議（${disputes.length}）</h3><div class="grid">${disputes.map(o => `<article class="card stripe" style="--stripe:var(--danger)" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="kv"><span>顧客說明</span><b>${esc(o.dispute.reason)}</b></div><div class="row" style="margin-top:12px">${roleNow() === 'accountant' ? '' : act('resolve', o, '裁定爭議')}${det(o)}</div></article>`).join('') || '<p class="muted">目前沒有爭議。</p>'}</div></section>
   <section id="openlist" style="margin-top:24px"><h3>待安排（${open.length}）</h3><div class="grid">${open.map(o => {
     const left = Orders.startsAt(o) - nowTpe();
@@ -111,7 +114,7 @@ PANELS.hall = el => {
   if (!cards) { el.innerHTML = head + loading; return; }
   const invites = isPlayer ? cards.filter(c => c.invited) : [];
   const rest = cards.filter(c => !invites.includes(c)), draw = isPlayer ? playerHallCard : staffHallCard;
-  el.innerHTML = `${head}${invites.length ? `<h3>隊友邀請（${invites.length}）</h3><div class="grid" style="margin-bottom:22px">${invites.map(draw).join('')}</div>` : ''}
+  el.innerHTML = `${head}${isPlayer ? Overdue.playerHTML() : ''}${invites.length ? `<h3>隊友邀請（${invites.length}）</h3><div class="grid" style="margin-bottom:22px">${invites.map(draw).join('')}</div>` : ''}
   <div class="grid">${rest.map(draw).join('') || '<div class="card empty">目前沒有懸賞單。</div>'}</div>`;
   if (isPlayer) Store.setPref('hall:' + meId(), JSON.stringify(Hall.actionable()));
 };

@@ -19,7 +19,7 @@ const Store = (() => {
   const emptySettings = () => ({ clubId: '', name: '', tagline: '', lineId: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', feeCommissioned: true, texts: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
-    walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
+    flashSales: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
   let data = empty();
   let me = null;             // { userId, roles, active, customer, playerId, application }
   let notice = '';           // 要顯示給使用者的狀態（例如帳號已停用）
@@ -36,6 +36,7 @@ const Store = (() => {
   function query(key, fn) {
     let m = memo.get(key);
     if (!m) memo.set(key, m = { value: undefined, stale: true, pending: false, error: '' });
+    m.fn = fn;
     if (m.stale && !m.pending) {
       m.pending = true; m.stale = false;
       fn().then(v => {
@@ -47,6 +48,13 @@ const Store = (() => {
     return m.value;
   }
   const staleAll = () => memo.forEach(m => { m.stale = true; });
+  /* 逾時是時間到了就成立，不會改版本號，要自己定期再問 */
+  let dueAt = 0;
+  function refreshDue() {
+    if (APP !== 'admin' || Date.now() - dueAt < 10000) return;
+    dueAt = Date.now();
+    memo.forEach((m, key) => { if (key.startsWith('due:')) { m.stale = true; query(key, m.fn); } });
+  }
 
   const mapPlan = p => ({ id: p.id, name: p.name, icon: p.icon, intro: p.intro, tags: p.tags, billing: p.billing, on: p.active, sort: p.sort,
     imagePath: p.image_path, image: Files.publicUrl(p.image_path),
@@ -60,23 +68,32 @@ const Store = (() => {
     const bill = one(o.order_bills), fin = one(o.order_finance), bounty = one(o.bounties);
     const slots = [...(o.order_slots || [])].sort((a, b) => a.idx - b.idx).map(s => {
       const f = one(s.slot_finance);
-      return { playerId: s.player_id || '', source: s.source, amount: s.amount, designateFee: s.designate_fee, bonus: s.bonus,
+      /* 接力過的位置才有 relay；第 0 位是原打手，最後一位是目前拿著位置的人 */
+      const relay = [...(s.slot_members || [])].sort((a, b) => a.seq - b.seq).map(m => {
+        const c = one(m.slot_member_contribs), mf = one(m.slot_member_finance);
+        return { seq: m.seq, playerId: m.player_id, contribution: c && c.contribution != null ? Number(c.contribution) : null, note: c ? c.note : '',
+          commissionPct: mf ? Number(mf.commission_pct) : null, got: mf ? mf.got : 0, clubCut: mf ? mf.club_cut : 0, playerShare: mf ? mf.player_share : 0,
+          bonus: mf ? mf.bonus : 0, extra: mf ? mf.extra : 0, tipShare: mf ? mf.tip_share : 0, feeExempt: mf ? mf.fee_exempt : 0, feeCommissioned: mf ? mf.fee_commissioned : true };
+      });
+      return { relay, playerId: s.player_id || '', source: s.source, amount: s.amount, designateFee: s.designate_fee, bonus: s.bonus,
         invite: s.invite_player_id ? { playerId: s.invite_player_id, from: s.invite_from_player_id } : null,
         commissionPct: f ? Number(f.commission_pct) : null, got: f ? f.got : 0, clubCut: f ? f.club_cut : 0, playerShare: f ? f.player_share : 0, extra: f ? f.extra : 0, tipShare: f ? f.tip_share : 0, feeExempt: f ? f.fee_exempt : 0, feeCommissioned: f ? f.fee_commissioned : true };
     });
     return {
-      id: o.id, no: o.order_no, createdAt: tpeStamp(o.created_at), createdIso: o.created_at, customerId: o.customer_id, planId: o.plan_id, planName: o.plan_name, subName: o.sub_name,
+      id: o.id, no: o.order_no, createdAt: tpeStamp(o.created_at), createdIso: o.created_at, updatedAt: o.updated_at, customerId: o.customer_id, planId: o.plan_id, planName: o.plan_name, subName: o.sub_name,
       unit: o.unit, billing: o.billing, qty: o.qty, hours: o.hours, reservedHours: o.reserved_hours, isLong: o.is_long, hoursMin: o.hours_min, teamSize: o.team_size, date: o.play_date, start: hourLabel(o.start_hour), startHour: o.start_hour,
       status: o.status, closedAt: tpeStamp(o.closed_at), rules: o.rules,
       report: o.report_at ? { by: o.report_by, at: tpeStamp(o.report_at), actual: o.report_actual, note: o.report_note, images: o.report_images || [], result: o.report_result || {} } : null,
       dispute: o.dispute_at ? { at: tpeStamp(o.dispute_at), reason: o.dispute_reason, images: o.dispute_images || [], result: o.dispute_result || '', note: o.dispute_note || '', by: o.dispute_by || '' } : null,
       addons: bill ? bill.addons : [], addonTotal: bill ? bill.addon_total : 0, due: bill ? bill.due : null, payMethod: bill ? bill.pay_method_id || '' : '',
+      flash: bill && bill.flash_price != null ? { label: bill.flash_label, price: bill.flash_price, list: bill.flash_list_price } : null,
       payStatus: bill ? bill.pay_status : '', wallet: !!(bill && bill.wallet), walletPrincipal: bill ? bill.wallet_principal : 0, walletBonus: bill ? bill.wallet_bonus : 0,
       walletRefunded: !!(bill && bill.wallet_refunded_at), payReport: bill ? bill.pay_report : '', payImages: bill ? bill.pay_images : [], note: bill ? bill.note : '',
       baseRate: fin ? Number(fin.base_rate) : null, received: fin ? fin.received : 0, cut: fin ? fin.cut : 0, share: fin ? fin.share : 0, bonus: fin ? fin.bonus : slots.reduce((n, s) => n + (s.playerId ? s.bonus : 0), 0),
       custTip: fin ? fin.cust_tip : 0, tip: fin ? fin.tip : 0,
       slots, bounty: bounty ? { amount: bounty.amount, note: bounty.note, solo: bounty.solo } : null,
-      tips: [...(o.tips || [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).map(t => ({ id: t.id, at: tpeStamp(t.created_at), amount: t.amount, parts: t.parts, method: t.method_id, report: t.report, status: t.status })),
+      tips: [...(o.tips || [])].sort((a, b) => a.created_at.localeCompare(b.created_at)).map(t => ({ id: t.id, at: tpeStamp(t.created_at), amount: t.amount, parts: t.parts, playerIds: t.player_ids, method: t.method_id, report: t.report, status: t.status })),
+      contribLog: [...(o.contribution_log || [])].sort((a, b) => a.id - b.id).map(x => ({ idx: x.idx, playerId: x.player_id, from: x.old_value == null ? null : Number(x.old_value), to: x.new_value == null ? null : Number(x.new_value), by: x.actor, at: tpeStamp(x.at) })),
       timeline: [...(o.order_events || [])].sort((a, b) => a.id - b.id).map(e => ({ at: tpeStamp(e.at), by: e.actor, text: e.text }))
     };
   }
@@ -111,22 +128,24 @@ const Store = (() => {
     const backoffice = APP === 'admin' && (staff || playerView);
     const mine = t => sb.from(t).select('*').eq('club_id', cid);
 
-    const [cs, clubRow, plans, players, pays, summary, walletPlans] = await Promise.all([
+    const [cs, clubRow, plans, players, pays, summary, walletPlans, flashSales] = await Promise.all([
       q(sb.from('club_settings').select('*').eq('club_id', cid).single()),
       q(sb.from('clubs').select('name').eq('id', cid).single()),
       q(sb.from('plans').select('*,sub_plans(*),addons(*)').eq('club_id', cid).order('sort').order('id')),
       q(sb.from('players').select('*').eq('club_id', cid).order('name').order('id')),
       q(sb.from('payment_methods').select('*').eq('club_id', cid).order('sort').order('id')),
       rpc('rating_summary', { p_club: cid }),
-      q(mine('wallet_plans').order('sort').order('pay_amount').order('id'))
+      q(mine('wallet_plans').order('sort').order('pay_amount').order('id')),
+      rpc('flash_sale_list', { p_club: cid })
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, longHours: Number(cs.long_order_hours), playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '' } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
+    next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active }));
     next.players = players.map(mapPlayer);
     /* 公開的只有每位打手的平均；逐筆評分另外依身分讀 */
     summary.forEach(x => {
@@ -164,9 +183,10 @@ const Store = (() => {
       }
 
       if (APP === 'site' || backoffice) {
-        const embed = APP === 'site' ? '*,order_bills(*),order_slots(*),order_events(*),tips(*),bounties(*)'
-          : staff ? '*,order_bills(*),order_finance(*),order_slots(*,slot_finance(*)),order_events(*),tips(*),bounties(*)'
-            : '*,order_slots(*,slot_finance(*)),order_events(*),bounties(*)';
+        const relayEmbed = 'slot_members(*,slot_member_contribs(*),slot_member_finance(*))';
+        const embed = APP === 'site' ? '*,order_bills(*),order_slots(*,slot_members(*)),order_events(*),tips(*),bounties(*)'
+          : staff ? `*,order_bills(*),order_finance(*),order_slots(*,slot_finance(*),${relayEmbed}),order_events(*),tips(*),bounties(*),contribution_log(*)`
+            : `*,order_slots(*,slot_finance(*),${relayEmbed}),order_events(*),bounties(*)`;
         const rows = APP === 'site' && !nextMe.customer.id ? [] : await fetchAll(() => {
           let x = sb.from('orders').select(embed).eq('club_id', cid);
           if (APP === 'site') x = x.eq('customer_id', nextMe.customer.id);
@@ -198,8 +218,8 @@ const Store = (() => {
         }
         /* 打手看顧客資料只能走 order_contact（電話永遠拿不到） */
         if (!staff && nextMe.playerId) {
-          await Promise.all(next.orders.filter(o => o.slots.some(s => s.playerId === nextMe.playerId || (s.invite && s.invite.playerId === nextMe.playerId))).map(async o => {
-            const key = `${o.id}|${o.status}`;
+          await Promise.all(next.orders.filter(o => o.slots.some(s => s.playerId === nextMe.playerId || (s.invite && s.invite.playerId === nextMe.playerId) || s.relay.some(m => m.playerId === nextMe.playerId))).map(async o => {
+            const key = `${o.id}|${o.status}|${o.updatedAt}`;
             if (!contacts.has(key)) { try { contacts.set(key, (await rpc('order_contact', { p_order: o.id }))[0] || {}); } catch (e) { return; } }
             const c = contacts.get(key);
             if (!next.customers.some(x => x.id === o.customerId && x.full)) next.customers = next.customers.filter(x => x.id !== o.customerId).concat({ id: o.customerId, nick: c.nick || '', gameId: c.game_id || '', line: c.line_id || '', phone: '', full: !!c.game_id });
@@ -208,6 +228,7 @@ const Store = (() => {
       }
     }
     data = next; me = nextMe; version = ver; loadedAt = Date.now();
+    flashSeen = flashKey();
     staleAll();
   }
 
@@ -219,11 +240,16 @@ const Store = (() => {
     return queued;
   }
 
+  /* 特價開始或結束不會改版本號，要自己看時間 */
+  const flashKey = () => data.flashSales.map(f => flashState(f)).join();
+  let flashSeen = '';
   let polling = false;
   async function poll() {
     if (polling || acting || document.hidden) return;
     polling = true;
     try {
+      if (me) refreshDue();
+      if (flashKey() !== flashSeen) { flashSeen = flashKey(); staleAll(); UI.softRender(); }
       if (me) {
         const v = await rpc('club_version', { p_club: data.settings.clubId });
         if (v !== version) { await reload(); UI.softRender(); }

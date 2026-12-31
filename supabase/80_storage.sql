@@ -23,7 +23,8 @@ $$ select (split_part(p_name,'/',2) = 'topups'   -- <club_id>/topups/<customer_i
                            and c.club_id = app.try_uuid(split_part(p_name,'/',1)) and app.is_my_customer(c.id))))
   or exists (select 1 from orders o where o.id = app.try_uuid(split_part(p_name,'/',2)) and o.club_id = app.try_uuid(split_part(p_name,'/',1))
      and (app.is_staff(o.club_id) or app.is_order_customer(o.id)
-          or exists (select 1 from order_slots s where s.order_id = o.id and s.player_id = app.my_player_id(o.club_id)))) $$;
+          or exists (select 1 from order_slots s where s.order_id = o.id and s.player_id = app.my_player_id(o.club_id))
+          or exists (select 1 from slot_members m where m.order_id = o.id and m.player_id = app.my_player_id(o.club_id)))) $$;
 
 revoke execute on function app.try_uuid(text), app.can_write_public_image(text), app.can_access_shot(text) from public;
 grant execute on function app.try_uuid(text), app.can_write_public_image(text), app.can_access_shot(text) to authenticated;

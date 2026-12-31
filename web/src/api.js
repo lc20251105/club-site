@@ -21,7 +21,7 @@ async function fetchAll(make) {
 
 function errText(e) {
   const code = (e && (e.code || e.error_code)) || '', msg = String((e && e.message) || e || '');
-  const AUTH = { invalid_credentials: '手機號碼或密碼不對', user_already_exists: '這個手機號碼已經註冊過了，請直接登入', weak_password: '密碼至少 8 個字',
+  const AUTH = { invalid_credentials: '手機號碼或密碼不對', user_already_exists: '這個手機號碼已經註冊過了，請直接登入', weak_password: '密碼至少 8 個字', same_password: '新密碼不能和舊密碼一樣', reauthentication_needed: '請先登出再重新登入，然後修改密碼',
     over_request_rate_limit: '嘗試太多次，請稍後再試', over_email_send_rate_limit: '嘗試太多次，請稍後再試', signup_disabled: '目前沒有開放註冊', email_address_invalid: '系統無法接受這個帳號，請聯絡客服' };
   if (AUTH[code]) return AUTH[code];
   if (/[\u4e00-\u9fff]/.test(msg)) return msg;

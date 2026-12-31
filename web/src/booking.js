@@ -1,5 +1,5 @@
 /* 方案彈窗與四步驟預約精靈 */
-const subPrice = (plan, sub) => `${money(sub.price)}<span class="small muted">／${plan.billing === 'hourly' ? '小時起' : esc(sub.unit)}</span>`;
+const subPrice = (plan, sub) => `${priceHTML(plan, sub)}<span class="small muted">／${plan.billing === 'hourly' ? '小時起' : esc(sub.unit)}</span>`;
 const qtyStepper = (unit, qty, act) => `<div class="row qty"><b>數量（${esc(unit)}）</b><button class="iconbtn" ${act} data-d="-1" aria-label="減少">－</button><b class="qtyn">${esc(qty)}</b><button class="iconbtn" ${act} data-d="1" aria-label="增加">＋</button></div>`;
 const radioCard = (on, attrs, title, desc, right = '') => `<button type="button" class="pick radio${on ? ' on' : ''}" role="radio" aria-checked="${on}" ${attrs}><span class="mark" aria-hidden="true">✓</span><span class="grow"><b>${title}</b>${desc ? `<br><span class="small muted">${desc}</span>` : ''}</span>${right ? `<span class="right">${right}</span>` : ''}</button>`;
 const addonChecks = (plan, chosen, attr) => (plan.addons.length ? `<h4 style="margin-top:16px">加購（可複選）</h4>${plan.addons.map(a => `<label class="check opt"><input type="checkbox" ${attr} value="${esc(a.id)}"${chosen.includes(a.id) ? ' checked' : ''}><span class="grow">${esc(a.name)}</span><b>+${money(a.price)}</b></label>`).join('')}` : '');
@@ -14,7 +14,7 @@ UI.actions.plan = btn => {
   const sel = { sub: 0, qty: 1, addons: [] };
   UI.modal({
     title: p.name,
-    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(!i, `data-sub="${i}"`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}${Orders.canDuo(p, s) ? `<br>可雙護${p.billing === 'hourly' ? '' : `（兩位共 ${money(s.priceDuo)}）`}` : '<br>限 1 位打手'} ${freeTag(s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
+    body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(!i, `data-sub="${i}"`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}${Orders.canDuo(p, s) ? `<br>可雙護${p.billing === 'hourly' ? '' : `（兩位共 ${money(duoNow(p, s))}）`}` : '<br>限 1 位打手'} ${freeTag(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
       <div id="pm-rules"></div>
       ${p.billing === 'hourly' ? `<p class="small muted" style="margin-top:10px">${HOURLY_NOTE}。未指定用上面的基本時薪。</p>` : ''}
       <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="err" id="pm-limit" role="status"></p>`,
@@ -98,11 +98,14 @@ const Booking = {
 function summaryHTML() {
   const s = Booking.s, p = Booking.plan(), sb = Booking.subPlan(), qt = Booking.quote();
   const addonNames = p ? p.addons.filter(a => s.addons.includes(a.id)) : [];
+  s.shownDue = qt ? qt.due : null;   // 顧客眼前看到的金額，送出時交給伺服器核對
+  const fl = qt && qt.flash;
   return `<aside class="card summary" id="summary"><h3>訂單明細</h3>
     <div class="kv"><span>方案</span><b>${p ? esc(p.name) : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>子方案</span><b>${esc(sb.name)} × ${esc(s.qty)}${esc(sb.unit)}</b></div>` : ''}
     ${qt ? qt.amounts.map((a, i) => `<div class="kv"><span>${qt.team_size === 2 ? `位置 ${i + 1}` : '打手'}・${esc(playerName(s.players[i]))}</span><b data-amount="${i}">${money(a - qt.fees[i])}</b></div>${qt.fees[i] ? `<div class="kv fee"><span>指定費（${esc(playerName(s.players[i]))}）</span><b>+${money(qt.fees[i])}</b></div>` : ''}`).join('') : ''}
     ${addonNames.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
+    ${fl ? `<div class="kv flash-sum" id="sum-flash"><span>${flashTag(fl.label)}</span><b><s class="was">${money(fl.list_total)}</s> ${money(fl.total)}</b></div><p class="small muted" style="margin:2px 0">${fl.remaining != null ? `剩 ${esc(fl.remaining)} 單・` : ''}到 ${esc(flashTime(fl.ends_at))} 截止，以送出預約的時間為準。</p>` : ''}
     <div class="kv"><span>時間</span><b>${s.hour != null ? `${esc(fmtDate(s.date))} ${hourLabel(s.hour)}` : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>時數</span><b id="sum-dur">${durText(Booking.duration(), sb.hoursMin)}</b></div>${Booking.isLong() ? `<p class="small">${LONG_NOTE}。</p>` : ''}` : ''}
     <div class="kv total"><span>應付金額</span><span class="price" id="due">${qt ? money(qt.due) : p ? '計算中…' : money(0)}</span></div>
@@ -113,7 +116,7 @@ function summaryHTML() {
 function stepPlan() {
   const s = Booking.s, p = Booking.plan();
   return `<h3>1. 選方案</h3><div class="picks">${activePlans().map(x => `<button class="pick${x.id === s.planId ? ' on' : ''}" data-act="bplan" data-id="${esc(x.id)}"><span class="pic">${icon(x.icon)}</span><span class="grow"><b>${esc(x.name)}</b><br><span class="small muted">${money(minPrice(x))} 起</span></span></button>`).join('')}</div>
-  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}`, `<b class="price">${money(x.price)}</b>`)).join('')}</div>
+  ${p ? `<h3 style="margin-top:22px">子方案</h3><div class="picks" role="radiogroup">${p.subs.map((x, i) => radioCard(i === s.sub, `data-act="bsub" data-i="${i}"`, esc(x.name), `${esc(x.desc)} ${freeTag(x)}${flashLine(p, x)}`, `<b class="price">${priceHTML(p, x)}</b>`)).join('')}</div>
   <div style="margin-top:14px">${qtyStepper(Booking.subPlan().unit, s.qty, 'data-act="bqty"')}<span class="small muted" id="bk-dur">${durText(Booking.duration(), Booking.subPlan().hoursMin)}</span></div>
   ${Booking.isLong() ? `<p class="small" id="bk-long">${LONG_NOTE}。</p>` : ''}
   ${addonChecks(p, s.addons, 'data-change="baddon"')}` : ''}`;
@@ -170,6 +173,7 @@ function stepDone() {
     <div style="text-align:left;margin:18px 0"><div class="kv"><span>方案</span><b>${esc(o.planName)}・${esc(o.subName)} × ${esc(o.qty)}</b></div>
     <div class="kv"><span>打手（${esc(o.teamSize)} 位）</span><b>${esc(teamNames(o))}</b></div><div class="kv"><span>時間</span><b>${esc(startText(o))}</b></div><div class="kv"><span>時數</span><b>${durText(o.hours, o.hoursMin)}</b></div>${o.isLong ? `<p class="small">${LONG_NOTE}。</p>` : ''}
     ${slotLines(o)}${feeLines(o)}${o.addons.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
+    ${o.flash ? `<div class="kv"><span>優惠</span><b>${flashPaid(o)}</b></div>` : ''}
     <div class="kv"><span>應付金額</span><b class="price">${money(o.due)}</b></div><div class="kv"><span>付款方式</span><b>${esc(m.name)}</b></div>
     ${o.wallet ? '' : `<div class="kv"><span>收款資訊</span><b>${esc(m.account)}</b></div>`}<div class="kv"><span>付款狀態</span><b>${badge(o.payStatus, PAY_BADGE)}</b></div></div>
     ${o.wallet ? '<p class="small muted">已用儲值餘額付款，不需要回報。</p>' : `<p class="small muted">${esc(m.desc)}</p>`}
@@ -226,7 +230,8 @@ UI.actions.bsubmit = async () => {
   if (!Booking.timeValid()) { s.hour = null; s.step = 3; s.error = '請選擇預約日期與時間（原時段可能剛被訂走）'; return UI.render(); }
   if (!(s.nick || '').trim() || !(s.gameId || '').trim()) return bError('請填寫暱稱與遊戲 ID');
   if (!s.method) return bError('目前沒有可用的付款方式，請聯絡客服');
-  const input = { ...Booking.input(), date: s.date, start: hourLabel(s.hour), note: s.note.trim(), ...(s.method === 'wallet' ? { pay_with_wallet: true } : { pay_method_id: s.method }) };
+  if (s.shownDue == null) return bError('金額計算中，請稍候再送出');
+  const input = { ...Booking.input(), date: s.date, start: hourLabel(s.hour), note: s.note.trim(), expected_total: s.shownDue, ...(s.method === 'wallet' ? { pay_with_wallet: true } : { pay_method_id: s.method }) };
   const ok = await act(async () => {
     try {
     await rpc('join_club', { p_slug: CFG.clubSlug, p_nick: s.nick.trim(), p_game_id: s.gameId.trim(), p_line_id: (s.line || '').trim() });

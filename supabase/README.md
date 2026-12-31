@@ -3,13 +3,21 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～17`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～25`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
 - `15_customers.sql`：`customer_list(p_club)`、`customer_orders(p_club, p_customer)`（老闆、會計、客服）
 - `16_half_hours.sql`：時數與開始時間以半小時為單位（`13.5` = 13:30）；`club_settings.long_order_hours`（長單門檻，預設 8）、`sub_plans.hours_is_minimum`（「預估至少」）、`orders.reserved_hours`／`is_long`／`hours_min`
 - `17_expiry_and_fee.sql`：儲值期限（`wallet_plans.valid_days`、`wallet_topups.valid_days`、`wallets.expires_at`、RPC `wallet_set_expiry`）與「指定費是否抽成」（`club_private.fee_commissioned`），規則見下面兩節
+- `18_player_categories.sql`：打手分類由老闆自訂（`set_player_categories`）
+- `19_pay_adjustments.sql`：手動加薪／扣薪（`pay_adjustments`）；`payroll` 多一欄 `adjust`，`revenue_summary` 一併扣掉
+- `20_customer_edit_order_delete.sql`：員工修改顧客資料（`update_customer`）、暱稱等不得等於密碼、老闆刪除訂單（`delete_order`、`order_deletions`），規則見「修改顧客資料與刪除訂單」
+- `21_accountant_pay_owner_only.sql`：會計的薪水只有老闆能調整
+- `22_flash_sale.sql`：限時特價（`flash_sales`），規則見「限時特價」
+- `23_auto_complete_hours.sql`：自動完成時數由老闆設定（`club_settings.auto_complete_hours`，1～168，預設 24）；`auto_complete_due` 依各店的值
+- `24_relay.sql`：接力（中途換打手），規則見「接力」
+- `25_overdue.sql`：逾時沒回報結單，規則見「逾時沒回報」
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -20,13 +28,15 @@
 | clubs / club_settings | 名稱、標語、LINE、外觀、營業時段 | 所有人 |
 | club_private | 抽成 %、抽成說明 | 老闆、會計 |
 | plans / sub_plans / addons / payment_methods | 方案與收款方式 | 所有人（下架的只有員工） |
+| flash_sales | 限時特價 | 進行中與即將開始的所有人可讀；老闆看全部；寫入只走 RPC |
 | players | 打手公開檔案、時薪、指定費、班表 | 所有人（未上架：員工與本人） |
 | player_private | 打手綁定帳號、個人抽成 | 老闆、會計、本人 |
 | memberships | 每人在每家的身分（`roles` 陣列，一定含 customer）與啟用狀態 | 本人（啟用中）、老闆 |
 | staff_applications | 員工申請 | 本人、老闆 |
 | member_pay / pay_entries | 固定薪資設定／每月時數或單數 | 本人、會計、老闆（會計與老闆可直接寫） |
 | self_assign_log | 把單派給自己的紀錄 | 老闆 |
-| account_audit | 身分、停用、重設密碼、來客合併紀錄 | 老闆 |
+| account_audit | 身分、停用、重設密碼、來客合併、修改顧客資料紀錄 | 老闆 |
+| order_deletions | 已刪除訂單：單號、下單時間、金額、顧客 id、刪除者、時間、原因（不含暱稱） | 老闆、會計 |
 | customers | 暱稱、遊戲 ID、LINE、電話 | 本人、客服、會計、老闆 |
 | orders | 訂單主體、回報、爭議（不含金額） | 顧客本人、該單打手、員工、大廳開放中的單（打手） |
 | order_bills | 應收、加購、付款狀態與回報、備註 | 顧客本人、員工 |
@@ -34,9 +44,15 @@
 | order_slots | 打手位置、位置金額、指定費、懸賞、邀請 | 同 orders |
 | slot_finance | 該位置抽成 %、抽成、分潤、小費 | 會計、老闆、該位置打手 |
 | bounties | 搶單中的單 | 員工、打手 |
-| order_events | 時間軸 | 顧客本人、該單打手、員工 |
+| order_events | 時間軸（`internal=true`：延長、逾時、解除鎖定） | 顧客本人、該單打手、員工；internal 的顧客看不到 |
 | tips | 小費 | 顧客本人、會計、老闆 |
+| slot_members | 接力位置的參與者（`seq` 0＝原打手）；沒接力的位置沒有列。`order_slots.player_id`＝目前拿著位置、負責回報的人 | 同 order_slots |
+| slot_member_contribs | 各參與者「打了多少（萬）」`contribution`（null＝沒填）、交接備註 | 員工、該單打手（顧客看不到） |
+| slot_member_finance | 各參與者的抽成 %（加入時凍結）、分到的實收、抽成、分潤、懸賞加給、手動加給、小費、免抽指定費；`slot_finance` 存整個位置的合計 | 老闆、會計、本人 |
+| contribution_log | 「打了多少」每次變動：誰、何時、位置、誰的值、舊→新 | 老闆 |
+| slot_overdue | 位置的延長期限 `extended_until`、已通知的期限、手動解除的人與時間 | 老闆、客服、拿著位置的打手 |
 | reviews | 陪陪評分表（每單每打手一份：四項分數＋意見） | 該店老闆、客服、填寫的顧客；公開只有 `rating_summary` 的平均 |
+| pay_adjustments | 手動加薪（正）／扣薪（負）：月份、金額、原因、建立與作廢的人和時間；只能新增與作廢 | 會計、老闆（員工經 `my_pay_adjustments` 看自己未作廢的） |
 | payouts / expenses | 發薪紀錄／支出 | 會計、老闆（打手看得到自己的發薪） |
 | notifications | 通知（每位收件人一列） | 本人 |
 
@@ -76,10 +92,20 @@
 | 看自己的薪資 | | ✓ | ✓ | ✓ | ✓ |
 | 重設密碼、停用帳號 | | | 只限純顧客 | | ✓ |
 | 方案、打手、設定、抽成、審核員工、改身分 | | | | | ✓ |
+| 修改顧客暱稱／遊戲 ID／LINE ID | | | ✓ | | ✓ |
+| 刪除已取消且沒收過錢的訂單 | | | | | ✓ |
 
 - 改動「已結單」的訂單（指派、改狀態、取消）只有老闆可以。
 - 防弊：自己有接的單，非老闆不能裁定爭議；在「待顧客確認／有爭議」時也不能改狀態、取消、改派；不能自己把它改成已結單。
 - 員工把單派給自己、代客下單指定自己、搶自己發的懸賞，都寫入 `self_assign_log` 與時間軸。
+
+## 修改顧客資料與刪除訂單
+- `update_customer` 的參數傳 null 代表不改。訂單本身沒有暱稱、遊戲 ID 的副本（畫面即時讀 `customers`）。改暱稱時一併換掉抄過舊暱稱的欄位：`reviews.nickname`、`order_events.actor`、`wallet_txns.actor`；打手名稱若和舊暱稱完全相同（由暱稱帶出來的）也一起改。
+- **不會改到**的自由文字：`notifications.text`（儲值申請通知含暱稱）、`account_audit.detail`（合併來客紀錄含來客暱稱與電話）、各種備註。要清除得由管理者在 SQL Editor 處理。
+- **隱私**：稽核紀錄與刪除紀錄都不存暱稱內容（舊暱稱可能是誤填的密碼），只記誰、何時、哪位顧客、改了哪些欄位。
+- **暱稱≠密碼**：`join_club` 與 `update_customer` 由 `app.nick_is_password` 比對（比對出錯一律放行）。`update_customer` 只在呼叫者本來就能重設該帳號密碼（或就是本人）時比對，避免拿它猜員工密碼；因此客服改員工資料時不比對。改密碼（`updateUser`、`reset_password`）不檢查新密碼是否等於暱稱。
+- **刪除訂單**：只有「已取消」且沒有任何金流（付款回報或確認、實收、儲值流水、小費、加給、結單後已發薪）的單。會連同時間軸、通知、派給自己的紀錄、評分一起刪除，無法復原。
+- 刪單**不會刪 Storage 截圖**：`order-shots/<club_id>/<order_id>/` 底下的檔案（打手回報、爭議截圖）會留著，網站上沒有人再讀得到，需要時在 Supabase Storage 手動刪。
 
 ## 帳號與登入
 - 登入用 Email＋密碼，Email 是 `<手機號碼>@phone.invalid`（例 `0912345678@phone.invalid`），不寄任何驗證。帳號的電話由伺服器從這裡取得，前端傳的不算。
@@ -91,10 +117,38 @@
 - `free_designate`：指定打手不收指定費。`rules`：完成條件（下單時抄到 `orders.rules`）。
 - 顧客自己下的單，最多同時 3 筆「未付款或已回報未確認」且未取消、未結單。客服／老闆代建的不受限、也不佔額度。
 
+## 限時特價
+- 一個特價掛在一個子方案上：`price`（低於原價）、`starts_at`／`ends_at`（可跨日）、`quota`（前 N 張單，null＝不限）、`label`（20 字內，預設「限時特價」）、`active`。同一子方案同時只能有一個「啟用中且還沒結束」的特價（已額滿也算，要先停用才能開新的）。計時單不能設（價錢來自打手時薪）。
+- 用不用特價看**下單當下**的伺服器時間，和預約哪一天無關。條件：啟用、`starts_at ≤ now() < ends_at`、已用 < quota、特價仍低於目前原價。不符合就用原價，不會擋下單。
+- 一張單占一個名額（不論數量）。`used`＝用了這個特價且未取消的訂單數，每次現算（沒有計數器）；取消的單自動還名額。`create_order` 先 `for update` 鎖住特價列再算價，同時搶最後一個名額只有一張拿到。已取消的單被員工改回其他狀態時保留原價錢，已用數可能超過 quota。
+- 只換掉子方案的單價；指定費、加購照舊。雙護總價折掉和單人一樣的金額（雙護總價＝單人價時，結果就是特價）。
+- 訂單把 `flash_sale_id`、`flash_label`、`flash_price`、`flash_list_price` 記在 `order_bills`，金額照舊存在位置與帳單上，之後改特價或原價不影響舊單。
+- `create_order` 的 `p_input.expected_total`（選填）＝畫面上的應付金額；和伺服器算的不同就整筆不成立（「特價已結束或名額已滿，價格已更新，請再確認一次」）。不帶就照伺服器算的收。
+- 員工代客下單一樣套用；員工自己改了應收金額（`due_override`）的單不算用特價、不占名額。
+- 有訂單用過（含已取消的單）的特價不能刪，只能停用。
+- RPC：`flash_sale_list(p_club)`（公開；含剩餘單數）、`save_flash_sale(p_club, p_id, p_sub, p_price, p_starts, p_ends, p_quota, p_label, p_active)`、`set_flash_sale_active(p_id, p_active)`、`delete_flash_sale(p_id)`（後三個限老闆）。`quote_order` 多回傳 `flash`。
+
+## 接力（中途換打手）
+- 客服／老闆對「已排定、進行中、待顧客確認、有爭議」的單，在某個位置 `add_relay` 加接手打手；原打手留在單上，位置改由接手者持有（只有他能回報）。每個位置最多 4 人、同一人在一張單只能出現一次。接力過的位置不能改派或退單，只能 `remove_relay` 撤掉最後一位。交棒的人之後的時段視為有空。
+- `set_contribution`：打手只能填自己的、且結單前；客服、老闆可改任何人的；結單後只有老闆能改（重算分帳並記 `contribution_log`）。數字 ≥ 0、最多兩位小數。
+- **分帳**：位置金額按「打了多少」比例分成整數，尾差給原打手；每人用自己的抽成 %。全部沒填或合計 0 → 平分；只有部分人沒填 → 沒填的以 0 計。指定費整筆給原指定的打手；搶單加給與手動加給按比例分。結單時有人沒填會通知客服、老闆。
+- 小費逐人填（`add_tip` 的 `p_parts` 依位置、再依接手順序展開）。評分只給目前持有位置的打手。薪資與業績的單數：每位參與者各算 1 單。
+- 結單後改比例若該月已發薪：照樣重算，`set_contribution` 回傳 `{"paid":[名字]}`、畫面提醒；**不會改已有的發薪紀錄**，差額自行用手動加扣處理。
+
+## 逾時沒回報
+- 預計結束＝`orders.ends_at`（開始＋預估時數）。長單（`is_long`）沒有固定結束時間，不列入。
+- 過了預計結束，打手可選「回報結單」（忘了按開始的「已排定」單也能回報）或「還沒打完，繼續打」（`extend_slot`，1～480 分鐘，次數不限），期限到會再問。
+- 超過 `max(預計結束, extended_until)`＋`overdue_grace_minutes`（老闆設定，0～600，預設 30）仍沒動作＝逾時：派單台警示（只有老闆、客服），該打手在這家俱樂部**不能接任何新單**（搶單、邀請、懸賞、指派、顧客指定預約）；老闆可強制指派，客服不行。回報、繼續打、或員工「解除鎖定」（`unlock_overdue`，預設再給 60 分鐘）後立刻解鎖。鎖定是呼叫當下由資料算的，不等排程。
+- 逾時的「已排定」單打手不能自己退單。
+- 通知由 `flag_overdue()` 發（老闆、客服、打手；每次逾時一次），`auto_complete_due()` 會順便呼叫它，所以**不需要新的排程**。
+- 套用 25 時，已經過預計結束的舊單（已排定／進行中、非長單）會先給 24 小時，不會一上線就鎖人。
+
 ## RPC（`supabase.rpc(名稱, {參數})`）
 | 名稱與參數 | 回傳／說明 |
 |---|---|
-| `join_club(p_slug, p_nick, p_game_id, p_line_id)` | 俱樂部 id。註冊後、下單前先呼叫；也用來改自己的暱稱等。停用帳號會被拒 |
+| `join_club(p_slug, p_nick, p_game_id, p_line_id)` | 俱樂部 id。註冊後、下單前先呼叫；也用來改自己的暱稱等。停用帳號會被拒；三個欄位不能和密碼一樣 |
+| `update_customer(p_customer, p_nick, p_game_id, p_line_id)` | 老闆、客服；null = 不改；暱稱 1～30 字，其餘最多 40 字 |
+| `delete_order(p_order, p_reason)` | 老闆；只限已取消且沒收過錢的單；p_reason 選填、最多 100 字 |
 | `apply_staff(p_club, p_roles, p_note)` | 申請 id；p_roles ⊆ player, cs, accountant |
 | `review_application(p_id, p_approve, p_roles, p_player_id)` | 老闆；p_roles null = 照申請的 |
 | `set_member_roles(p_club, p_user, p_roles, p_player_id)` | 老闆；整組取代。回傳打手 id 或 null |
@@ -121,9 +175,18 @@
 | `add_ratings(p_order, p_ratings)` | `[{"player_id","skill","voice","emotion","overall","comment"}]`，只放有填的打手 |
 | `rating_summary(p_club)` | 公開：每位打手的 rating_count、四項平均、average（四項平均） |
 | `ledger(p_club, p_from, p_to)`、`revenue_summary(p_club, p_month)` | 月份 `YYYY-MM` |
-| `payroll(p_club, p_month)`、`payroll_detail(p_club, p_month, p_player)`、`mark_paid(p_club, p_month, p_player, p_user)` | 薪資表：`share`（訂單分潤，含加給）、`fixed_pay`、`total`。非會計／老闆只拿得到自己的 |
+| `payroll(p_club, p_month)`、`payroll_detail(p_club, p_month, p_player)`、`mark_paid(p_club, p_month, p_player, p_user)` | 薪資表：`share`（訂單分潤，含加給）、`fixed_pay`、`adjust`（手動加扣）、`total`＝三者相加（可能為負）。非會計／老闆只拿得到自己的 |
+| `add_pay_adjustment(p_club, p_player, p_user, p_month, p_amount, p_reason)`、`void_pay_adjustment(p_id)` | 會計、老闆；打手帶 p_player、其他員工帶 p_user。金額非 0、絕對值 ≤ 1,000,000，原因 1～100 字；會計不能加扣或作廢自己的 |
+| `pay_adjustments_list(p_club, p_month)` | 會計、老闆；含作廢紀錄、建立與作廢者名稱 |
+| `my_pay_adjustments(p_club, p_month)` | 員工本人、不含作廢；p_month 省略＝最近 50 筆 |
 | `order_contact(p_order)` | `nick, game_id, line_id, phone`（依身分給） |
-| `auto_complete_due()` | 只給排程 |
+| `add_relay(p_order, p_slot, p_player, p_note)`、`remove_relay(p_order, p_slot)` | 客服、老闆 |
+| `set_contribution(p_order, p_slot, p_player, p_value)` | 打手（自己）、客服、老闆；p_value null＝清空；回傳 `{paid:[名字]}` |
+| `extend_slot(p_order, p_slot, p_minutes)` | 拿著位置的打手，過了預計結束才能用；回傳新期限 |
+| `unlock_overdue(p_order, p_slot, p_minutes)` | 客服、老闆；p_minutes 預設 60 |
+| `overdue_list(p_club)`、`my_due_slots(p_club)` | 老闆客服的警示清單／打手自己過了預計結束的位置 |
+| `auto_complete_due()` | 只給排程；依各店時數自動結單，並呼叫 `flag_overdue()` |
+| `flag_overdue()` | service_role；記錄逾時並發通知 |
 
 `p_input`：`{plan_id, sub_plan_id, qty, team_size, player_ids:[id|null], addon_ids:[], date:"YYYY-MM-DD", start:"HH:00", note, pay_method_id}`。
 `date` 是營業日，凌晨時段算前一天（`01:00` = 該營業日的 25 點）。客服／老闆代客下單多帶 `customer_id` 或 `customer_nick`＋`customer_phone`，可帶 `designate:[bool]`、`due_override`。
@@ -137,8 +200,8 @@
 金額的預期值取自展示版 `test.js`（750、1380、850、1410、抽成 104＋144）。另外測試會直接載入展示版 `orders.js`，用同樣輸入比對報價（72 組）、分攤與抽成進位（400 組隨機）、整條結單＋小費流程。找不到展示版原始碼時，這些比對會顯示 SKIP 或略過。
 
 ## 之後套到真的 Supabase
-1. Authentication：開啟 Email 登入、**關閉 Confirm email**，最短密碼設 8。
-2. SQL Editor 依序執行 `migrations/*.sql`，再跑 `80_storage.sql`、`90_cron.sql`。
+1. Authentication：開啟 Email 登入、**關閉 Confirm email**，最短密碼設 8。使用者自己「修改密碼」走 Supabase Auth 的 `updateUser`，若開了 Secure password change，登入超過一段時間會要求重新登入。
+2. SQL Editor 依序執行 `migrations/*.sql`（01～25；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
 3. 執行 `seeds/clubs.sql`（抽成預設 18%）。收款方式要老闆在後台新增，否則顧客無法下單。
 4. 老闆先在網站註冊，再手動設定：
    ```sql

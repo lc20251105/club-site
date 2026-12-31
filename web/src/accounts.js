@@ -4,7 +4,7 @@ const Accounts = (() => {
   const ALL = [...APPLY, ['owner', '老闆']];
   const PAY_TYPES = { monthly: '月薪', hourly: '時薪', per_order: '按單' };
   const UNIT_LABEL = { monthly: '', hourly: '本月時數', per_order: '本月單數' };
-  const nameOf = uid => { const a = Store.list('accounts').find(x => x.user_id === uid); return a ? a.nick || a.player_name || fmtPhone(a.phone) || '（未命名）' : uid === (Store.me || {}).userId ? '我' : '（其他帳號）'; };
+  const nameOf = uid => { const a = Store.list('accounts').find(x => x.user_id === uid); const c = !a && Store.get('customers', uid); return a ? a.nick || a.player_name || fmtPhone(a.phone) || '（未命名）' : c ? c.nick || fmtPhone(c.phone) || '（未命名）' : uid === (Store.me || {}).userId ? '我' : '（其他帳號）'; };
   const roleText = roles => roles.filter(r => r !== 'customer').map(r => (ALL.find(x => x[0] === r) || [r, r])[1]).join('、') || '顧客';
   const checks = (list, chosen) => list.map(([v, t]) => `<label class="check"><input type="checkbox" value="${v}"${chosen.includes(v) ? ' checked' : ''}>${t}</label>`).join('');
 
@@ -44,7 +44,7 @@ const Accounts = (() => {
     const apps = Store.list('applications').filter(a => a.status === 'pending');
     const unbound = Store.list('players').filter(p => !p.userId);
     const audit = Store.list('audit'), self = Store.list('selfLog');
-    const ACT = { set_roles: '設定身分', activate: '啟用', deactivate: '停用', reset_password: '重設密碼', link_walkin: '合併來客' };
+    const ACT = { set_roles: '設定身分', activate: '啟用', deactivate: '停用', reset_password: '重設密碼', link_walkin: '合併來客', update_customer: '修改顧客資料' };
     const SELF = { assign: '派單給自己', create_order: '代客下單指定自己', claim_own_bounty: '接了自己發的懸賞' };
     el.innerHTML = `<h2>帳號管理</h2>
     ${boss ? `<section id="applications"><h3>待審申請（${apps.length}）</h3><div class="grid">${apps.map(a => `<article class="card stripe application" style="--stripe:#e2a93f" data-app="${esc(a.id)}" data-user="${esc(a.user_id)}">

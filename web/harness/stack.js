@@ -113,7 +113,7 @@ function serve(db) {
 
   async function auth(req, res, url) {
     const p = url.pathname.slice('/auth/v1/'.length);
-    const body = req.method === 'POST' ? JSON.parse((await readBody(req)).toString() || '{}') : {};
+    const body = req.method === 'POST' || req.method === 'PUT' ? JSON.parse((await readBody(req)).toString() || '{}') : {};
     if (p === 'signup') {
       const email = String(body.email || '').toLowerCase();
       if (!email || String(body.password || '').length < 8) return authErr(res, 422, 'weak_password', 'Password should be at least 8 characters');
@@ -137,7 +137,17 @@ function serve(db) {
     }
     const c = verify(bearer(req));
     if (p === 'logout') return send(res, 204, '');
-    if (p === 'user' && c && c.sub) {
+    if (p === 'user' && req.method === 'PUT' && c && c.sub) {
+      const u = (await db.query('select id, email, encrypted_password from auth.users where id = $1', [c.sub])).rows[0];
+      if (u) {
+        const pass = String(body.password || '');
+        if (pass.length < 8) return authErr(res, 422, 'weak_password', 'Password should be at least 8 characters');
+        if (bcrypt.compareSync(pass, u.encrypted_password)) return authErr(res, 422, 'same_password', 'New password should be different from the old password.');
+        await db.query('update auth.users set encrypted_password = $2 where id = $1', [u.id, bcrypt.hashSync(pass, 6)]);
+        return send(res, 200, userOut(u));
+      }
+    }
+    if (p === 'user' && req.method === 'GET' && c && c.sub) {
       const u = (await db.query('select id, email from auth.users where id = $1', [c.sub])).rows[0];
       if (u) return send(res, 200, userOut(u));
     }

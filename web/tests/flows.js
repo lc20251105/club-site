@@ -692,6 +692,7 @@ test('F1 申請成為員工→老闆核准兩種身分→身分切換→帳號�
   await u.fill('#lg-gameid', 'STAFF-1');
   await u.click('#lg-ok');
   await u.waitForSelector('#lg-form', { state: 'detached' }); await settle(u);
+  await u.waitForFunction(() => document.querySelector('#userbtn').textContent === '新員工');   // 註冊視窗先關、帳號資料稍後才載入完
   await u.click('#userbtn');
   await u.click('[data-apply]');
   await u.check('#ap-roles input[value="player"]');
@@ -842,7 +843,7 @@ test('F5 CSV（BOM、合計＝各列相加）與老闆匯出備份', async () =>
   const parse = text => text.split('\r\n').map(line => { const out = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; });
   const get = async sel => { const [d] = await Promise.all([boss.waitForEvent('download'), boss.click(sel)]); return fs.readFileSync(await d.path()); };
   const notes = [];
-  for (const [kind, keys] of [['ledger', ['應收', '實收', '俱樂部抽成', '打手分潤', '加給']], ['expenses', ['金額']], ['payroll', ['實收合計', '分潤', '固定薪資', '合計', '尚未發放']]]) {
+  for (const [kind, keys] of [['ledger', ['應收', '實收', '俱樂部抽成', '打手分潤', '加給']], ['expenses', ['金額']], ['payroll', ['實收合計', '分潤', '固定薪資', '加扣', '合計', '尚未發放']]]) {
     const buf = await get(`[data-act="csv"][data-kind="${kind}"]`);
     assert(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, kind + ' 沒有 BOM');
     const rows = parse(buf.toString('utf8').slice(1));
@@ -862,6 +863,68 @@ test('F5 CSV（BOM、合計＝各列相加）與老闆匯出備份', async () =>
   assert(!JSON.stringify(json).includes('encrypted_password'), '備份含密碼');
   assert(json.tables.orders.every(o => o.club_id === club('lc')), '備份混到另一家');
   return notes.join('、') + `、備份 ${Object.keys(json.tables).length} 張表`;
+});
+
+test('F5a 手動扣薪：薪資表合計跟著變、打手看得到、作廢後回復', async () => {
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'payroll');
+  const pid = players().p1, row = `tr[data-player="${pid}"]`;
+  const total = async () => num(await boss.textContent(`${row} td[data-col="total"]`));
+  const waitTotal = v => boss.waitForFunction(([s, want]) => Number(document.querySelector(s)?.textContent.replace(/[^0-9\-]/g, '')) === want, [`${row} td[data-col="total"]`, v]);
+  const before = await total();
+  await boss.click(`${row} [data-act="adjust"]`);
+  await boss.check('input[name="aj-kind"][value="-1"]');
+  await boss.fill('#aj-amount', '137');
+  await boss.click('#aj-ok');
+  eq(await boss.textContent('#aj-err'), '請填寫原因', '原因必填');
+  await boss.fill('#aj-reason', '遲到扣款');
+  await boss.click('#aj-ok');
+  await waitTotal(before - 137);
+  await boss.waitForSelector('#aj-list [data-void]');
+  eq(num(await boss.textContent(`${row} td[data-col="adjust"]`)), -137, '加扣欄');
+  const p1 = await open({ user: 'p1', admin: true, view: 'mobile' });
+  await p1.waitForSelector('#my-adjust td:has-text("遲到扣款")');
+  assert((await p1.textContent('#my-adjust')).includes('-$137'), '打手看不到扣薪金額');
+  eq(num(await p1.textContent('#pb-adjust')), -137, '看板加扣');
+  eq(num(await p1.textContent('#pb-total')), before - 137, '看板合計');
+  await boss.click('#aj-list [data-void]');
+  await boss.click('.modal [data-ok]');
+  await waitTotal(before);
+  await boss.waitForSelector('#aj-list s:has-text("遲到扣款")');
+  assert((await boss.textContent('#aj-list')).includes('已作廢'), '沒有標示作廢者');
+  await p1.waitForSelector('#my-adjust td:has-text("遲到扣款")', { state: 'detached', timeout: 10000 });
+  return `合計 ${before} → ${before - 137} → ${before}`;
+});
+
+test('F5b 自己修改密碼：新密碼可登入、舊密碼不行', async () => {
+  const key = await newCustomer('改密碼客');
+  const { phone, password } = T.data.users[key];
+  const p = await open({});
+  await login(p, key);
+  await p.click('#userbtn');
+  await p.click('.modal [data-password]');
+  eq(await p.getAttribute('#pw-new', 'autocomplete'), 'new-password', 'autocomplete');
+  await p.fill('#pw-new', 'changed-pass-1');
+  await p.fill('#pw-again', 'changed-pass-2');
+  await p.click('#pw-ok');
+  eq(await p.textContent('#pw-err'), '兩次輸入的密碼不一樣', '兩次不同');
+  await p.fill('#pw-again', 'changed-pass-1');
+  await p.click('#pw-ok');
+  await p.waitForSelector('#pw-form', { state: 'detached' });
+  await p.waitForSelector('.toast:has-text("密碼已修改")');
+  const fresh = await open({});
+  fresh.allow = [/400/];
+  await fresh.click('#userbtn');
+  await fresh.fill('#lg-phone', phone);
+  await fresh.fill('#lg-pass', password);
+  await fresh.click('#lg-ok');
+  await fresh.waitForFunction(() => document.querySelector('#lg-err').textContent === '手機號碼或密碼不對');
+  await closeModals(fresh);
+  await login(fresh, key, 'changed-pass-1');
+  /* 後台的選單也有 */
+  const cs = await open({ user: 'cs', admin: true });
+  await cs.click('#userbtn');
+  await cs.waitForSelector('.modal [data-password]');
 });
 
 test('F6 兩家網站各自名稱與 Logo，資料不互通', async () => {
@@ -1050,7 +1113,7 @@ test('W2 顧客頁：合計、搜尋、明細、CSV；員工儲值操作；現�
   await tab(cs, 'customers');
   await cs.click(`#clist tr[data-customer="${cid}"] button[data-act="customer"]`);
   await cs.waitForSelector('#cust-detail');
-  eq(await cs.$$eval('#cust-detail [data-w]', b => b.map(x => x.dataset.w).join()), 'csv', '客服只有匯出');
+  eq(await cs.$$eval('#cust-detail [data-w]', b => b.map(x => x.dataset.w).join()), 'edit,csv', '客服只有修改資料和匯出');
 
   /* 會計：代客儲值、現金退款、調整 */
   const acct = await open({ user: 'accountant', admin: true });
@@ -1272,6 +1335,81 @@ test('Y2 指定費不抽成：老闆改設定→新單指定費全給打手、�
 });
 
 /* ---------- D. 驗收 11 ---------- */
+test('G1 老闆在顧客頁改暱稱：顧客頁與訂單都換成新的', async () => {
+  const key = await newCustomer('誤填的暱稱');
+  const P = players();
+  const c = await open({ user: key, view: 'mobile' });
+  const no = await book(c, { players: [P.p1], day: 3 });
+  const o = await orderByNo('lc', no);
+  const cid = (await one('select id from customers where club_id = $1 and user_id = $2', [club('lc'), T.data.users[key].id])).id;
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'customers');
+  await boss.click(`#clist tr[data-customer="${cid}"] button[data-act="customer"]`);
+  await boss.click('#cust-detail [data-w="edit"]');
+  for (const id of ['ce-nick', 'ce-game', 'ce-line']) {
+    eq(await boss.getAttribute('#' + id, 'type'), 'text', id);
+    eq(await boss.getAttribute('#' + id, 'autocomplete'), 'off', id);
+  }
+  eq(await boss.inputValue('#ce-line'), `${key}-line`, 'LINE ID 帶入目前的值');
+  /* 密碼不能當暱稱 */
+  boss.allow.push(/status of 400/);
+  await boss.fill('#ce-nick', L.PASSWORD);
+  await boss.click('#wf-ok');
+  await boss.waitForFunction(() => document.querySelector('#wf-err').textContent.includes('不能和密碼一樣'));
+  await boss.fill('#ce-nick', '改好的暱稱');
+  await boss.click('#wf-ok');
+  await boss.waitForFunction(() => [...document.querySelectorAll('.modal-head h3')].some(h => h.textContent === '顧客・改好的暱稱'));
+  await boss.waitForSelector(`#clist tr[data-customer="${cid}"] button:has-text("改好的暱稱")`, { state: 'attached' });
+  await boss.click(`#cd-orders tr[data-order="${o.id}"] button`);
+  await boss.waitForFunction(n => [...document.querySelectorAll('.modal-head h3')].some(h => h.textContent === `訂單 ${n}`), no);
+  const text = await boss.textContent('.overlay:last-child .modal');
+  assert(text.includes('改好的暱稱') && !text.includes('誤填的暱稱'), '訂單詳情（含時間軸）還看得到舊暱稱');
+  await closeModals(boss);
+  await tab(boss, 'orders');
+  assert((await boss.textContent(`#olist tr[data-order="${o.id}"]`)).includes('改好的暱稱'), '訂單列表沒更新');
+  return no;
+});
+
+test('G2 取消後老闆刪除訂單：訂單消失、列出刪除紀錄；客服看不到按鈕', async () => {
+  const key = await newCustomer('亂下單客');
+  const c = await open({ user: key, view: 'mobile' });
+  const no = await book(c, { players: [''], day: 4 });
+  const o = await orderByNo('lc', no);
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'orders');
+  const row = `#olist tr[data-order="${o.id}"]`;
+  await boss.click(`${row} [data-act="detail"]`);
+  eq(await boss.$$eval('.modal [data-op="delete"]', b => b.length), 0, '沒取消的單不能刪');
+  await closeModals(boss);
+  await boss.click(`${row} [data-act="edit-order"]`);
+  await boss.click('.modal [data-q="cancel"]');
+  await boss.click('.modal [data-ok]');
+  await boss.waitForFunction(s => document.querySelector(s)?.textContent.includes('已取消'), row);
+  await closeModals(boss);
+  const cs = await open({ user: 'cs', admin: true });
+  await tab(cs, 'orders');
+  await cs.click(`${row} [data-act="detail"]`);
+  await cs.waitForSelector('.modal [data-op="edit"]');
+  eq(await cs.$$eval('.modal [data-op="delete"]', b => b.length), 0, '客服看到刪除按鈕（詳情）');
+  await cs.click('.modal [data-op="edit"]');
+  await cs.waitForSelector('#eo-save');
+  eq(await cs.$$eval('.modal [data-q="delete"]', b => b.length), 0, '客服看到刪除按鈕（編輯）');
+  eq(await cs.$$eval('#deleted-orders', b => b.length), 0, '客服看到刪除紀錄');
+  await boss.click(`${row} [data-act="detail"]`);
+  await boss.click('.modal [data-op="delete"]');
+  assert((await boss.textContent('.overlay:last-child .modal')).includes('無法復原'), '沒有說明不能復原');
+  await boss.fill('#del-reason', '重複下單');
+  await boss.click('#del-ok');
+  await boss.waitForSelector(row, { state: 'detached' });
+  await boss.waitForSelector(`#deleted-orders tr[data-deleted="${no}"]`);
+  assert((await boss.textContent(`#deleted-orders tr[data-deleted="${no}"]`)).includes('重複下單'), '紀錄缺原因');
+  eq(await boss.$$eval('.modal', m => m.length), 0, '彈窗要關掉');
+  eq((await sql('select 1 from orders where id = $1', [o.id])).length, 0, '資料庫還有訂單');
+  await closeModals(cs);
+  await cs.waitForSelector(row, { state: 'detached', timeout: 10000 });
+  return no;
+});
+
 test('D 驗收11：兩個入口所有畫面 1440×900／390×844 無橫向溢出', async () => {
   let n = 0;
   const check = async (p, where) => {
@@ -1331,7 +1469,7 @@ test('D 驗收11：兩個入口所有畫面 1440×900／390×844 無橫向溢出
         }
       }
       if (user === 'owner') {
-        for (const [t, sel] of [['dispatch', '[data-act="detail"]'], ['dispatch', '[data-op="assign"]'], ['dispatch', '[data-op="bounty"]'], ['orders', '[data-act="edit-order"]'], ['orders', '[data-act="detail"]'], ['orders', '[data-act="new-order"]'], ['plans', '[data-act="edit-plan"]'], ['players', '[data-act="edit-player"]'], ['overview', '[data-act="pdetail"]'], ['accounts', '[data-act="acc-reset"]']]) {
+        for (const [t, sel] of [['dispatch', '[data-act="detail"]'], ['dispatch', '[data-op="assign"]'], ['dispatch', '[data-op="bounty"]'], ['orders', '[data-act="edit-order"]'], ['orders', '[data-act="detail"]'], ['orders', '[data-act="new-order"]'], ['plans', '[data-act="edit-plan"]'], ['plans', '[data-act="flash-edit"]'], ['players', '[data-act="edit-player"]'], ['overview', '[data-act="pdetail"]'], ['accounts', '[data-act="acc-reset"]']]) {
           await tab(p, t);
           assert(await modal(p, sel, `${view} 彈窗 ${t} ${sel}`), `找不到按鈕 ${t} ${sel}`);
         }
@@ -1355,4 +1493,249 @@ test('D 驗收11：兩個入口所有畫面 1440×900／390×844 無橫向溢出
   return `${n} 個畫面／彈窗`;
 });
 
+test('Z1 限時特價：老闆設限量 1 單→顧客看到特價與剩 1 單→下單；下一位看到原價；後台訂單有標記；過期畫面要重新確認', async () => {
+  const pl = await plan('lc', '絕密護航單');
+  const sub = await one('select id, price from sub_plans where plan_id = $1 order by sort limit 1', [pl.id]);
+  const special = sub.price - 111, money = n => `$${n.toLocaleString('en-US')}`;
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'plans');
+  await boss.click(`[data-act="flash-edit"][data-sub="${sub.id}"]`);
+  await boss.fill('#fs-price', String(sub.price));
+  await boss.click('#fs-save');
+  assert((await boss.textContent('#fs-err')).includes('要比原價'), '沒擋下不低於原價的特價');
+  await boss.fill('#fs-price', String(special));
+  await boss.fill('#fs-quota', '1');
+  await boss.fill('#fs-label', '週末快閃');
+  await boss.click('#fs-save');
+  await boss.waitForSelector('.modal', { state: 'detached' });
+  await boss.waitForFunction(() => document.querySelector('#fs-list').textContent.includes('進行中'));
+  const f = await one('select id, price, quota, label, starts_at, ends_at from flash_sales where sub_plan_id = $1', [sub.id]);
+  eq(Math.round((f.ends_at - f.starts_at) / 3600000), 24, '預設期間');
+
+  const me = await newCustomer('特價客一'), next = await newCustomer('特價客二');
+  const c1 = await open({ user: me, view: 'mobile' }), c2 = await open({ user: next });
+  await go(c1, 'plans');
+  const box = c1.locator(`[data-act="plan"][data-id="${pl.id}"] .flash-box`);
+  const text = await box.textContent();
+  for (const want of ['週末快閃', money(special), money(sub.price), '剩 1 單', '截止']) assert(text.includes(want), `卡片少了 ${want}：${text}`);
+  eq((await box.locator('s.was').textContent()), money(sub.price), '原價劃掉');
+  await shot(c1, 'flash-plans-mobile');
+  await c1.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  assert((await c1.textContent('.modal [data-sub="0"]')).includes('剩 1 單'), '子方案列沒寫剩幾單');
+  await c1.waitForFunction(v => document.querySelector('#pm-total').textContent === v, money(special));
+  await closeModals(c1);
+  /* 第二位先停在最後一步，畫面上還是特價 */
+  await go(c2, 'plans');
+  await c2.click(`[data-act="plan"][data-id="${pl.id}"]`);
+  await c2.click('.modal [data-book]');
+  await c2.click('#bnext');
+  await c2.locator('[data-act="bdate"]').nth(3).click();
+  await c2.locator('.slot.ok').first().click();
+  await c2.click('#bnext');
+  await c2.waitForSelector('#sum-flash');
+  eq(await c2.textContent('#due'), money(special), '第二位看到的金額');
+  c2.allow = [/400/];
+  const hold = '**/rest/v1/rpc/club_version';
+  await c2.route(hold, r => r.abort());   // 讓第二位的畫面來不及更新
+  c2.allow.push(/ERR_FAILED/);
+
+  const no = await book(c1, { sub: 0, day: 2, expectDue: special });
+  const order = await orderByNo('lc', no);
+  eq(order.due, special, '特價單金額');
+
+  await c2.click('#bsubmit');
+  await c2.waitForFunction(() => (document.querySelector('#berr') || {}).textContent.includes('特價已結束或名額已滿'));
+  await c2.unroute(hold);
+  await c2.waitForFunction(v => document.querySelector('#due').textContent === v && !document.querySelector('#sum-flash'), money(sub.price));
+  await c2.click('#bsubmit');
+  await c2.waitForSelector('#done-id');
+  eq((await orderByNo('lc', (await c2.textContent('#done-id')).trim())).due, sub.price, '第二位用原價');
+  await go(c2, 'plans');
+  eq(await c2.locator(`[data-act="plan"][data-id="${pl.id}"] .flash-box`).count(), 0, '名額用完卡片不再顯示');
+
+  await reload(boss);
+  await tab(boss, 'orders');
+  const row = boss.locator(`tr[data-order="${order.id}"]`);
+  assert((await row.textContent()).includes('週末快閃'), '訂單列表沒有特價標記');
+  await row.locator('[data-act="detail"]').click();
+  assert((await boss.textContent('.modal')).includes('週末快閃'), '訂單詳情沒有特價標記');
+  await closeModals(boss);
+  await tab(boss, 'plans');
+  assert((await boss.textContent(`tr[data-fs="${f.id}"]`)).includes('1 單／1 單，剩 0'), '清單的已用數');
+  eq(await boss.locator(`tr[data-fs="${f.id}"] [data-act="flash-del"]`).count(), 0, '用過的不能刪');
+
+  /* 改成之後才開始：只預告，不改價 */
+  await sql("update flash_sales set quota = 5, starts_at = now() + interval '2 days', ends_at = now() + interval '3 days' where id = $1", [f.id]);
+  const guest = await open({ hash: 'plans' });
+  const soon = await guest.textContent(`[data-act="plan"][data-id="${pl.id}"] .flash-box`);
+  assert(soon.includes('開始特價') && !soon.includes(money(special)), '預告：' + soon);
+  await boss.click(`tr[data-fs="${f.id}"] [data-act="flash-toggle"]`);
+  await boss.waitForFunction(id => document.querySelector(`tr[data-fs="${id}"]`).textContent.includes('已停用'), f.id);
+  return `特價 ${money(special)} 只成立一張，第二張確認後用原價 ${money(sub.price)}`;
+});
+
+test('H1 自動完成時數：老闆改成 2 小時→顧客看到的文字跟著變、另一家仍是 24', async () => {
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'settings');
+  eq(await boss.inputValue('#st-auto'), '24', '預設時數');
+  await boss.fill('#st-auto', '200');
+  await boss.click('[data-act="save-settings"]');
+  eq((await one('select auto_complete_hours h from club_settings where club_id = $1', [club('lc')])).h, 24, '超出範圍不能存');
+  await boss.fill('#st-auto', '2');
+  await boss.click('[data-act="save-settings"]');
+  await boss.waitForSelector('.toast:has-text("設定已儲存")');
+  eq((await one('select auto_complete_hours h from club_settings where club_id = $1', [club('lc')])).h, 2, '存進資料庫');
+  eq((await one('select auto_complete_hours h from club_settings where club_id = $1', [club('mami')])).h, 24, '另一家不變');
+  const who = await newCustomer('時數客');
+  const c = await open({ user: who });
+  const no = await book(c, { sub: 0, players: [players().p1], day: 4 });
+  const o = await orderByNo('lc', no);
+  await payFor(who, o.id);
+  await api('p1', 'start_order', { p_order: o.id });
+  await api('p1', 'report_done', { p_order: o.id, p_actual: '1 單', p_note: '', p_images: [`${club('lc')}/${o.id}/x.jpg`] });
+  await reload(c); await go(c, 'me');
+  assert((await c.textContent(card(c, o.id))).includes('2 小時沒動作會自動完成'), '顧客看到的時數沒跟著設定');
+  c.allow = [/400/, /404/];
+  await sql('update club_settings set auto_complete_hours = 24 where club_id = $1', [club('lc')]);
+  return `${no} 顯示「2 小時沒動作會自動完成」`;
+});
+
+test('H2 接力：客服加接手打手→兩人各填打了多少→結單→薪資照 1：2→老闆改數字薪資跟著變', async () => {
+  const P = players();
+  const who = await newCustomer('接力客');
+  const c = await open({ user: who });
+  const no = await book(c, { sub: 0, players: [P.p1], day: 5 });
+  let o = await orderByNo('lc', no);
+  await payFor(who, o.id);
+  await api('p1', 'start_order', { p_order: o.id });
+  const cs = await open({ user: 'cs', admin: true });
+  await tab(cs, 'orders');
+  await cs.click(`tr[data-order="${o.id}"] [data-act="detail"]`);
+  await cs.click('.modal [data-op="relay-add"]');
+  await cs.selectOption('#rl-player', P.p2);
+  await cs.fill('#rl-note', '紅狼臨時有事');
+  await cs.click('#rl-ok');
+  await cs.waitForSelector('.modal [data-relay="0"]');
+  assert((await cs.textContent('.modal .relay-warn')).includes('尚未填比例，將平分'), '沒有未填警告');
+  eq((await slotsOf(o.id))[0].player_id, P.p2, '目前拿位置的是接手者');
+  await closeModals(cs);
+  await tab(cs, 'dispatch');
+  assert((await cs.textContent('#relay-missing')).includes(no), '派單台沒有提醒');
+
+  const fill = async (user, value) => {
+    const p = await open({ user, admin: true, view: 'mobile' });
+    await tab(p, 'mine');
+    await p.click(card(p, o.id, '[data-act="detail"]'));
+    const mine = p.locator(`.modal .relay-row[data-member="${P[user]}"] input`), other = p.locator(`.modal .relay-row[data-member="${P[user === 'p1' ? 'p2' : 'p1']}"] input`);
+    assert(await other.isDisabled(), '不能改別人的');
+    await mine.fill(value);
+    await p.click('.modal [data-op="contrib-save"]');
+    await p.waitForFunction(v => [...document.querySelectorAll('.modal [data-contrib]')].some(i => !i.disabled && i.dataset.old === v), value);
+    return p;
+  };
+  const p1 = await fill('p1', '1000');
+  assert(!(await p1.$('.modal [data-op="done"]')), '交棒的人不用回報');
+  const p2 = await fill('p2', '2000');
+  assert(!(await p2.evaluate(() => [...document.querySelectorAll('.modal-body')].some(m => m.scrollWidth > m.clientWidth + 1))), '接力區塊橫向溢出');
+  const est = await p2.textContent('.modal [data-relay="0"]');
+  assert(est.includes('占 33.33%') && est.includes('占 66.67%') && est.includes('扣抽成後約'), '比例／預估：' + est);
+  await api('p2', 'report_done', { p_order: o.id, p_actual: '1 單', p_note: '', p_images: [`${club('lc')}/${o.id}/x.jpg`] });
+  await api(who, 'confirm_done', { p_order: o.id });
+  const rows = () => sql('select m.player_id, f.got, f.player_share from slot_members m join slot_member_finance f using (order_id, idx, seq) where m.order_id = $1 order by seq', [o.id]);
+  let m = await rows();
+  const { amount, designate_fee: fee } = (await slotsOf(o.id))[0], rest = amount - fee, first = rest - Math.floor(rest * 2 / 3);
+  eq(m[0].got, first + fee, '原打手 1/3＋指定費'); eq(m[1].got, rest - first, '接手 2/3');
+
+  const acc = await open({ user: 'accountant', admin: true });
+  await tab(acc, 'payroll');
+  const want = async pid => (await one(`select coalesce(sum(v), 0)::int v from (
+      select f.player_share v from slot_finance f join order_slots s using (order_id, idx) join orders o on o.id = f.order_id
+        where o.status = '已結單' and s.player_id = $1 and not exists (select 1 from slot_members x where x.order_id = s.order_id and x.idx = s.idx)
+      union all select f.player_share from slot_member_finance f join slot_members x using (order_id, idx, seq) join orders o on o.id = x.order_id where o.status = '已結單' and x.player_id = $1) t`, [pid])).v;
+  for (const k of ['p1', 'p2']) eq(num(await acc.textContent(`tr[data-player="${P[k]}"] td[data-col="share"]`)), await want(P[k]), `${k} 薪資分潤`);
+
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'orders');
+  await boss.click(`tr[data-order="${o.id}"] [data-act="detail"]`);
+  await boss.fill(`.modal .relay-row[data-member="${P.p1}"] input`, '2000');
+  await boss.click('.modal [data-op="contrib-save"]');
+  await boss.waitForFunction(() => (document.querySelector('.modal .relay-log') || {}).textContent.includes('1000 → 2000'));
+  const after = await rows();
+  eq(after[0].got, rest - Math.floor(rest / 2) + fee, '改成 1:1');
+  await reload(acc); await tab(acc, 'payroll');
+  for (const k of ['p1', 'p2']) eq(num(await acc.textContent(`tr[data-player="${P[k]}"] td[data-col="share"]`)), await want(P[k]), `${k} 修改後薪資`);
+  await reload(c); await go(c, 'me');
+  assert((await c.textContent(card(c, o.id))).includes('紅狼→威龍'), '顧客看不到兩位名字');
+  await c.click(card(c, o.id, '[data-act="detail"]'));
+  assert(!(await c.$('.modal [data-relay]')), '顧客不該看到比例');
+  return `${no} 1000：2000 → $${m[0].got}／$${m[1].got}，老闆改 1：1 後薪資跟著變`;
+});
+
+test('H3 逾時沒回報：打手看到兩個按鈕→客服派單台警示、不能接單→按「繼續打」後警示消失、又能接', async () => {
+  const P = players();
+  const who = await newCustomer('逾時客');
+  const c = await open({ user: who });
+  const nos = [await book(c, { sub: 0, players: [P.p1], day: 2 }), await book(c, { sub: 0, day: 2, hour: 18 }), await book(c, { sub: 0, day: 2, hour: 21 })];
+  const [late, hall, spare] = await Promise.all(nos.map(n => orderByNo('lc', n)));
+  await payFor(who, late.id);
+  await api('p1', 'start_order', { p_order: late.id });
+  await api('cs', 'post_to_hall', { p_order: hall.id, p_amount: 0, p_note: '', p_solo: false });
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'settings');
+  eq(await boss.inputValue('#st-grace'), '30', '預設寬限');
+  await sql("update orders set starts_at = now() - interval '2 hours', ends_at = now() - interval '45 minutes' where id = $1", [late.id]);
+
+  const p1 = await open({ user: 'p1', admin: true, view: 'mobile' });
+  await tab(p1, 'board');
+  await p1.waitForSelector('#due-banner');
+  const box = `[data-due="${late.id}"]`;
+  assert((await p1.$(`${box} [data-act="due-extend"]`)) && (await p1.$(`${box} [data-act="due-report"]`)), '兩個按鈕');
+  assert(!(await p1.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '看板橫向溢出');
+  await tab(p1, 'hall');
+  assert((await p1.textContent(card(p1, hall.id))).includes('你有逾時未回報的訂單，暫時不能接單'), '大廳沒擋');
+  let refused = '';
+  try { await api('p1', 'claim_slot', { p_order: hall.id }); } catch (e) { refused = e.message; }
+  assert(refused.includes('暫時不能接單'), '資料庫沒擋：' + refused);
+
+  const cs = await open({ user: 'cs', admin: true });
+  await tab(cs, 'dispatch');
+  await cs.waitForSelector(`#overdue [data-overdue="${late.id}"]`);
+  const alert = await cs.textContent('#overdue');
+  assert(alert.includes('紅狼') && alert.includes(nos[0]) && alert.includes('解除鎖定'), alert);
+  eq((await cs.textContent('[data-act="tab"][data-tab="dispatch"] .count')).trim(), '1', '分頁數字');
+  await cs.click(`#openlist article[data-order="${spare.id}"] [data-op="assign"]`);
+  assert(await cs.$eval(`#as-0 option[value="${P.p1}"]`, x => x.disabled), '客服選單沒停用被鎖的人');
+  assert((await cs.textContent(`#as-0 option[value="${P.p1}"]`)).includes('逾時鎖定'), '選單沒標示');
+  await closeModals(cs);
+  await reload(c); await go(c, 'me');
+  await c.click(card(c, late.id, '[data-act="detail"]'));
+  assert(!/逾時(?!客)|延長/.test(await c.textContent('.modal')), '顧客不該看到');
+  await closeModals(c);
+
+  await tab(p1, 'board');
+  await p1.click(`${box} [data-act="due-extend"]`);
+  await p1.click('#due-ok');
+  assert((await p1.textContent('#due-err')).includes('請選擇'), '沒選時間也能送出');
+  await p1.check('input[name="due-min"][value="60"]');
+  await p1.click('#due-ok');
+  await p1.waitForSelector('#due-banner', { state: 'detached' });
+  await cs.waitForSelector('#overdue', { state: 'detached', timeout: 20000 });
+  await tab(p1, 'hall');
+  await p1.click(card(p1, hall.id, '[data-act="claim"]'));
+  await p1.waitForSelector(card(p1, hall.id), { state: 'detached' });
+  eq((await slotsOf(hall.id))[0].player_id, P.p1, '解除後接單');
+
+  /* 再次逾時 → 客服手動解除 */
+  await sql("update slot_overdue set extended_until = now() - interval '45 minutes' where order_id = $1", [late.id]);
+  await reload(cs); await tab(cs, 'dispatch');
+  await cs.click(`#overdue [data-overdue="${late.id}"] [data-act="due-unlock"]`);
+  eq(await cs.isChecked('input[name="due-min"][value="60"]'), true, '預設 1 小時');
+  await cs.click('#due-ok');
+  await cs.waitForSelector('#overdue', { state: 'detached', timeout: 20000 });
+  assert((await one('select unlocked_by from slot_overdue where order_id = $1', [late.id])).unlocked_by, '沒記錄誰解除');
+  await sql("update orders set status = '已取消' where id = $1", [late.id]);
+  return `${nos[0]} 逾時→鎖定→繼續打→解鎖接單→再逾時→客服解除`;
+});
+
 module.exports = tests;
+

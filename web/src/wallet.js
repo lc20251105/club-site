@@ -148,6 +148,7 @@ const Wallet = (() => {
       fetchAll(() => sb.from('wallet_txns').select('*').eq('club_id', clubId()).eq('customer_id', id).order('id', { ascending: false }))]);
     return { c: list.find(r => r.customer_id === id), orders, txns };
   };
+  const canEditCustomer = () => role() === 'boss' || role() === 'cs';
   async function detail(id) {
     if (!can('customers')) return;
     let d;
@@ -161,7 +162,7 @@ const Wallet = (() => {
         <div class="kv"><span>累計消費（${c.order_count} 單）</span><b id="cd-spent">${money(c.spent)}</b></div><div class="kv"><span>小費合計</span><b id="cd-tips">${money(c.tips)}</b></div>
         <div class="kv"><span>儲值餘額（本金／贈送金）</span><b id="cd-balance">${money(c.principal + c.bonus)}（${money(c.principal)}／${money(c.bonus)}）</b></div>
         <div class="kv"><span>有效期限</span><b id="cd-expiry">${c.expired ? `${expiredBadge} ${lastDay(c.expires_at).replace(/-/g, '/')}` : expiryText(c.expires_at)}</b></div>
-        <div class="row" style="margin-top:10px">${staff ? '<button class="btn sm" data-w="topup">代客儲值</button><button class="btn sm soft" data-w="refund">現金退款</button><button class="btn sm soft" data-w="adjust">調整餘額</button><button class="btn sm soft" data-w="expiry">延長期限</button>' : ''}<button class="btn sm cream" data-w="csv">匯出 CSV</button></div>
+        <div class="row" style="margin-top:10px">${canEditCustomer() ? '<button class="btn sm" data-w="edit">修改資料</button>' : ''}${staff ? '<button class="btn sm" data-w="topup">代客儲值</button><button class="btn sm soft" data-w="refund">現金退款</button><button class="btn sm soft" data-w="adjust">調整餘額</button><button class="btn sm soft" data-w="expiry">延長期限</button>' : ''}<button class="btn sm cream" data-w="csv">匯出 CSV</button></div>
         <h4 class="sec">訂單（${orders.length}）</h4><div id="cd-orders">${table(['日期', '訂單編號', '方案', '打手', '#應收', '#計入消費', '付款方式', '付款', '狀態'], orders.map(o =>
     `<tr data-order="${esc(o.order_id)}" style="cursor:pointer"><td class="nowrap">${esc(lastText(o.date))}</td><td><button class="btn sm soft">${esc(o.order_no)}</button></td><td>${esc(o.plan_name)}・${esc(o.sub_name)}</td><td>${esc(o.players || '')}</td><td class="n">${money(o.due)}</td><td class="n">${money(o.spent)}</td><td>${esc(o.pay_method)}</td><td>${badge(o.pay_status, PAY_BADGE)}</td><td>${badge(o.status, ORDER_BADGE)}</td></tr>`), '還沒有訂單')}</div>
         <h4 class="sec">儲值紀錄</h4><div id="cd-txns">${txnTable(txns)}</div></div>`,
@@ -186,6 +187,7 @@ const Wallet = (() => {
       try { download(file.filename, new Blob(['\ufeff' + file.text], { type: 'text/csv;charset=utf-8' })); } catch (e) { csvModal(file); }
       return;
     }
+    if (op === 'edit') return editCustomer(c);
     if (!seesMoney()) return;
     const num = (i, label, v = '', min = ' min="0"') => `<label class="f">${label}<input type="number" step="1"${min} id="${i}" value="${v}"></label>`;
     const val = (m, i) => Math.round(Number($(`#${i}`, m).value) || 0);
@@ -214,6 +216,19 @@ const Wallet = (() => {
       form('調整餘額', `<p class="small muted" style="margin:0">填正數增加、負數減少。</p>${num('wf-principal', '本金', 0, '')}${num('wf-bonus', '贈送金', 0, '')}<label class="f">原因 *<input id="wf-note" maxlength="200"></label>`, '調整', m =>
         run(m, () => rpc('wallet_adjust', { p_club: cid, p_customer: id, p_principal: val(m, 'wf-principal'), p_bonus: val(m, 'wf-bonus'), p_note: $('#wf-note', m).value }), '已調整'));
     }
+  }
+
+  function editCustomer(c) {
+    if (!canEditCustomer()) return;
+    const id = c.customer_id, cur = Store.get('customers', id) || {};
+    const field = (i, label, v, max) => `<label class="f">${label}<input type="text" id="${i}" value="${esc(v || '')}" maxlength="${max}" autocomplete="off" autocapitalize="off"></label>`;
+    const before = { nick: c.nick || '', game: c.game_id || '', line: cur.line || '' };
+    form('修改顧客資料', `<p class="small muted" style="margin:0">暱稱顧客與員工都看得到，不可以填密碼。</p>${field('ce-nick', '暱稱', before.nick, 30)}${field('ce-game', '遊戲 ID', before.game, 40)}${field('ce-line', 'LINE ID', before.line, 40)}`, '儲存', m => {
+      const v = i => $(`#${i}`, m).value.trim();
+      const nick = v('ce-nick');
+      /* 原本就沒有暱稱、這次也沒填：不送暱稱 */
+      act(() => rpc('update_customer', { p_customer: id, p_nick: nick || before.nick ? nick : null, p_game_id: v('ce-game'), p_line_id: v('ce-line') }), '顧客資料已更新', $('#wf-err', m)).then(ok => ok && reopen(id));
+    });
   }
 
   async function logRows() {

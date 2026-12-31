@@ -7,7 +7,7 @@ const activePlans = () => Store.list('plans').filter(p => p.on && p.subs.length)
 const activePlayers = () => Store.list('players').filter(p => p.on);
 const playerName = id => (id ? Orders.pname(id) : '客服安排');
 const ruleBox = t => (t ? `<div class="rules"><b>完成條件</b><br>${esc(t)}</div>` : '');
-const teamNames = (o, empty = '客服安排') => (o.slots.some(s => s.playerId) ? o.slots.map(s => (s.playerId ? Orders.pname(s.playerId) : '未定')).join('、') : empty);
+const teamNames = (o, empty = '客服安排') => (o.slots.some(s => s.playerId) ? o.slots.map(s => (s.playerId ? Orders.slotMembers(s).map(Orders.pname).join('→') : '未定')).join('、') : empty);
 /* 時數一律是預估值；必出大紅類沒有上限，寫「至少」 */
 const durText = (hours, isMin) => `預估${isMin ? '至少' : '約'} ${hours} 小時`;
 const longBadge = isLong => (isLong ? '<span class="badge warn long">長單</span>' : '');
@@ -18,20 +18,20 @@ const rateTag = p => `<span class="rate">${money(p.hourlyRate)}／小時</span>`
 const feeTag = p => `<span class="rate">指定費 +${money(p.designateFee)}</span>`;
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
 /* 指定費明細列（訂單） */
-const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(s.playerId))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
+const feeLines = (o, suffix = '') => o.slots.map(s => (s.designateFee ? `<div class="kv fee"><span>指定費（${esc(Orders.pname(Orders.slotMembers(s)[0]))}）</span><b>+${money(s.designateFee)}${suffix}</b></div>` : '')).join('');
 const slotLines = o => o.slots.map((s, i) => `<div class="kv"><span>${o.teamSize === 2 ? `位置 ${i + 1}` : '打手費用'}</span><b>${money(s.amount - s.designateFee)}</b></div>`).join('');
 const custName = id => { const c = Store.get('customers', id); return c ? c.nick || fmtPhone(c.phone) || '（未命名）' : '（顧客）'; };
 const methodName = id => (Store.settings().payments.find(m => m.id === id) || {}).name || id || '—';
 /* 訂單的付款方式：儲值付款的單附上本金／贈送金拆分 */
 const payText = o => (o.wallet ? `儲值（本金 ${o.walletPrincipal}／贈 ${o.walletBonus}）` : methodName(o.payMethod));
-const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => s.price)) : 0);
+const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => priceNow(p, s))) : 0);
 const stars = n => `<span class="star" aria-label="${esc(n)} 顆星">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
 const onToday = p => !!p.shifts[nowTpe().getDay()];
 const startText = o => `${fmtDate(o.date)} ${o.start}${Orders.toSlot(o.start) >= 24 ? '（凌晨）' : ''}`;
 
 const planCard = (p, i) => `<article class="card stripe lift plan-card" style="--stripe:${['#7ba68a', '#e2a93f', '#d98a74'][i % 3]}" data-act="plan" data-id="${esc(p.id)}" role="button" tabindex="0">
   ${safeImage(p.image) ? `<img class="plan-img" src="${p.image}" alt="">` : ''}<div class="row between">${safeImage(p.image) ? '' : `<span class="emo">${icon(p.icon)}</span>`}<span class="tags">${p.tags.map((t, k) => `<span class="tag${k ? '' : ' cream'}">${esc(t)}</span>`).join('')}</span></div>
-  <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.intro)}</p>
+  <h3>${esc(p.name)}</h3><p class="muted small">${esc(p.intro)}</p>${flashCard(p)}
   <div class="foot"><span class="price">${money(minPrice(p))}<span class="small muted"> 起</span></span><span class="btn sm ghost">看內容</span></div></article>`;
 
 const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">

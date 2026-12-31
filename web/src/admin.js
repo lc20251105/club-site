@@ -37,7 +37,7 @@ UI.pages.admin = el => {
   if (!tabs.includes(Admin.tab)) Admin.tab = tabs[0];
   const pending = s.role === 'boss' ? Store.list('applications').filter(a => a.status === 'pending').length : 0;
   el.innerHTML = `<div class="admin"><nav class="side" aria-label="後台分頁"><div class="who">${esc(UI.roleName[s.role])}後台</div>
-    ${tabs.map(t => { const n = t === 'hall' && s.role === 'player' && Admin.tab !== 'hall' ? Hall.unread(s.id) : t === 'accounts' ? pending : 0; return `<button data-act="tab" data-tab="${t}" class="${t === Admin.tab ? 'on' : ''}">${icon(TABS[t][1])}${TABS[t][0]}${n ? `<span class="count">${n}</span>` : ''}</button>`; }).join('')}</nav>
+    ${tabs.map(t => { const n = t === 'hall' && s.role === 'player' && Admin.tab !== 'hall' ? Hall.unread(s.id) : t === 'accounts' ? pending : t === 'dispatch' ? Overdue.list().length : 0; return `<button data-act="tab" data-tab="${t}" class="${t === Admin.tab ? 'on' : ''}">${icon(TABS[t][1])}${TABS[t][0]}${n ? `<span class="count">${n}</span>` : ''}</button>`; }).join('')}</nav>
     <section id="panel" data-panel="${Admin.tab}"></section></div>`;
   PANELS[Admin.tab]($('#panel'));
 };
@@ -72,7 +72,7 @@ PANELS.overview = el => {
   const rank = pay.filter(x => x.player_id && x.order_count).sort((a, b) => b.received - a.received);
   el.innerHTML = `<div class="filters">${monthPicker()}</div>
   <div class="stats">${stat('營收（實收，含儲值扣款）', money(sum.revenue), 'wallet', '#ffe7a3', 'ov-revenue')}${stat('俱樂部抽成收入', money(sum.cut), 'star', '#bfdccf', 'ov-cut')}${stat('打手分潤（含加給）', money(sum.share), 'users', '#cfe0f5', 'ov-share')}${stat('加給總額', money(sum.tip), 'gift', '#fbc8d8', 'ov-tip')}
-  ${stat('支出', money(sum.expenses), 'down', '#f4c7a1', 'ov-exp')}${stat('淨利（抽成−支出−懸賞）', money(sum.net), 'coin', '#d9e8a8', 'ov-net')}${stat('固定薪資', money(sum.fixed_pay), 'wallet', '#e2d3f3', 'ov-fixed')}${stat('扣固定薪資後', money(sum.net_after_pay), 'coin', '#d9e8a8', 'ov-net2')}${stat('訂單數', sum.orders, 'list', '#e2d3f3', 'ov-count')}${stat('未收款金額', money(sum.unpaid), 'clock', '#f6b7a8', 'ov-unpaid')}</div>
+  ${stat('支出', money(sum.expenses), 'down', '#f4c7a1', 'ov-exp')}${stat('淨利（抽成−支出−懸賞）', money(sum.net), 'coin', '#d9e8a8', 'ov-net')}${stat('固定薪資', money(sum.fixed_pay), 'wallet', '#e2d3f3', 'ov-fixed')}${stat('手動加扣', money(sum.adjust), 'coin', '#e2d3f3', 'ov-adjust')}${stat('扣薪資與加扣後', money(sum.net_after_pay), 'coin', '#d9e8a8', 'ov-net2')}${stat('訂單數', sum.orders, 'list', '#e2d3f3', 'ov-count')}${stat('未收款金額', money(sum.unpaid), 'clock', '#f6b7a8', 'ov-unpaid')}</div>
   ${unassigned ? `<p class="small muted">另有 ${money(unassigned)} 已收款的訂單尚未指派打手，指派後才會計入分潤。</p>` : ''}
   ${sum.bonus ? `<p class="small muted">加給總額含顧客小費與俱樂部出的懸賞加給（本月 ${money(sum.bonus)}，已從淨利扣除）。</p>` : ''}
   ${Wallet.moneyCard(m)}
@@ -118,7 +118,16 @@ function orderRows() {
 }
 function ordersTable() {
   const rows = orderRows();
-  return `<p class="small muted">共 ${rows.length} 筆</p>` + table(['', '訂單編號', '預約時間', '顧客', '方案', '打手', '#應收', '#實收', '付款', '狀態'], rows.map(o => `<tr data-order="${esc(o.id)}"><td class="nowrap"><button class="btn sm soft" data-act="edit-order" data-id="${esc(o.id)}">管理</button> <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></td><td>${esc(o.no)}</td><td>${esc(startText(o))}</td><td>${esc(custName(o.customerId))}</td><td>${esc(o.planName)}</td><td>${o.slots.map(s => (s.playerId ? esc(Orders.pname(s.playerId)) : '<span class="badge warn">待指派</span>')).join(' ')}</td><td class="n">${money(o.due)}</td><td class="n">${seesMoney() ? money(o.received) : '—'}</td><td>${badge(o.payStatus, PAY_BADGE)}</td><td>${statusBadge(o)}</td></tr>`), '沒有符合條件的訂單');
+  return `<p class="small muted">共 ${rows.length} 筆</p>` + table(['', '訂單編號', '預約時間', '顧客', '方案', '打手', '#應收', '#實收', '付款', '狀態'], rows.map(o => `<tr data-order="${esc(o.id)}"><td class="nowrap"><button class="btn sm soft" data-act="edit-order" data-id="${esc(o.id)}">管理</button> <button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></td><td>${esc(o.no)}</td><td>${esc(startText(o))}</td><td>${esc(custName(o.customerId))}</td><td>${esc(o.planName)}${o.flash ? `<div>${flashTag(o.flash.label)}</div>` : ''}</td><td>${o.slots.map(s => (s.playerId ? esc(Orders.slotMembers(s).map(Orders.pname).join('→')) : '<span class="badge warn">待指派</span>')).join(' ')}${Relay.missing(o) ? '<div><span class="badge bad">接力未填比例</span></div>' : ''}</td><td class="n">${money(o.due)}</td><td class="n">${seesMoney() ? money(o.received) : '—'}</td><td>${badge(o.payStatus, PAY_BADGE)}</td><td>${statusBadge(o)}</td></tr>`), '沒有符合條件的訂單');
+}
+/* 老闆才看得到；刪掉的單只剩這幾欄 */
+function deletionLog() {
+  if (role() !== 'boss') return '';
+  const list = Store.query('order-deletions', () => fetchAll(() => sb.from('order_deletions').select('*').eq('club_id', clubId()).order('id', { ascending: false })));
+  if (!list || !list.length) return '';
+  const who = uid => { const a = Store.list('accounts').find(x => x.user_id === uid); return a ? a.nick || fmtPhone(a.phone) || '（未命名）' : '（其他帳號）'; };
+  return `<section id="deleted-orders" style="margin-top:22px"><h3>已刪除訂單紀錄（${list.length}）</h3>${table(['訂單編號', '下單時間', '#金額', '顧客', '刪除者', '刪除時間', '原因'],
+    list.map(x => `<tr data-deleted="${esc(x.order_no)}"><td>${esc(x.order_no)}</td><td class="nowrap">${esc(fmtStamp(tpeStamp(x.order_created_at)))}</td><td class="n">${money(x.amount)}</td><td>${esc(custName(x.customer_id))}</td><td>${esc(who(x.deleted_by))}</td><td class="nowrap">${esc(fmtStamp(tpeStamp(x.deleted_at)))}</td><td>${esc(x.reason)}</td></tr>`))}</section>`;
 }
 PANELS.orders = el => {
   const f = Admin.filt;
@@ -126,15 +135,15 @@ PANELS.orders = el => {
   <div class="filters" data-nodirty><label class="f">狀態<select data-change="ofilt" name="status">${options(['全部', ...STATUSES], f.status)}</select></label>
   <label class="f">預約日期<input type="date" data-change="ofilt" name="date" value="${esc(f.date)}"></label>
   <label class="f">打手<select data-change="ofilt" name="player">${options([['全部', '全部'], ['未指派', '有空位'], ...Store.list('players').map(p => [p.id, p.name])], f.player)}</select></label>
-  <label class="f">搜尋<input type="search" id="osearch" name="q" value="${esc(f.q)}" placeholder="編號、顧客、方案"></label></div><div id="olist">${ordersTable()}</div>`;
+  <label class="f">搜尋<input type="search" id="osearch" name="q" value="${esc(f.q)}" placeholder="編號、顧客、方案"></label></div><div id="olist">${ordersTable()}</div>${deletionLog()}`;
   $('#osearch').addEventListener('input', e => { Admin.filt.q = e.target.value; $('#olist').innerHTML = ordersTable(); });
 };
 UI.changes.ofilt = b => { Admin.filt[b.name] = b.value; $('#olist').innerHTML = ordersTable(); };
 
 function playerOptions(o, i) {
   const cur = o.slots[i].playerId;
-  return options([['', '未指派（客服安排中）'], ...Store.list('players').filter(p => p.on || p.id === cur).map(p =>
-    [p.id, `${p.name}${Orders.clash(o, p.id) ? '（撞期）' : Orders.onShift(o, p.id) ? '' : '（非班表時段）'}`])], cur);
+  return `<option value=""${cur ? '' : ' selected'}>未指派（客服安排中）</option>${Store.list('players').filter(p => p.on || p.id === cur).map(p =>
+    `<option value="${esc(p.id)}"${p.id === cur ? ' selected' : Overdue.optionAttr(p.id)}>${esc(`${p.name}${Orders.clash(o, p.id) ? '（撞期）' : Orders.onShift(o, p.id) ? '' : '（非班表時段）'}${Overdue.optionText(p.id)}`)}</option>`).join('')}`;
 }
 /* 老闆可改全部；客服只能改打手與狀態（金額與備註由會計／老闆處理） */
 Admin.edit = id => {
@@ -149,7 +158,7 @@ Admin.edit = id => {
       ${feeLines(o, '（含在應收內）')}<div class="kv"><span>應收</span><b>${money(o.due)}</b></div>
       ${o.slots.some(s => s.designateFee) ? '<p class="small muted">更換或移除顧客指定的打手，會一併取消指定費。</p>' : ''}
       <div class="form-grid" style="margin-top:14px">
-      ${o.slots.map((s, i) => `<label class="f">打手（位置 ${i + 1}）<select id="eo-player-${i}" data-player-slot>${playerOptions(o, i)}</select></label>`).join('')}
+      ${o.slots.map((s, i) => `<label class="f">打手（位置 ${i + 1}）<select id="eo-player-${i}" data-player-slot${s.relay.length ? ' disabled' : ''}>${playerOptions(o, i)}</select>${s.relay.length ? `<span class="small muted">接力中（${esc(Orders.slotMembers(s).map(Orders.pname).join('→'))}），要改人請到訂單詳情移除接手。</span>` : ''}</label>`).join('')}
       <label class="f">訂單狀態<select id="eo-status">${options(STATUSES, o.status)}</select></label>
       ${boss ? `<label class="f">實收金額<input type="number" min="0" step="1" id="eo-received" value="${o.received}"${o.wallet ? ' disabled' : ''}></label>
       <label class="f">加給合計（不抽成）<input type="number" min="0" step="1" id="eo-tip" value="${o.tip}"></label>` : ''}
@@ -158,7 +167,8 @@ Admin.edit = id => {
       <label class="f full">備註<input id="eo-note" value="${esc(o.note)}" maxlength="200"${lock}></label></div><p class="err" id="eo-err" role="alert"></p>
       <div class="row">${boss && o.payStatus !== '已收款' && o.status !== '已取消' ? '<button class="btn sm cream" data-q="paid">標記已收款</button>' : ''}
       ${o.status !== '已結單' && o.status !== '已取消' ? '<button class="btn sm" data-q="close">直接結單</button>' : ''}
-      ${o.status !== '已取消' ? '<button class="btn sm danger" data-q="cancel">取消訂單</button>' : ''}</div>`,
+      ${o.status !== '已取消' ? '<button class="btn sm danger" data-q="cancel">取消訂單</button>' : ''}
+      ${boss && OrderUI.deletable(o) ? '<button class="btn sm danger" data-q="delete">刪除訂單</button>' : ''}</div>`,
     foot: '<button class="btn soft" data-close>關閉</button><button class="btn" id="eo-save">儲存</button>',
     onMount: m => {
       const players = () => $$('[data-player-slot]', m).map(x => x.value);
@@ -188,6 +198,7 @@ Admin.edit = id => {
       $('#eo-save', m).addEventListener('click', () => save({}, '訂單已更新'));
       $$('[data-q]', m).forEach(btn => btn.addEventListener('click', async () => {
         const k = btn.dataset.q;
+        if (k === 'delete') OrderUI.remove(o.id);
         if (k === 'paid') save({ payStatus: '已收款' }, '已標記收款');
         if (k === 'close') {
           if (players().some(p => !p)) { UI.toast('請先指派打手再結單', 'bad'); return; }
@@ -206,9 +217,9 @@ UI.actions['new-order'] = () => {
   const plans = activePlans();
   if (!plans.length) return UI.toast('請先上架至少一個方案', 'bad');
   const subs = [];
-  plans.forEach(p => p.subs.forEach((s, i) => subs.push([`${p.id}|${i}`, `${p.name}・${s.name} ${money(s.price)}`])));
+  plans.forEach(p => p.subs.forEach((s, i) => subs.push([`${p.id}|${i}`, `${p.name}・${s.name} ${money(priceNow(p, s))}${flashOn(p, s) ? '（特價中）' : ''}`])));
   const methods = Store.settings().payments.filter(m => m.on);
-  const people = options([['', '未指派'], ...activePlayers().map(p => [p.id, p.name])], '');
+  const people = `<option value="" selected>未指派</option>${activePlayers().map(p => `<option value="${esc(p.id)}"${Overdue.optionAttr(p.id)}>${esc(p.name + Overdue.optionText(p.id))}</option>`).join('')}`;
   const today = ymd(nowTpe());
   UI.modal({
     title: '手動新增訂單', wide: true,
@@ -227,7 +238,7 @@ UI.actions['new-order'] = () => {
       <label class="f">預約日期<input type="date" id="no-date" value="${today}"></label>
       <label class="f">開始時間<select id="no-start">${options(Orders.hoursList().map(h => hourLabel(h)), hourLabel(Orders.hoursList()[16] || Orders.hoursList()[0]))}</select></label>
       <label class="f">付款方式<select id="no-method">${options(methods.map(m => [m.id, m.name]), methods[0] && methods[0].id)}</select></label>
-      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="err" id="no-limit"></p><p class="err" id="no-err" role="alert"></p>`,
+      <label class="f full">備註<input id="no-note" value="LINE 客服接單" maxlength="200"></label></div><p class="small" id="no-flash"></p><p class="err" id="no-limit"></p><p class="err" id="no-err" role="alert"></p>`,
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="no-ok">建立訂單</button>',
     onMount: m => {
       let auto = null, seq = 0;
@@ -251,6 +262,7 @@ UI.actions['new-order'] = () => {
           if (mine !== seq) return;
           [0, 1].forEach(k => { $(`#no-fee-${k}`, m).textContent = quote.fees[k] ? `　+${money(quote.fees[k])}` : ''; });
           $('#no-due', m).value = auto = quote.due;
+          $('#no-flash', m).innerHTML = quote.flash ? `${flashTag(quote.flash.label)} 目前用特價（原價合計 ${money(quote.flash.list_total)}）。自己改應收金額的話，這張單就不算用特價、不占名額。` : '';
           $('#no-limit', m).textContent = cid && quote.limit && !quote.limit.available ? quote.limit.reason : '';
         } catch (e) { if (mine === seq) $('#no-err', m).textContent = errText(e); }
       };
@@ -270,9 +282,10 @@ UI.actions['new-order'] = () => {
         const due = toMoney($('#no-due', m).value);
         const input = { plan_id: f.plan.id, sub_plan_id: f.sub.id, qty: f.qty, team_size: f.team, player_ids: f.ids.map(x => x || null), designate: f.designate, addon_ids: [], date, start,
           pay_method_id: $('#no-method', m).value, note: $('#no-note', m).value.trim(),
-          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null && due !== auto ? { due_override: due } : {}) };
+          ...(cid ? { customer_id: cid } : { customer_nick: nick, customer_phone: phone }), ...(auto != null ? { expected_total: auto } : {}), ...(auto != null && due !== auto ? { due_override: due } : {}) };
         let made;
         if (await act(async () => { made = await rpc('create_order', { p_club: clubId(), p_input: input }); }, '', $('#no-err', m))) { after(); UI.toast(`已建立 ${made.order_no}`); }
+        else if ($('#no-err', m).textContent.includes('價格已更新')) price();   // 換上新價格讓員工再確認
       });
     }
   });
@@ -359,7 +372,7 @@ PANELS.pending = el => {
   <div class="kv"><span>回報內容</span><b>${esc(o.payReport)}</b></div>${shots(o.payImages, '付款截圖')}<div class="kv"><span>應收</span><b class="price">${money(o.due)}</b></div>
   <button class="btn block" style="margin-top:12px" data-act="confirm-pay" data-id="${esc(o.id)}">確認已收款</button></article>`).join('')}
   ${tips.map(({ o, t }) => `<article class="card stripe" style="--stripe:#d98a74" data-tip="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="tag cream">顧客小費</span></div>
-  <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>給</span><b>${o.slots.map((s, i) => (t.parts[i] ? `${esc(Orders.pname(s.playerId))} ${money(t.parts[i])}` : '')).filter(Boolean).join('、')}</b></div>
+  <div class="kv"><span>顧客</span><b>${esc(custName(o.customerId))}</b></div><div class="kv"><span>給</span><b>${(t.playerIds || o.slots.map(s => s.playerId)).map((pid, i) => (t.parts[i] ? `${esc(Orders.pname(pid))} ${money(t.parts[i])}` : '')).filter(Boolean).join('、')}</b></div>
   <div class="kv"><span>付款方式</span><b>${esc(methodName(t.method))}</b></div><div class="kv"><span>回報內容</span><b>${esc(t.report)}</b></div><div class="kv"><span>小費</span><b class="price">${money(t.amount)}</b></div>
   <button class="btn block" style="margin-top:12px" data-act="confirm-tip" data-id="${esc(o.id)}" data-tip="${esc(t.id)}">確認小費入帳</button></article>`).join('')}
   ${ups.map(Wallet.pendingCard).join('')}
@@ -400,13 +413,88 @@ UI.actions['del-exp'] = async b => {
 };
 
 /* ---------- 薪資 ---------- */
-const PAYROLL_HEADS = ['#結單數', '#實收合計', '#已扣抽成', '#加給', '#分潤', '#固定薪資', '#合計', '#已發放'];
-const payrollCells = r => `<td class="n">${r.order_count}</td><td class="n">${money(r.received)}</td><td class="n">${money(r.cut)}</td><td class="n">${money(r.tip)}</td><td class="n" data-col="share">${money(r.share)}</td><td class="n" data-col="fixed">${money(r.fixed_pay)}</td><td class="n" data-col="total"><b>${money(r.total)}</b></td><td class="n">${money(r.paid)}</td>`;
+const PAYROLL_HEADS = ['#結單數', '#實收合計', '#已扣抽成', '#加給', '#分潤', '#固定薪資', '#加扣', '#合計', '#已發放'];
+const payrollCells = r => `<td class="n">${r.order_count}</td><td class="n">${money(r.received)}</td><td class="n">${money(r.cut)}</td><td class="n">${money(r.tip)}</td><td class="n" data-col="share">${money(r.share)}</td><td class="n" data-col="fixed">${money(r.fixed_pay)}</td><td class="n" data-col="adjust">${signedMoney(r.adjust)}</td><td class="n" data-col="total"><b>${money(r.total)}</b></td><td class="n">${money(r.paid)}</td>`;
+const signedMoney = n => (n > 0 ? `+${money(n)}` : money(n));
+const staffAccounts = () => Store.list('accounts').filter(a => a.roles.some(r => r !== 'customer'));
+/* 名單外的員工：沒有固定薪資、不是打手、這個月也還沒有加扣紀錄 */
+const offPayroll = rows => staffAccounts().filter(a => !rows.some(r => r.user_id === a.user_id || (a.player_id && r.player_id === a.player_id)));
+const payState = r => (r.paid && r.remain < 0 ? `<span class="badge warn">多發 ${money(-r.remain)}</span>` : r.total <= 0 && !r.paid ? '<span class="muted">—</span>' : r.remain <= 0 ? '<span class="badge ok">已發放</span>'
+  : `<button class="btn sm cream" data-act="payout" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">標記已發放</button>`);
+/* 員工看自己的加薪／扣薪（作廢的不列） */
+function myAdjustments(month) {
+  const list = Store.query(`myadj:${month || 'all'}`, () => rpc('my_pay_adjustments', { p_club: clubId(), p_month: month }));
+  return `<div class="card" id="my-adjust" style="margin-top:18px"><h3>${month ? '本月' : '最近'}加薪／扣薪</h3>${!list ? loading : table(['日期', '薪資月份', '#金額', '原因'],
+    list.map(x => `<tr><td>${esc(fmtStamp(tpeStamp(x.created_at)))}</td><td>${esc(monthLabel(x.month))}</td><td class="n">${signedMoney(x.amount)}</td><td>${esc(x.reason)}</td></tr>`), '沒有加薪或扣薪紀錄')}</div>`;
+}
+/* person：{ player_id, user_id, name } */
+function adjustModal(person) {
+  const month = Admin.month, self = role() !== 'boss' && person.user_id === Store.me.userId;
+  const mine = x => (person.player_id ? x.player_id === person.player_id : x.user_id === person.user_id);
+  UI.modal({
+    title: `加薪／扣薪：${person.name}・${monthLabel(month)}`,
+    body: `<div class="stack">${self ? '<p class="small muted" style="margin:0">不能替自己加薪或扣薪，請找老闆。</p>' : `<form class="stack" id="aj-form" novalidate>
+      <div class="row" role="radiogroup" aria-label="類型"><label class="opt"><input type="radio" name="aj-kind" value="1" checked> 加薪</label><label class="opt"><input type="radio" name="aj-kind" value="-1"> 扣薪</label></div>
+      <label class="f">金額<input type="number" id="aj-amount" min="1" max="1000000" step="1" inputmode="numeric"></label>
+      <label class="f">原因（必填，最多 100 個字）<input type="text" id="aj-reason" maxlength="100" autocomplete="off"></label>
+      <p class="err" id="aj-err" role="alert"></p><button class="btn block" id="aj-ok">送出</button></form>`}
+      <h4 style="margin:0">本月紀錄</h4><div class="stack" id="aj-list">${loading}</div></div>`,
+    onMount: m => {
+      const draw = async () => {
+        let rows;
+        try { rows = (await rpc('pay_adjustments_list', { p_club: clubId(), p_month: month })).filter(mine); } catch (e) { $('#aj-list', m).innerHTML = `<p class="err">${esc(errText(e))}</p>`; return; }
+        const at = v => esc(fmtStamp(tpeStamp(v)));
+        $('#aj-list', m).innerHTML = rows.map(x => {
+          const text = `<b>${signedMoney(x.amount)}</b>　${esc(x.reason)}`;
+          return `<div class="row between" data-adj="${esc(x.id)}"><div><div>${x.voided_at ? `<s>${text}</s>` : text}</div><div class="small muted">${esc(x.created_by_name)}・${at(x.created_at)}${x.voided_at ? `｜已作廢：${esc(x.voided_by_name)}・${at(x.voided_at)}` : ''}</div></div>${x.voided_at || self ? '' : '<button type="button" class="btn sm danger" data-void>作廢</button>'}</div>`;
+        }).join('') || '<p class="small muted" style="margin:0">這個月還沒有紀錄。</p>';
+        $$('[data-void]', m).forEach(b => b.addEventListener('click', async () => {
+          const x = rows.find(r => r.id === b.closest('[data-adj]').dataset.adj);
+          if (!await UI.ask({ title: '作廢這筆紀錄', text: `作廢「${signedMoney(x.amount)} ${x.reason}」？作廢後不計入薪資，紀錄仍會保留。`, ok: '作廢', danger: true })) return;
+          if (await act(() => rpc('void_pay_adjustment', { p_id: x.id }), '已作廢')) await draw();
+        }));
+      };
+      const form = $('#aj-form', m);
+      if (form) form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const err = $('#aj-err', m), amount = Number($('#aj-amount', m).value), reason = $('#aj-reason', m).value.trim();
+        err.textContent = '';
+        if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { err.textContent = '金額請填 1 到 1,000,000 的整數'; return; }
+        if (!reason) { err.textContent = '請填寫原因'; return; }
+        const args = { p_club: clubId(), p_player: person.player_id || null, p_user: person.player_id ? null : person.user_id, p_month: month,
+          p_amount: amount * Number($('input[name="aj-kind"]:checked', m).value), p_reason: reason };
+        if (await act(() => rpc('add_pay_adjustment', args), '已儲存', err)) { $('#aj-amount', m).value = ''; $('#aj-reason', m).value = ''; await draw(); }
+      });
+      draw();
+    }
+  });
+}
+UI.actions.adjust = b => {
+  if (!can('payroll')) return;
+  const r = (payrollQuery(Admin.month) || []).find(x => (b.dataset.player ? x.player_id === b.dataset.player : x.user_id === b.dataset.user));
+  if (r) adjustModal(r);
+};
+UI.actions['adjust-other'] = () => {
+  if (!can('payroll')) return;
+  const list = offPayroll(payrollQuery(Admin.month) || []);
+  if (!list.length) return;
+  UI.modal({
+    title: '選擇員工',
+    body: `<label class="f">員工<select id="aj-who">${list.map(a => `<option value="${esc(a.user_id)}">${esc(a.nick || fmtPhone(a.phone) || '（未命名）')}</option>`).join('')}</select></label>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="aj-next">下一步</button>',
+    onMount: (m, close) => $('#aj-next', m).addEventListener('click', () => {
+      const a = list.find(x => x.user_id === $('#aj-who', m).value);
+      close();
+      adjustModal({ user_id: a.user_id, player_id: a.player_id, name: a.nick || fmtPhone(a.phone) || '（未命名）' });
+    })
+  });
+};
 PANELS.payroll = el => {
   const rows = payrollQuery(Admin.month);
   el.innerHTML = `<div class="row between"><h2 style="margin:0">薪資</h2><button class="btn sm" data-act="csv" data-kind="payroll">匯出 CSV</button></div>
-  <div class="filters" style="margin-top:12px" data-nodirty>${monthPicker()}</div><p class="small muted">分潤依「結單月份」計算（實收 − 抽成 + 加給）；固定薪資依下面的設定；合計 = 分潤 + 固定薪資。</p>
-  ${!rows ? loading : `<div id="payroll-table">${table(['姓名', ...PAYROLL_HEADS, '狀態'], rows.map(r => `<tr data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}<td>${r.total === 0 ? '<span class="muted">—</span>' : r.remain <= 0 ? '<span class="badge ok">已發放</span>' : `<button class="btn sm cream" data-act="payout" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">標記已發放</button>`}</td></tr>`))}</div>
+  <div class="filters" style="margin-top:12px" data-nodirty>${monthPicker()}</div><p class="small muted">分潤依「結單月份」計算（實收 − 抽成 + 加給）；固定薪資依下面的設定；合計 = 分潤 + 固定薪資 + 加扣（加薪為正、扣薪為負）。</p>
+  ${!rows ? loading : `<div id="payroll-table">${table(['姓名', ...PAYROLL_HEADS, '狀態'], rows.map(r => `<tr data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}<td><div class="row">${payState(r)}<button class="btn sm soft" data-act="adjust" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">加薪／扣薪</button></div></td></tr>`))}</div>
+  ${offPayroll(rows).length ? '<p style="margin-top:12px"><button class="btn sm soft" data-act="adjust-other">替名單外的員工加薪／扣薪</button></p>' : ''}
   <p style="margin-top:12px">本月應發合計 <b class="price">${money(sumBy(rows, 'total'))}</b>　尚未發放 <b class="price">${money(sumOf(rows, r => Math.max(0, r.remain)))}</b></p>`}
   ${Accounts.paySettings()}`;
 };
@@ -415,7 +503,8 @@ PANELS.mypay = el => {
   const set = Store.list('memberPay').find(x => x.user_id === Store.me.userId);
   el.innerHTML = `<h2>我的薪資</h2><div class="filters" data-nodirty>${monthPicker()}</div>
   <p class="small muted">${set && set.amount != null ? `目前設定：${Accounts.PAY_TYPES[set.pay_type]} ${money(set.amount)}` : '俱樂部還沒有設定你的固定薪資。'}</p>
-  ${!rows ? loading : table(['姓名', ...PAYROLL_HEADS], mine.map(r => `<tr data-user="${esc(r.user_id)}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}</tr>`), '這個月沒有薪資資料')}`;
+  ${!rows ? loading : table(['姓名', ...PAYROLL_HEADS], mine.map(r => `<tr data-user="${esc(r.user_id)}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}</tr>`), '這個月沒有薪資資料')}
+  ${myAdjustments(Admin.month)}`;
 };
 UI.actions.payout = async b => {
   if (!can('payroll')) return;
@@ -457,8 +546,8 @@ async function csvData(kind) {
     rows = [['日期', '項目', '類別', '金額', '備註'], ...es.map(e => [e.date, e.item, e.cat, e.amount, e.note]), ['合計', '', '', sumBy(es, 'amount'), '']];
   } else {
     const list = await rpc('payroll', { p_club: clubId(), p_month: Admin.month });
-    const keys = ['order_count', 'received', 'cut', 'tip', 'share', 'fixed_pay', 'total', 'paid'];
-    rows = [['姓名', '結單數', '實收合計', '已扣抽成', '加給', '分潤', '固定薪資', '合計', '已發放', '尚未發放'],
+    const keys = ['order_count', 'received', 'cut', 'tip', 'share', 'fixed_pay', 'adjust', 'total', 'paid'];
+    rows = [['姓名', '結單數', '實收合計', '已扣抽成', '加給', '分潤', '固定薪資', '加扣', '合計', '已發放', '尚未發放'],
       ...list.map(r => [r.name, ...keys.map(k => r[k]), Math.max(0, r.remain)]),
       ['合計', ...keys.map(k => sumBy(list, k)), sumOf(list, r => Math.max(0, r.remain))]];
   }
@@ -490,8 +579,8 @@ async function exportCSV(kind) {
 }
 /* 老闆看得到的每一張表，整包存成 JSON */
 const BACKUP_TABLES = { club_settings: ['club_id'], club_private: ['club_id'], memberships: ['user_id'], customers: ['id'], players: ['id'], player_private: ['player_id'], payment_methods: ['id'], plans: ['id'], sub_plans: ['id'], addons: ['id'],
-  orders: ['id'], order_bills: ['order_id'], order_finance: ['order_id'], order_slots: ['order_id', 'idx'], slot_finance: ['order_id', 'idx'], bounties: ['order_id'], order_events: ['id'], tips: ['id'], reviews: ['id'], payouts: ['id'], expenses: ['id'],
-  wallet_plans: ['id'], wallets: ['customer_id'], wallet_topups: ['id'], wallet_txns: ['id'], staff_applications: ['id'], member_pay: ['user_id'], pay_entries: ['user_id', 'month'], self_assign_log: ['id'], account_audit: ['id'] };
+  orders: ['id'], order_bills: ['order_id'], order_finance: ['order_id'], order_slots: ['order_id', 'idx'], slot_finance: ['order_id', 'idx'], bounties: ['order_id'], order_events: ['id'], tips: ['id'], reviews: ['id'], payouts: ['id'], expenses: ['id'], pay_adjustments: ['id'],
+  wallet_plans: ['id'], wallets: ['customer_id'], wallet_topups: ['id'], wallet_txns: ['id'], staff_applications: ['id'], member_pay: ['user_id'], pay_entries: ['user_id', 'month'], slot_members: ['order_id', 'idx', 'seq'], slot_member_contribs: ['order_id', 'idx', 'seq'], slot_member_finance: ['order_id', 'idx', 'seq'], slot_overdue: ['order_id', 'idx'], contribution_log: ['id'], self_assign_log: ['id'], account_audit: ['id'], order_deletions: ['id'] };
 async function backup() {
   const out = { club: CFG.clubSlug, exported_at: new Date().toISOString(), tables: {} };
   out.tables.clubs = await q(sb.from('clubs').select('*').eq('id', clubId()));

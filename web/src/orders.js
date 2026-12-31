@@ -27,8 +27,12 @@ const Orders = (() => {
     while (b <= a) b += 24;
     return [a, b];
   }
-  const members = o => o.slots.map(s => s.playerId).filter(Boolean);
-  const involved = (o, pid) => o.slots.some(s => s.playerId === pid || (s.invite && s.invite.playerId === pid));
+  /* holders：目前拿著位置的人；members：含接力過的所有人 */
+  const holders = o => o.slots.map(s => s.playerId).filter(Boolean);
+  const slotMembers = s => (s.relay.length ? s.relay.map(m => m.playerId) : [s.playerId || '']);
+  const members = o => o.slots.flatMap(slotMembers).filter(Boolean);
+  const busyIn = (o, pid) => o.slots.some(s => s.playerId === pid || (s.invite && s.invite.playerId === pid));
+  const involved = (o, pid) => busyIn(o, pid) || members(o).includes(pid);
   /* 公開的已訂時段（不含任何顧客資料）；還沒查到時回傳 undefined */
   const busy = date => Store.query(`busy:${date}`, () => rpc('busy_hours', { p_club: Store.settings().clubId, p_date: date }));
   const busyHit = (rows, pid, from, to) => rows.some(b => b.player_id === pid && from < b.to_hour && b.from_hour < to);
@@ -55,7 +59,7 @@ const Orders = (() => {
     return ['past', 'wait', 'off', 'full', 'short'].find(s => states.includes(s)) || 'ok';
   }
   /* 員工看得到全部訂單，可直接比對撞單 */
-  const clash = (o, pid) => all().some(x => x.id !== o.id && x.date === o.date && x.status !== '已取消' && involved(x, pid) && o.startHour < x.startHour + x.reservedHours && x.startHour < o.startHour + o.reservedHours);
+  const clash = (o, pid) => all().some(x => x.id !== o.id && x.date === o.date && x.status !== '已取消' && busyIn(x, pid) && o.startHour < x.startHour + x.reservedHours && x.startHour < o.startHour + o.reservedHours);
   function onShift(o, pid) {
     const p = player(pid), r = p && shiftRange(p, o.date);
     return !!r && o.startHour >= r[0] && o.startHour < r[1];
@@ -66,5 +70,5 @@ const Orders = (() => {
   const openSlots = o => o.slots.filter(s => !s.playerId && !s.invite);
   const isBounty = o => !!o.bounty && o.status === '待確認';
 
-  return { get, split, canDuo, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, involved, openSlots, isBounty, pname };
+  return { get, split, canDuo, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
 })();

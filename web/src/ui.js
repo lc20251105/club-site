@@ -359,6 +359,7 @@ const UI = {
         ${APP === 'site' && app && app.status === 'pending' ? `<p class="small center" id="apply-state" style="margin:0"><span class="badge warn">員工申請審核中</span></p>` : ''}
         ${APP === 'site' && !(app && app.status === 'pending') && !staff.includes('boss') ? b('data-apply', '申請成為員工', 'soft') : ''}
         ${APP === 'site' && app && app.status === 'rejected' ? '<p class="small muted center" style="margin:0">上一次的員工申請沒有通過。</p>' : ''}
+        ${b('data-password', '修改密碼', 'soft')}
         ${b('data-out', '登出', 'danger')}</div>`,
       onMount: (el, close) => {
         const on = (sel, fn) => { const x = $(sel, el); if (x) x.addEventListener('click', fn); };
@@ -366,7 +367,38 @@ const UI = {
         on('[data-href]', e => { location.href = e.currentTarget.dataset.href; });
         on('[data-apply]', () => { close(); Accounts.applyModal(); });
         on('[data-out]', () => { close(); UI.logout(); });
+        on('[data-password]', () => { close(); UI.passwordModal(); });
       }
+    });
+  },
+
+  passwordModal() {
+    if (!Store.me) return;
+    UI.modal({
+      title: '修改密碼',
+      body: `<form class="stack" id="pw-form" novalidate>
+        <label class="f">新密碼（至少 8 個字）<input type="password" id="pw-new" maxlength="72" autocomplete="new-password"></label>
+        <label class="f">再輸入一次新密碼<input type="password" id="pw-again" maxlength="72" autocomplete="new-password"></label>
+        <p class="err" id="pw-err" role="alert"></p><button class="btn block" id="pw-ok">修改密碼</button></form>`,
+      onMount: (el, close) => $('#pw-form', el).addEventListener('submit', async e => {
+        e.preventDefault();
+        const err = t => { $('#pw-err', el).textContent = t; };
+        const pass = $('#pw-new', el).value, ok = $('#pw-ok', el);
+        if (pass.length < 8) return err('密碼至少 8 個字');
+        if (new TextEncoder().encode(pass).length > 72) return err('密碼太長');
+        if (pass !== $('#pw-again', el).value) return err('兩次輸入的密碼不一樣');
+        if (ok.disabled) return;
+        ok.disabled = true;
+        err('');
+        try {
+          await q(sb.auth.updateUser({ password: pass }));
+          close();
+          UI.toast('密碼已修改，下次請用新密碼登入');
+        } catch (ex) {
+          err(errText(ex));
+          ok.disabled = false;
+        }
+      })
     });
   },
 
