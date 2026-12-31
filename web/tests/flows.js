@@ -530,6 +530,20 @@ test('B8e 自訂背景圖：上傳→訪客看得到、拼貼、文字對比、�
   return '背景圖存在雲端，全黑的圖文字仍清楚';
 });
 
+test('A2 註冊表單：暱稱欄在密碼欄前面，暱稱和密碼相同會被擋', async () => {
+  const g = await open({});
+  await g.click('#userbtn');
+  await g.click('[data-mode="register"]');
+  const order = await g.evaluate(() => [...document.querySelectorAll('#lg-form input')].filter(i => i.offsetParent).map(i => i.id));
+  assert(order.indexOf('lg-nick') < order.indexOf('lg-pass') && order.indexOf('lg-pass') === order.length - 1, '密碼欄後面不該再有文字欄：' + order.join(','));
+  await g.fill('#lg-nick', 'Same-as-pass-1'); await g.fill('#lg-gameid', 'g#1');
+  await g.fill('#lg-phone', '0955123987'); await g.fill('#lg-pass', 'Same-as-pass-1');
+  await g.click('#lg-ok');
+  assert((await g.textContent('#lg-err')).includes('不能和密碼一樣'), '暱稱等於密碼卻沒被擋');
+  eq((await sql(`select 1 from auth.users where email like '0955123987@%'`)).length, 0, '被擋下時不該建立帳號');
+  return '順序與防呆都在';
+});
+
 test('B9 陪陪評分表：雙人單只評一位→前台只見平均、老闆客服見意見、打手與訪客拿不到意見', async () => {
   const P = players(), SECRET = '聲音很好聽但集合慢了一點-QX7';
   const c1 = await open({ user: 'c1', view: 'mobile' });

@@ -1103,9 +1103,10 @@ const UI = {
       title: '登入／註冊',
       body: `<form class="stack" id="lg-form" novalidate><div class="login-mark">${brandMark()}</div>
         <div class="chips" style="margin:0" ${APP === 'admin' ? 'hidden' : ''}><button type="button" class="chip" data-mode="login">登入</button><button type="button" class="chip" data-mode="register">註冊新帳號</button></div>
+        <div class="stack" data-reg hidden><label class="f">暱稱 *（顧客與員工都看得到，不要填密碼）<input type="text" id="lg-nick" name="display-name" maxlength="30" autocomplete="off" autocapitalize="off"></label><label class="f">遊戲 ID *<input type="text" id="lg-gameid" name="game-id" maxlength="40" autocomplete="off"></label><label class="f">LINE ID（選填）<input type="text" id="lg-line" name="line-id" maxlength="40" autocomplete="off"></label></div>
         <label class="f">手機號碼<input type="tel" inputmode="numeric" id="lg-phone" placeholder="09xx-xxx-xxx" maxlength="16" autocomplete="username"></label>
         <label class="f">密碼（至少 8 個字）<input type="password" id="lg-pass" maxlength="72" autocomplete="current-password"></label>
-        <div class="stack" data-reg hidden><label class="f">暱稱 *<input id="lg-nick" maxlength="30" autocomplete="nickname"></label><label class="f">遊戲 ID *<input id="lg-gameid" maxlength="40" autocomplete="off"></label><label class="f">LINE ID（選填）<input id="lg-line" maxlength="40" autocomplete="off"></label>
+        <div class="stack" data-reg hidden>
           <p class="small muted" style="margin:0">註冊即表示同意 <button type="button" class="linkbtn" id="lg-privacy">隱私權說明</button>。我們不寄簡訊驗證碼。</p></div>
         <p class="small muted" style="margin:0" data-login><button type="button" class="linkbtn" id="lg-forgot">忘記密碼？</button></p><p class="small" id="lg-forgot-text" hidden style="margin:0">${esc(forgotText())}</p>
         <p class="err" id="lg-err" role="alert"></p><button class="btn block" id="lg-ok">登入</button></form>`,
@@ -1113,7 +1114,7 @@ const UI = {
         let reg = register;
         const draw = () => {
           $$('[data-mode]', el).forEach(x => x.classList.toggle('on', (x.dataset.mode === 'register') === reg));
-          $('[data-reg]', el).hidden = !reg;
+          $$('[data-reg]', el).forEach(x => { x.hidden = !reg; });
           $('[data-login]', el).hidden = reg;
           if (reg) $('#lg-forgot-text', el).hidden = true;
           $('#lg-ok', el).textContent = reg ? '註冊並登入' : '登入';
@@ -1131,6 +1132,8 @@ const UI = {
           if (pass.length < 8) return err('密碼至少 8 個字');
           const nick = $('#lg-nick', el).value.trim(), gameId = $('#lg-gameid', el).value.trim();
           if (reg && (!nick || !gameId)) return err('請填暱稱與遊戲 ID');
+          const line = $('#lg-line', el).value.trim();
+          if (reg && [nick, gameId, line].some(v => v && v === pass)) return err('暱稱、遊戲 ID、LINE ID 不能和密碼一樣（大家都看得到），請重新填寫');
           if ($('#lg-ok', el).disabled) return;
           $('#lg-ok', el).disabled = true;
           err('');
