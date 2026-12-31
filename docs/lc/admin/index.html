@@ -674,7 +674,7 @@ const Store = (() => {
       q(mine('wallet_plans').order('sort').order('pay_amount').order('id'))
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, longHours: Number(cs.long_order_hours),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, longHours: Number(cs.long_order_hours), playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '' } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
@@ -959,7 +959,7 @@ function avatarSVG(p) {
   const L = p.look || {};
   const bg = safeColor(L.bg, '#bfdccf'), gear = safeColor(L.gear, '#2f4a3a'), hair = safeColor(L.hair, '#3b2a22');
   const n = Math.abs(Number(L.style) || 0) % 12;
-  const female = p.cat !== '男打手';
+  const female = !/男/.test(p.cat || '');
   const skin = ['#ffe0c4', '#f8d0ac', '#ffe8d2', '#eec29c'][n % 4];
   const ink = '#2b2a24';
   let back = '', top = '';
@@ -1522,7 +1522,7 @@ UI.pages.home = el => {
     <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">複製 ID</button>
   </section>
   <section class="section">${sectionHead('三步驟開撤', 'paw')}
-    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['付款回報', '轉帳後填末五碼，會計確認就排單。']]
+    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['匯款完成', '明細截圖或拍照傳至官方 LINE，會計確認就排單。']]
       .map(([t, d], i) => `<div class="card step"><div class="num">${i + 1}</div><h3>${t}</h3><p class="muted small" style="margin:0">${d}</p></div>`).join('')}</div></section>
   <section class="section">${sectionHead('熱門方案', 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
   <section class="section">${sectionHead('人氣打手', 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || '<p class="muted">打手資料整理中。</p>'}</div></section>
@@ -1537,9 +1537,11 @@ UI.pages.plans = el => {
 /* ---------- 打手名冊 ---------- */
 let playerFilter = '全部';
 UI.pages.players = el => {
+  const cats = Store.settings().playerCats || [];
+  if (playerFilter !== '全部' && !cats.includes(playerFilter)) playerFilter = '全部';
   const list = activePlayers().filter(p => playerFilter === '全部' || p.cat === playerFilter);
   el.innerHTML = `${sectionHead('打手名冊', 'users')}
-  <div class="chips">${['全部', '男打手', '女打手', '女陪'].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${c}">${c}</button>`).join('')}</div>
+  <div class="chips">${['全部', ...cats].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
   <div class="grid players enter">${list.map(playerCard).join('') || '<p class="empty">這個分類目前沒有人</p>'}</div>`;
 };
 UI.actions.pfilter = b => { playerFilter = b.dataset.v; UI.refresh(); };
@@ -1564,7 +1566,7 @@ UI.actions.player = btn => {
 UI.pages.pay = el => {
   const st = Store.settings();
   const list = st.payments.filter(m => m.on);
-  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">付款後記得回報末五碼，有問題找 LINE 客服 <b>${esc(st.lineId)}</b>。</p>
+  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(st.lineId)}</b>。</p>
   <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
   <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || '<div class="card empty">俱樂部還沒有設定收款方式。</div>'}</div>`;
 };
@@ -1942,14 +1944,13 @@ const OrderUI = {
     const o = Orders.get(id);
     UI.modal({
       title: '回報付款',
-      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><label class="f">轉帳末五碼或付款說明 *<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>，再按下面的按鈕通知會計。</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="rp-err" role="alert"></p></div>`,
-      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">送出回報</button>',
+      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">我已匯款，通知會計</button>',
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#rp-ok', m).addEventListener('click', async () => {
-          const v = $('#rp-text', m).value.trim();
-          if (!v) { $('#rp-err', m).textContent = '請填寫末五碼或說明'; return; }
+          const v = $('#rp-text', m).value.trim() || '已匯款，明細傳至官方 LINE';
           if (await act(async () => rpc('report_payment', { p_order: id, p_text: v, p_images: await uploadShots(id, images) }), '收到！等會計確認', $('#rp-err', m))) after();
         });
       }
@@ -2046,7 +2047,7 @@ const OrderUI = {
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>
-      <label class="f">付款末五碼或說明 *<input id="tp-report" maxlength="60"></label></div></div>` : '';
+      <p class="small muted" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE。</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
     UI.modal({
       title: review && tip ? '評分與小費' : review ? '填評分表' : '給小費',
       body: `<div class="stack">${reviewHTML}${tipHTML}<p class="err" id="fb-err" role="alert"></p></div>`,
@@ -2087,9 +2088,8 @@ const OrderUI = {
             if (picked.some(x => !x[1])) return err(`${Orders.pname(box.dataset.rate)}：四項分數請都填，或整張留空`);
             ratings.push({ player_id: box.dataset.rate, ...Object.fromEntries(picked.map(([k, v]) => [k, +v])), comment });
           }
-          if (total && !$('#tp-report', m).value.trim()) return err('請填小費的付款末五碼或說明');
           if (!ratings.length && !total) return err(review ? '請填評分表，或按「之後再說」' : '請選擇小費金額');
-          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m).value.trim() } : null;
+          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m).value.trim() || '已匯款，明細傳至官方 LINE' } : null;
           if (await act(async () => {
             if (ratings.length) await rpc('add_ratings', { p_order: o.id, p_ratings: ratings });
             if (tipArgs) await rpc('add_tip', tipArgs);
@@ -2910,8 +2910,35 @@ UI.actions['edit-plan'] = b => {
 };
 
 /* ---------- 打手管理與個人資料 ---------- */
+const playerCats = () => Store.settings().playerCats || [];
+const catRow = (name, orig) => `<div class="row cat-row" data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px"><input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
+UI.actions['edit-cats'] = () => {
+  if (!can('players')) return;
+  UI.modal({
+    title: '編輯打手分類',
+    body: `<p class="muted small" style="margin-top:0">改名會連同已經在這個分類的打手一起改。刪除分類不會刪掉打手，他們仍在「全部」裡，之後可以到打手資料改到別的分類。</p><div class="stack" id="cat-list">${playerCats().map(c => catRow(c, c)).join('')}</div><button class="btn sm soft" type="button" id="cat-add" style="margin-top:10px">＋ 新增分類</button><p class="err" id="cat-err" role="alert"></p>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="cat-save">儲存分類</button>',
+    onMount: m => {
+      const list = $('#cat-list', m);
+      $('#cat-add', m).addEventListener('click', () => { list.insertAdjacentHTML('beforeend', catRow('', '')); const all = $$('.cat-name', list); all[all.length - 1].focus(); });
+      list.addEventListener('click', e => {
+        const b = e.target.closest('[data-cat]'); if (!b) return;
+        const row = b.closest('.cat-row');
+        if (b.dataset.cat === 'del') list.removeChild(row);
+        else if (b.dataset.cat === 'up' && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+        else if (b.dataset.cat === 'down' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+      });
+      $('#cat-save', m).addEventListener('click', async () => {
+        const names = [], renames = {};
+        $$('.cat-row', list).forEach(r => { const n = $('.cat-name', r).value.trim(); if (!n) return; names.push(n); if (r.dataset.orig && r.dataset.orig !== n) renames[r.dataset.orig] = n; });
+        if (await act(() => rpc('set_player_categories', { p_club: Store.settings().clubId, p_list: names, p_renames: renames }), '分類已更新', $('#cat-err', m))) UI.closeAll();
+      });
+    }
+  });
+};
 PANELS.players = el => {
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">打手管理</h2><button class="btn" data-act="edit-player" data-id="">＋ 新增打手</button></div>
+  <div class="card" id="pcats" style="margin-bottom:14px"><div class="row between"><div style="min-width:0"><h3 style="margin:0">打手分類</h3><div class="row" style="margin-top:8px">${playerCats().map(c => `<span class="tag">${esc(c)}</span>`).join('')}</div></div><button class="btn sm soft" data-act="edit-cats">編輯分類</button></div><p class="muted small" style="margin:8px 0 0">前台「打手名冊」的篩選鈕會照這裡的名稱和順序顯示。</p></div>
   <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
   <div class="row" style="margin-top:12px"><button class="btn sm" data-act="edit-player" data-id="${esc(p.id)}">編輯</button><button class="btn sm soft" data-act="toggle-player" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button></div></div>`).join('')}</div>`;
 };
@@ -2949,12 +2976,12 @@ const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-
 UI.actions['edit-player'] = b => {
   if (!can('players')) return;
   const old = Store.get('players', b.dataset.id);
-  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: '男打手', cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
+  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
   UI.modal({
     title: old ? `編輯打手：${p.name}` : '新增打手', wide: true,
     body: `${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
       <label class="f">名字 *<input id="pp-name" maxlength="20" value="${esc(p.name)}"></label>
-      <label class="f">分類<select id="pp-cat">${options(['男打手', '女打手', '女陪'], p.cat)}</select></label>
+      <label class="f">分類<select id="pp-cat">${options(playerCats().includes(p.cat) || !p.cat ? playerCats() : [...playerCats(), [p.cat, `${p.cat}（已刪除的分類）`]], p.cat)}</select></label>
       <label class="f">兵種<select id="pp-cls">${options(['突擊', '支援', '工程', '偵察'], p.cls)}</select></label>
       <label class="f">年齡<input type="number" id="pp-age" min="18" max="80" value="${esc(p.age)}"></label>
       <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>
@@ -3427,15 +3454,14 @@ const Wallet = (() => {
       body: `<div class="stack"><p class="small muted" id="tu-terms" style="margin:0;white-space:pre-line">${esc(Store.settings().walletTerms)}</p>
         <div class="stack" role="radiogroup" aria-label="儲值方案" id="tu-plans">${plans.map((p, i) => `<label class="opt" data-wplan="${esc(p.id)}"><input type="radio" name="tu-plan" value="${esc(p.id)}"${i ? '' : ' checked'}><span><b>${esc(planLabel(p))}</b><br><span class="small muted">${validText(p.days)}</span></span></label>`).join('')}</div>
         <label class="f">付款方式<select id="tu-method">${options(methods.map(m => [m.id, m.name]), methods[0].id)}</select></label><div id="tu-info">${info(methods[0].id)}</div>
-        <label class="f">轉帳末五碼或付款說明 *<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+        <p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>。</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="tu-err" role="alert"></p></div>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="tu-ok">我已付款，送出</button>',
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#tu-method', m).addEventListener('change', e => { $('#tu-info', m).innerHTML = info(e.target.value); });
         $('#tu-ok', m).addEventListener('click', async () => {
-          const text = $('#tu-text', m).value.trim(), plan = $('[name="tu-plan"]:checked', m).value, method = $('#tu-method', m).value;
-          if (!text) { $('#tu-err', m).textContent = '請填寫末五碼或說明'; return; }
+          const text = $('#tu-text', m).value.trim() || '已匯款，明細傳至官方 LINE', plan = $('[name="tu-plan"]:checked', m).value, method = $('#tu-method', m).value;
           const ok = await act(async () => {
             const dir = `${clubId()}/topups/${me.customer.id}`;
             const paths = await Promise.all(images.map(u => Files.upload('order-shots', dir, u)));

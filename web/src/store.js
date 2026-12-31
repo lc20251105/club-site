@@ -121,7 +121,7 @@ const Store = (() => {
       q(mine('wallet_plans').order('sort').order('pay_amount').order('id'))
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, longHours: Number(cs.long_order_hours),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, longHours: Number(cs.long_order_hours), playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '' } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));

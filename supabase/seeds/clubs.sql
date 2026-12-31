@@ -49,5 +49,5 @@ from public.clubs c cross join seed_items i where c.slug in ('lc','mami')
 on conflict (id) do nothing;
 commit;
 
--- 兩家預設背景色：粉紅（老闆可在外觀設定改）
-update public.club_settings s set look = s.look || '{"bg":"#fde6ee"}'::jsonb from public.clubs c where c.id = s.club_id and c.slug in ('lc','mami') and coalesce(s.look->>'bg','') = '';
+-- 媽咪純女電競的打手分類
+update public.club_settings s set player_categories = '{媽咪,技術,小技術,娛樂}' from public.clubs c where c.id = s.club_id and c.slug = 'mami';

@@ -90,8 +90,35 @@ UI.actions['edit-plan'] = b => {
 };
 
 /* ---------- 打手管理與個人資料 ---------- */
+const playerCats = () => Store.settings().playerCats || [];
+const catRow = (name, orig) => `<div class="row cat-row" data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px"><input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
+UI.actions['edit-cats'] = () => {
+  if (!can('players')) return;
+  UI.modal({
+    title: '編輯打手分類',
+    body: `<p class="muted small" style="margin-top:0">改名會連同已經在這個分類的打手一起改。刪除分類不會刪掉打手，他們仍在「全部」裡，之後可以到打手資料改到別的分類。</p><div class="stack" id="cat-list">${playerCats().map(c => catRow(c, c)).join('')}</div><button class="btn sm soft" type="button" id="cat-add" style="margin-top:10px">＋ 新增分類</button><p class="err" id="cat-err" role="alert"></p>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="cat-save">儲存分類</button>',
+    onMount: m => {
+      const list = $('#cat-list', m);
+      $('#cat-add', m).addEventListener('click', () => { list.insertAdjacentHTML('beforeend', catRow('', '')); const all = $$('.cat-name', list); all[all.length - 1].focus(); });
+      list.addEventListener('click', e => {
+        const b = e.target.closest('[data-cat]'); if (!b) return;
+        const row = b.closest('.cat-row');
+        if (b.dataset.cat === 'del') list.removeChild(row);
+        else if (b.dataset.cat === 'up' && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+        else if (b.dataset.cat === 'down' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+      });
+      $('#cat-save', m).addEventListener('click', async () => {
+        const names = [], renames = {};
+        $$('.cat-row', list).forEach(r => { const n = $('.cat-name', r).value.trim(); if (!n) return; names.push(n); if (r.dataset.orig && r.dataset.orig !== n) renames[r.dataset.orig] = n; });
+        if (await act(() => rpc('set_player_categories', { p_club: Store.settings().clubId, p_list: names, p_renames: renames }), '分類已更新', $('#cat-err', m))) UI.closeAll();
+      });
+    }
+  });
+};
 PANELS.players = el => {
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">打手管理</h2><button class="btn" data-act="edit-player" data-id="">＋ 新增打手</button></div>
+  <div class="card" id="pcats" style="margin-bottom:14px"><div class="row between"><div style="min-width:0"><h3 style="margin:0">打手分類</h3><div class="row" style="margin-top:8px">${playerCats().map(c => `<span class="tag">${esc(c)}</span>`).join('')}</div></div><button class="btn sm soft" data-act="edit-cats">編輯分類</button></div><p class="muted small" style="margin:8px 0 0">前台「打手名冊」的篩選鈕會照這裡的名稱和順序顯示。</p></div>
   <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
   <div class="row" style="margin-top:12px"><button class="btn sm" data-act="edit-player" data-id="${esc(p.id)}">編輯</button><button class="btn sm soft" data-act="toggle-player" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button></div></div>`).join('')}</div>`;
 };
@@ -129,12 +156,12 @@ const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-
 UI.actions['edit-player'] = b => {
   if (!can('players')) return;
   const old = Store.get('players', b.dataset.id);
-  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: '男打手', cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
+  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
   UI.modal({
     title: old ? `編輯打手：${p.name}` : '新增打手', wide: true,
     body: `${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
       <label class="f">名字 *<input id="pp-name" maxlength="20" value="${esc(p.name)}"></label>
-      <label class="f">分類<select id="pp-cat">${options(['男打手', '女打手', '女陪'], p.cat)}</select></label>
+      <label class="f">分類<select id="pp-cat">${options(playerCats().includes(p.cat) || !p.cat ? playerCats() : [...playerCats(), [p.cat, `${p.cat}（已刪除的分類）`]], p.cat)}</select></label>
       <label class="f">兵種<select id="pp-cls">${options(['突擊', '支援', '工程', '偵察'], p.cls)}</select></label>
       <label class="f">年齡<input type="number" id="pp-age" min="18" max="80" value="${esc(p.age)}"></label>
       <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>

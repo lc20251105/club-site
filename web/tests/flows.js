@@ -81,8 +81,7 @@ test('B2 指定單下單→回報付款→會計確認→金額與資料庫一�
   eq(o.due, 1050, '應付（800＋指定費150＋加購100）');
   eq(o.status, '待確認', '顧客指定單收款前不排定');
   await c1.click('[data-act="report"]');
-  await c1.click('#rp-ok');
-  assert((await c1.textContent('#rp-err')).length > 0, '空白回報被接受');
+  assert((await c1.textContent('.modal')).includes('傳至官方 LINE'), '回報視窗沒有引導傳明細到官方 LINE');
   await c1.fill('#rp-text', '末五碼 12345');
   await upload(c1, '.modal input[type=file]');
   await c1.waitForSelector('.picked img');
@@ -403,6 +402,37 @@ test('B8b 外觀設定：背景色選粉紅後訪客看到粉紅底，選回米�
   await boss.click('[data-act="lk-color"][data-k="bg"][data-v=""]'); await idle(boss);
   eq((await one('select look from club_settings where club_id = $1', [club('lc')])).look.bg, '', '改回米色');
   return '背景色存在雲端、兩家各自獨立';
+});
+
+test('B8c 打手分類：老闆改名、新增、刪除、排序；打手跟著改名、被刪分類的打手仍在全部', async () => {
+  const boss = await open({ user: 'owner', admin: true });
+  await tab(boss, 'players');
+  await boss.click('[data-act="edit-cats"]');
+  const rows = () => boss.locator('.cat-row');
+  eq(await rows().count(), 3, '預設三個分類');
+  await rows().nth(0).locator('.cat-name').fill('技術');            // 男打手 → 技術
+  await rows().nth(2).locator('[data-cat="del"]').click();          // 刪掉 女陪
+  await boss.click('#cat-add'); await rows().nth(2).locator('.cat-name').fill('娛樂');
+  await rows().nth(2).locator('[data-cat="up"]').click();           // 娛樂 移到 女打手 前面
+  await boss.click('#cat-save'); await idle(boss);
+  const cs = await one('select player_categories from club_settings where club_id = $1', [club('lc')]);
+  eq(cs.player_categories.join(','), '技術,娛樂,女打手', '分類清單');
+  const cats = await sql('select name, category from players where club_id = $1 order by name', [club('lc')]);
+  assert(cats.some(p => p.category === '技術') && !cats.some(p => p.category === '男打手'), '改名沒有帶到打手：' + JSON.stringify(cats));
+  assert(cats.some(p => p.category === '女陪'), '被刪分類的打手應保留原分類文字');
+  const guest = await open({ hash: 'players' }); await settle(guest);
+  eq((await guest.locator('[data-act="pfilter"]').allTextContents()).join(','), '全部,技術,娛樂,女打手', '前台篩選鈕');
+  const all = await guest.locator('.grid.players > *').count();
+  await guest.click('[data-act="pfilter"][data-v="技術"]'); await settle(guest);
+  assert(await guest.locator('.grid.players > *').count() < all, '篩選沒有作用');
+  eq((await one('select player_categories from club_settings where club_id = $1', [club('mami')])).player_categories.join(','), '媽咪,技術,小技術,娛樂', '媽咪的分類不受影響');
+  /* 非老闆不能改；空清單被擋 */
+  let denied = false; try { await api('cs', 'set_player_categories', { p_club: club('lc'), p_list: ['x'], p_renames: {} }); } catch (e) { denied = true; }
+  assert(denied, '客服不該能改分類');
+  let empty = false; try { await api('owner', 'set_player_categories', { p_club: club('lc'), p_list: [' '], p_renames: {} }); } catch (e) { empty = true; }
+  assert(empty, '空清單應被擋');
+  await api('owner', 'set_player_categories', { p_club: club('lc'), p_list: ['男打手', '女打手', '女陪'], p_renames: { '技術': '男打手' } });
+  return '分類存在雲端、兩家各自獨立';
 });
 
 test('B9 陪陪評分表：雙人單只評一位→前台只見平均、老闆客服見意見、打手與訪客拿不到意見', async () => {
@@ -812,8 +842,6 @@ test('W1 儲值：沒有方案時隱藏→老闆建方案→顧客儲值→會�
   await reload(c); await go(c, 'me');
   await c.click('[data-act="topup"]');
   eq(await c.textContent('#tu-terms'), '儲值金不得轉讓。', '儲值說明');
-  await c.click('#tu-ok');
-  assert((await c.textContent('#tu-err')).length > 0, '沒填末五碼也送出');
   await c.fill('#tu-text', '末五碼 55555');
   await upload(c, '.modal input[type=file]');
   await c.waitForSelector('.picked img');

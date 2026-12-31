@@ -98,7 +98,7 @@ UI.pages.home = el => {
     <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">複製 ID</button>
   </section>
   <section class="section">${sectionHead('三步驟開撤', 'paw')}
-    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['付款回報', '轉帳後填末五碼，會計確認就排單。']]
+    <div class="steps enter">${[['選方案', '體驗、護航、賭紅、趣味單，挑你想玩的。'], ['選打手和時間', '指定喜歡的打手，或交給客服安排。'], ['匯款完成', '明細截圖或拍照傳至官方 LINE，會計確認就排單。']]
       .map(([t, d], i) => `<div class="card step"><div class="num">${i + 1}</div><h3>${t}</h3><p class="muted small" style="margin:0">${d}</p></div>`).join('')}</div></section>
   <section class="section">${sectionHead('熱門方案', 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
   <section class="section">${sectionHead('人氣打手', 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || '<p class="muted">打手資料整理中。</p>'}</div></section>
@@ -113,9 +113,11 @@ UI.pages.plans = el => {
 /* ---------- 打手名冊 ---------- */
 let playerFilter = '全部';
 UI.pages.players = el => {
+  const cats = Store.settings().playerCats || [];
+  if (playerFilter !== '全部' && !cats.includes(playerFilter)) playerFilter = '全部';
   const list = activePlayers().filter(p => playerFilter === '全部' || p.cat === playerFilter);
   el.innerHTML = `${sectionHead('打手名冊', 'users')}
-  <div class="chips">${['全部', '男打手', '女打手', '女陪'].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${c}">${c}</button>`).join('')}</div>
+  <div class="chips">${['全部', ...cats].map(c => `<button class="chip${c === playerFilter ? ' on' : ''}" data-act="pfilter" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
   <div class="grid players enter">${list.map(playerCard).join('') || '<p class="empty">這個分類目前沒有人</p>'}</div>`;
 };
 UI.actions.pfilter = b => { playerFilter = b.dataset.v; UI.refresh(); };
@@ -140,7 +142,7 @@ UI.actions.player = btn => {
 UI.pages.pay = el => {
   const st = Store.settings();
   const list = st.payments.filter(m => m.on);
-  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">付款後記得回報末五碼，有問題找 LINE 客服 <b>${esc(st.lineId)}</b>。</p>
+  el.innerHTML = `${sectionHead('付款方式', 'wallet')}<p class="muted">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(st.lineId)}</b>。</p>
   <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
   <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || '<div class="card empty">俱樂部還沒有設定收款方式。</div>'}</div>`;
 };

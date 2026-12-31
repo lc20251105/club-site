@@ -87,7 +87,7 @@ function avatarSVG(p) {
   const L = p.look || {};
   const bg = safeColor(L.bg, '#bfdccf'), gear = safeColor(L.gear, '#2f4a3a'), hair = safeColor(L.hair, '#3b2a22');
   const n = Math.abs(Number(L.style) || 0) % 12;
-  const female = p.cat !== '男打手';
+  const female = !/男/.test(p.cat || '');
   const skin = ['#ffe0c4', '#f8d0ac', '#ffe8d2', '#eec29c'][n % 4];
   const ink = '#2b2a24';
   let back = '', top = '';

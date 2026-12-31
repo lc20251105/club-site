@@ -123,14 +123,13 @@ const OrderUI = {
     const o = Orders.get(id);
     UI.modal({
       title: '回報付款',
-      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><label class="f">轉帳末五碼或付款說明 *<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
+      body: `<div class="stack"><p style="margin:0">訂單 ${esc(o.no)}・應付 <b>${money(o.due)}</b></p><p class="small" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE <b>${esc(Store.settings().lineId || '')}</b>，再按下面的按鈕通知會計。</p><label class="f">末五碼或備註（選填）<input id="rp-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="rp-err" role="alert"></p></div>`,
-      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">送出回報</button>',
+      foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="rp-ok">我已匯款，通知會計</button>',
       onMount: m => {
         const images = OrderUI.picker(m, 3);
         $('#rp-ok', m).addEventListener('click', async () => {
-          const v = $('#rp-text', m).value.trim();
-          if (!v) { $('#rp-err', m).textContent = '請填寫末五碼或說明'; return; }
+          const v = $('#rp-text', m).value.trim() || '已匯款，明細傳至官方 LINE';
           if (await act(async () => rpc('report_payment', { p_order: id, p_text: v, p_images: await uploadShots(id, images) }), '收到！等會計確認', $('#rp-err', m))) after();
         });
       }
@@ -227,7 +226,7 @@ const OrderUI = {
       ${duo ? `<div id="tp-each" class="form-grid" hidden>${names.map((n, i) => `<label class="f">給 ${esc(n)}<input type="number" min="0" data-each="${i}" value="0"></label>`).join('')}</div>` : ''}
       <div id="tp-payinfo" class="stack" hidden><p class="small" style="margin:0">本次小費 <b class="price" id="tp-total"></b></p>
       <label class="f">付款方式<select id="tp-method">${methods.map(m => `<option value="${esc(m.id)}">${esc(m.name)}｜${esc(m.account)}</option>`).join('')}</select></label>
-      <label class="f">付款末五碼或說明 *<input id="tp-report" maxlength="60"></label></div></div>` : '';
+      <p class="small muted" style="margin:0">匯款完成後，請把明細截圖或拍照傳至官方 LINE。</p><label class="f">末五碼或備註（選填）<input id="tp-report" maxlength="60"></label></div></div>` : '';
     UI.modal({
       title: review && tip ? '評分與小費' : review ? '填評分表' : '給小費',
       body: `<div class="stack">${reviewHTML}${tipHTML}<p class="err" id="fb-err" role="alert"></p></div>`,
@@ -268,9 +267,8 @@ const OrderUI = {
             if (picked.some(x => !x[1])) return err(`${Orders.pname(box.dataset.rate)}：四項分數請都填，或整張留空`);
             ratings.push({ player_id: box.dataset.rate, ...Object.fromEntries(picked.map(([k, v]) => [k, +v])), comment });
           }
-          if (total && !$('#tp-report', m).value.trim()) return err('請填小費的付款末五碼或說明');
           if (!ratings.length && !total) return err(review ? '請填評分表，或按「之後再說」' : '請選擇小費金額');
-          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m).value.trim() } : null;
+          const tipArgs = total ? { p_order: o.id, p_parts: p, p_method: $('#tp-method', m).value, p_report: $('#tp-report', m).value.trim() || '已匯款，明細傳至官方 LINE' } : null;
           if (await act(async () => {
             if (ratings.length) await rpc('add_ratings', { p_order: o.id, p_ratings: ratings });
             if (tipArgs) await rpc('add_tip', tipArgs);
