@@ -9,6 +9,7 @@ const Texts = (() => {
     ['home.title2', '大標題第二行（有底線）', '滿載撤離'],
     ['home.btnBook', '主視覺按鈕：預約', '立即預約'],
     ['home.btnPlayers', '主視覺按鈕：看打手', '看看打手'],
+    ['home.btnOrders', '主視覺按鈕：我的訂單', '我的訂單'],
     ['home.stepsTitle', '步驟區標題', '三步驟開撤'],
     ['home.step1t', '步驟 1 標題', '選方案'],
     ['home.step1d', '步驟 1 說明', '體驗、護航、賭紅、趣味單，挑你想玩的。', true],
@@ -53,7 +54,8 @@ const Texts = (() => {
   ]);
   add('回報付款、儲值、小費', [
     ['report.intro', '回報付款視窗的說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE {line}，再按下面的按鈕通知會計。', true],
-    ['report.button', '回報付款視窗的送出按鈕', '我已匯款，通知會計'],
+    ['report.button', '回報付款視窗的送出按鈕（沒有官方 LINE 連結時）', '我已匯款，通知會計'],
+    ['report.lineButton', '回報付款視窗的送出按鈕（會同時開啟官方 LINE）', '回報並開啟官方 LINE'],
     ['topup.intro', '儲值的付款說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE {line}。', true],
     ['tip.intro', '小費的付款說明', '匯款完成後，請把明細截圖或拍照傳至官方 LINE。', true]
   ]);

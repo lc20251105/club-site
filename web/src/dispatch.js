@@ -9,7 +9,7 @@ const Dispatch = {
       title: `直接指派 ${o.no}`,
       body: `<p>${esc(o.planName)}・${esc(startText(o))}・${staffDur(o)}</p><p class="small muted">只列出該時段在班且沒被訂走的打手。</p>
         <div class="stack">${empty.map(([s, i]) => `<label class="f">位置 ${i + 1}${s.invite ? `（邀請中：${esc(Orders.pname(s.invite.playerId))}，指派會取代邀請）` : ''}<select data-slot="${i}" id="as-${i}"><option value="">先不指派</option>${free.map(p => `<option value="${esc(p.id)}"${Overdue.optionAttr(p.id)}>${esc(p.name)}・今天已接 ${Orders.todayCount(p.id)} 單${Overdue.optionText(p.id)}</option>`).join('')}</select></label>`).join('')}</div>
-        ${free.length ? '' : '<p class="err">這個時段沒有人有空，可以改發到搶單大廳。</p>'}<p class="err" id="as-err" role="alert"></p>`,
+        ${free.length ? '' : `<p class="err">這個時段沒有人有空${feat('hall') ? '，可以改發到搶單大廳' : ''}。</p>`}<p class="err" id="as-err" role="alert"></p>`,
       foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="as-ok">指派</button>',
       onMount: m => $('#as-ok', m).addEventListener('click', async () => {
         const players = o.slots.map(s => s.playerId);
@@ -61,8 +61,8 @@ PANELS.dispatch = el => {
     const urgent = left < 3 * 3600000;
     return `<article class="card stripe${urgent ? ' urgent' : ''}" style="--stripe:${urgent ? 'var(--danger)' : '#e2a93f'}" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b><span class="row" style="gap:4px">${urgent ? `<span class="badge bad">${left < 0 ? '已過時間' : '快到時間'}</span>` : ''}${statusBadge(o)}${badge(o.payStatus, PAY_BADGE)}</span></div>${head(o)}
       ${o.slots.map((s, i) => `<div class="kv"><span>位置 ${i + 1}</span><b>${s.playerId ? esc(Orders.pname(s.playerId)) : s.invite ? `邀請中：${esc(Orders.pname(s.invite.playerId))} <button class="btn sm danger" data-act="uninvite" data-id="${esc(o.id)}" data-i="${i}">取消邀請</button>` : '<span class="badge warn">空位</span>'}</b></div>`).join('')}
-      ${o.bounty ? `<div class="kv"><span>懸賞加給</span><b>${money(o.bounty.amount)}${o.bounty.solo ? '・可單人' : ''}${o.bounty.note ? `・${esc(o.bounty.note)}` : ''}</b></div>` : ''}
-      <div class="row" style="margin-top:12px">${act('assign', o, '直接指派')}${o.bounty ? act('withdraw', o, '收回懸賞', 'danger') : act('bounty', o, '發到搶單大廳', 'cream')}${det(o)}</div></article>`;
+      ${o.bounty && feat('hall') ? `<div class="kv"><span>懸賞加給</span><b>${money(o.bounty.amount)}${o.bounty.solo ? '・可單人' : ''}${o.bounty.note ? `・${esc(o.bounty.note)}` : ''}</b></div>` : ''}
+      <div class="row" style="margin-top:12px">${act('assign', o, '直接指派')}${!feat('hall') ? '' : o.bounty ? act('withdraw', o, '收回懸賞', 'danger') : act('bounty', o, '發到搶單大廳', 'cream')}${det(o)}</div></article>`;
   }).join('') || '<p class="muted">每張單都有人了。</p>'}</div></section>
   ${confirmRequired() || waiting.length ? `<section style="margin-top:24px"><h3>待顧客確認（${waiting.length}）</h3><div class="grid">${waiting.map(o => `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('') || '<p class="muted">沒有。</p>'}</div></section>` : ''}`;
 };
@@ -72,7 +72,7 @@ UI.actions.uninvite = b => { if (isStaff()) act(() => rpc('cancel_invite', { p_o
 /* 打手的大廳卡片（能不能接、扣抽成後可拿多少）由伺服器給 */
 const Hall = {
   staffList() { return Store.list('orders').filter(o => Orders.isBounty(o)).sort((a, b) => Orders.startsAt(a) - Orders.startsAt(b)); },
-  cards() { return Store.query('hall', () => rpc('hall_list', { p_club: Store.settings().clubId })); },
+  cards() { return !feat('hall') ? [] : Store.query('hall', () => rpc('hall_list', { p_club: Store.settings().clubId })); },
   actionable() { return (Hall.cards() || []).filter(c => c.invited || (!c.mine && c.open_count > c.inviting.length && !c.blocked)).map(c => c.order_id); },
   seen(pid) { try { return JSON.parse(Store.pref('hall:' + pid) || '[]'); } catch (e) { return []; } },
   unread(pid) { const s = Hall.seen(pid); return Hall.actionable().filter(id => !s.includes(id)).length; }

@@ -1,7 +1,7 @@
 /* 限時特價：前台顯示的小工具、老闆後台的設定與清單。
    畫面只是顯示；實際收多少一律由資料庫在下單當下決定。 */
 /* off 停用／ended 已結束／invalid 原價不高於特價（不套用）／full 已額滿／soon 尚未開始／on 進行中 */
-const flashState = (f, now = Date.now()) => (!f.active ? 'off' : now >= Date.parse(f.endsAt) ? 'ended' : f.listPrice == null || f.price >= f.listPrice ? 'invalid'
+const flashState = (f, now = Date.now()) => (!feat('flash') ? 'paused' : !f.active ? 'off' : now >= Date.parse(f.endsAt) ? 'ended' : f.listPrice == null || f.price >= f.listPrice ? 'invalid'
   : f.remaining === 0 ? 'full' : now < Date.parse(f.startsAt) ? 'soon' : 'on');
 /* 顧客要看到的特價（進行中或即將開始）；沒有就 null */
 const flashOf = (plan, sub) => (plan.billing === 'hourly' ? null : Store.list('flashSales').find(f => f.subId === sub.id && ['on', 'soon'].includes(flashState(f))) || null);
@@ -30,21 +30,21 @@ const flashCard = plan => {
 const flashPaid = o => `${flashTag(o.flash.label)} <s class="was">${money(o.flash.list)}</s> ${money(o.flash.price)}／${esc(o.unit)}`;
 
 /* ---------- 後台（老闆） ---------- */
-const FLASH_STATE = { on: ['進行中', 'ok'], soon: ['尚未開始', 'info'], full: ['已額滿', 'warn'], invalid: ['原價不高於特價，未套用', 'bad'], ended: ['已結束', 'dim'], off: ['已停用', 'dim'] };
+const FLASH_STATE = { on: ['進行中', 'ok'], soon: ['尚未開始', 'info'], full: ['已額滿', 'warn'], invalid: ['原價不高於特價，未套用', 'bad'], ended: ['已結束', 'dim'], off: ['已停用', 'dim'], paused: ['暫停中（功能已關閉）', 'warn'] };
 const flashBadge = f => { const [t, c] = FLASH_STATE[flashState(f)]; return `<span class="badge ${c}">${t}</span>`; };
 const flashOpen = f => f.active && Date.parse(f.endsAt) > Date.now();
 const findSub = subId => { for (const p of Store.list('plans')) { const s = p.subs.find(x => x.id === subId); if (s) return { plan: p, sub: s }; } return null; };
 /* 方案管理卡片裡的子方案清單 */
 const flashSubRows = p => `<div class="fs-subs">${p.subs.map(s => {
   const f = Store.list('flashSales').find(x => x.subId === s.id && flashOpen(x));
-  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
+  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
 }).join('')}${p.billing === 'hourly' ? '<p class="small muted" style="margin:4px 0 0">計時單的價錢依打手時薪計算，不支援限時特價。</p>' : ''}</div>`;
 const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `／${f.quota} 單，剩 ${f.remaining}`}`;
 function flashList() {
   const rank = f => (flashOpen(f) ? 0 : 1);
   const all = [...Store.list('flashSales')].sort((a, b) => rank(a) - rank(b) || Date.parse(b.startsAt) - Date.parse(a.startsAt));
-  return `<h3 style="margin-top:24px">限時特價清單</h3><div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div></td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
-    <td class="nowrap">${f.subId ? `<button class="btn sm soft" data-act="flash-edit" data-id="${esc(f.id)}">編輯</button> <button class="btn sm soft" data-act="flash-toggle" data-id="${esc(f.id)}">${f.active ? '停用' : '啟用'}</button> ` : ''}${f.used ? '' : `<button class="btn sm danger" data-act="flash-del" data-id="${esc(f.id)}">刪除</button>`}</td></tr>`), '還沒有設定過限時特價')}</div>`;
+  return `<h3 style="margin-top:24px">限時特價清單</h3>${feat('flash') ? '' : '<p class="small muted" id="fs-paused">「限時特價」功能已關閉：下單一律照原價，下面的特價暫停中。到「設定」打開就恢復。</p>'}<div id="fs-list">${table(['子方案', '特價／原價', '期間', '已用', '狀態', ''], all.map(f => `<tr data-fs="${esc(f.id)}"><td>${esc(f.name)}<div>${flashTag(f.label)}</div></td><td class="nowrap">${money(f.price)}${f.listPrice == null ? '' : `／${money(f.listPrice)}`}</td><td class="nowrap">${esc(flashTime(f.startsAt))}<br>～${esc(flashTime(f.endsAt))}</td><td class="nowrap">${esc(flashUsage(f))}</td><td>${flashBadge(f)}</td>
+    <td class="nowrap">${f.subId && feat('flash') ? `<button class="btn sm soft" data-act="flash-edit" data-id="${esc(f.id)}">編輯</button> ` : ''}${f.subId && (feat('flash') || f.active) ? `<button class="btn sm soft" data-act="flash-toggle" data-id="${esc(f.id)}">${f.active ? '停用' : '啟用'}</button> ` : ''}${f.used ? '' : `<button class="btn sm danger" data-act="flash-del" data-id="${esc(f.id)}">刪除</button>`}</td></tr>`), '還沒有設定過限時特價')}</div>`;
 }
 /* datetime-local 的值一律當台灣時間 */
 const tpeIso = v => new Date(`${v.slice(0, 16)}:00+08:00`).toISOString();

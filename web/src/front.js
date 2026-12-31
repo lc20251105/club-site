@@ -31,6 +31,8 @@ const canReportIssue = o => !confirmRequired() && o.status === '已結單' && !!
 const rateInvite = o => (!confirmRequired() && o.report && toRate(o).length ? '<p class="small rate-invite" style="margin:10px 0 0"><b>打手已回報完成，歡迎留下評分</b>（選填）</p>' : '');
 const sendSlip = key => `<p class="small pl send-slip" style="margin:10px 0 0">${TH(key, { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p>`;
 const owes = o => o.payStatus === '未付款' && o.status !== '已取消';
+/* 開啟官方 LINE 時幫顧客預先打好的字 */
+const slipText = o => `訂單 ${o.no}，應付 ${money(o.due)}，已匯款，附上明細`;
 /* 顧客看的付款狀態：關閉回報時，「已收款」寫成「已付款」 */
 const payBadge = o => (APP === 'site' && !reportOn() && o.payStatus === '已收款' ? '<span class="badge ok">已付款</span>' : badge(o.payStatus, PAY_BADGE));
 /* 訂單的付款方式：儲值付款的單附上本金／贈送金拆分 */
@@ -50,16 +52,16 @@ const playerCard = p => `<article class="card lift pcard" data-act="player" data
   <div>${starText(p)} <span class="small muted">${esc(p.age)} 歲・${esc(p.cls)}</span></div>
   <div class="small"><span class="dot${onToday(p) ? '' : ' off'}"></span>${onToday(p) ? '今天有上班' : '今天休假'}</div></div></div>
   <div>${rateTag(p)} <span class="small muted">計時單</span></div>
-  <div class="small">${feeTag(p)}</div>
+  ${feat('designate') ? `<div class="small">${feeTag(p)}</div>` : ''}
   <div class="tags"><span class="tag green">${esc(p.cat)}</span>${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
   <p class="small clamp" style="margin:0">${esc(p.bio)}</p>
   <div class="small muted">擅長：${p.roles.map(esc).join('、')}</div></article>`;
 
 /* 陪陪評分表的四個項目 */
 const SCORES = [['skill', '技術評價'], ['voice', '聲音評價'], ['emotion', '情緒價值'], ['overall', '總滿意度']];
-const starText = p => (p.score ? `<span class="star">★ ${p.score.overall.toFixed(1)}</span> <span class="small muted">（${p.score.count}）</span>` : '<span class="small muted">尚無評分</span>');
+const starText = p => (!feat('ratings') ? '' : p.score ? `<span class="star">★ ${p.score.overall.toFixed(1)}</span> <span class="small muted">（${p.score.count}）</span>` : '<span class="small muted">尚無評分</span>');
 const scoreRows = sc => SCORES.map(([k, label]) => `<div class="kv" data-score-row="${k}"><span>${label}</span><b>${sc[k].toFixed(1)}</b></div>`).join('') + `<div class="kv total"><span>四項平均</span><b data-score-row="average">${sc.average.toFixed(1)}</b></div>`;
-const ratedPlayers = () => activePlayers().filter(p => p.score).sort((a, b) => b.score.overall - a.score.overall || b.score.count - a.score.count);
+const ratedPlayers = () => (!feat('ratings') ? [] : activePlayers()).filter(p => p.score).sort((a, b) => b.score.overall - a.score.overall || b.score.count - a.score.count);
 const scoreCard = p => `<article class="card stripe score-card" style="--stripe:#e2a93f" data-score="${esc(p.id)}"><div class="row between"><b>${esc(p.name)}</b><span class="small muted">${p.score.count} 份評分</span></div>${scoreRows(p.score)}</article>`;
 
 const sectionHead = (title, ic, right = '') => `<div class="section-head"><h2>${icon(ic)}${title}</h2>${right}</div>`;
@@ -91,6 +93,12 @@ const heroArt = () => `<svg viewBox="0 0 480 380" role="img" aria-label="戴頭�
   <g class="float d2" fill="#2f4a3a" opacity=".5"><circle cx="70" cy="226" r="6"/><circle cx="83" cy="214" r="6"/><circle cx="98" cy="216" r="6"/><ellipse cx="87" cy="234" rx="13" ry="10"/></g>
 </svg>`;
 
+/* 顧客進行中的訂單數（沒登入就是 0） */
+const isHistory = o => ['已結單', '已取消'].includes(o.status);
+const activeCount = () => (APP === 'site' && Store.me ? Store.list('orders').filter(o => !isHistory(o)).length : 0);
+const activeBadge = () => { const n = activeCount(); return n ? `<span class="count" aria-label="進行中 ${n} 張">${n > 99 ? '99+' : n}</span>` : ''; };
+UI.actions.myorders = () => (Store.me ? UI.go('me') : UI.loginModal(() => UI.go('me')));
+
 /* ---------- 首頁 ---------- */
 UI.pages.home = el => {
   const st = Store.settings();
@@ -101,18 +109,18 @@ UI.pages.home = el => {
     <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}${TH('home.badge')}</span>
     <h1>${TH('home.title1')}<br><em>${TH('home.title2')}</em></h1>
     <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
-    <div class="row"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a></div>
+    <div class="row hero-cta"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a><button class="btn cream" id="home-orders" data-act="myorders">${icon('list')}${TH('home.btnOrders')}${activeBadge()}</button></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
   <section class="card line-card">
     <span class="bubble">${icon('chat')}</span>
     <div class="grow"><div class="small">${TH('line.label', { open: esc(st.open), close: esc(st.close) })}</div><div class="id">${esc(st.lineId)}</div></div>
-    <button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">${TH('line.button')}</button>
+    ${lineLink('', '開啟官方 LINE', 'btn cream')}<button class="btn cream" data-act="copy" data-text="${esc(st.lineId)}">${TH('line.button')}</button>
   </section>
   <section class="section">${sectionHead(TH('home.stepsTitle'), 'paw')}
-    <div class="steps enter">${[1, 2, 3].map(n => `<div class="card step"><div class="num">${n}</div><h3>${TH(`home.step${n}t`)}</h3><p class="muted small pl" style="margin:0">${TH(`home.step${n}d`)}</p></div>`).join('')}</div></section>
+    <div class="steps enter">${[1, 2, 3].map(n => `<div class="card step"><div class="num">${n}</div><h3>${TH(`home.step${n}t`)}</h3><p class="muted small pl" style="margin:0">${n === 2 && !feat('designate') && T('home.step2d') === Texts.defaults['home.step2d'] ? '打手由客服安排。' : TH(`home.step${n}d`)}</p></div>`).join('')}</div></section>
   <section class="section">${sectionHead(TH('home.plansTitle'), 'gift', '<a class="btn soft sm" href="#plans">全部方案</a>')}<div class="grid enter">${hot.map(planCard).join('')}</div></section>
   <section class="section">${sectionHead(TH('home.playersTitle'), 'star', '<a class="btn soft sm" href="#players">全部打手</a>')}<div class="grid players enter">${top.map(playerCard).join('') || `<p class="muted">${TH('home.playersEmpty')}</p>`}</div></section>
-  <section class="section">${sectionHead(TH('home.scoresTitle'), 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || `<p class="muted">${TH('home.scoresEmpty')}</p>`}</div></section>`;
+  ${feat('ratings') ? `<section class="section" id="home-scores">${sectionHead(TH('home.scoresTitle'), 'star', '<a class="btn soft sm" href="#reviews">全部評分</a>')}<div class="grid enter">${ratedPlayers().slice(0, 3).map(scoreCard).join('') || `<p class="muted">${TH('home.scoresEmpty')}</p>`}</div></section>` : ''}`;
 };
 
 /* ---------- 服務方案 ---------- */
@@ -138,13 +146,13 @@ UI.actions.player = btn => {
   UI.modal({
     title: `打手介紹：${p.name}`,
     body: `<div class="center"><div class="ava lg" style="margin:0 auto 10px">${avatarSVG(p)}</div>
-      <div>${starText(p)} ${esc(p.age)} 歲・${esc(p.cat)}・${esc(p.cls)}</div><div>計時單 ${rateTag(p)}</div><div>${feeTag(p)} <span class="small muted">（一般方案指定時加收）</span></div>
+      <div>${starText(p)} ${esc(p.age)} 歲・${esc(p.cat)}・${esc(p.cls)}</div><div>計時單 ${rateTag(p)}</div>${feat('designate') ? `<div>${feeTag(p)} <span class="small muted">（一般方案指定時加收）</span></div>` : ''}
       <div class="tags" style="justify-content:center;margin:8px 0">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>
       <p>${esc(p.bio)}</p><p class="small muted">擅長角色：${p.roles.map(esc).join('、')}</p>
       <h4>本週可上班時段</h4>${week.map((d, i) => { const sh = p.shifts[parseYmd(d).getDay()]; return `<div class="kv"><span>${i ? esc(fmtDate(d)) : '今天'}</span><b>${sh ? `${esc(sh.s)} – ${esc(sh.e)}` : '<span class="muted">休假</span>'}</b></div>`; }).join('')}
-      <h4 style="margin-top:18px">顧客評分（${p.score ? p.score.count : 0} 份）</h4><div id="pl-score">${p.score ? scoreRows(p.score) : '<p class="muted">還沒有評分，當第一個吧！</p>'}</div>`,
-    foot: `<button class="btn block" data-book>指定此打手下單</button>`,
-    onMount: m => $('[data-book]', m).addEventListener('click', () => { Booking.begin({ playerId: p.id }); UI.go('booking'); })
+      ${feat('ratings') ? `<h4 style="margin-top:18px">顧客評分（${p.score ? p.score.count : 0} 份）</h4><div id="pl-score">${p.score ? scoreRows(p.score) : '<p class="muted">還沒有評分，當第一個吧！</p>'}</div>` : ''}`,
+    foot: feat('designate') ? `<button class="btn block" data-book>指定此打手下單</button>` : '',
+    onMount: m => feat('designate') && $('[data-book]', m).addEventListener('click', () => { Booking.begin({ playerId: p.id }); UI.go('booking'); })
   });
 };
 
@@ -153,6 +161,7 @@ UI.pages.pay = el => {
   const st = Store.settings();
   const list = st.payments.filter(m => m.on);
   el.innerHTML = `${sectionHead(TH('pay.title'), 'wallet')}<p class="muted pl">${TH('pay.intro', { line: `<b>${esc(st.lineId)}</b>` })}</p>
+  ${lineHref() ? `<p>${lineLink()}</p>` : ''}
   <div class="grid enter">${list.map((m, i) => `<article class="card stripe" style="--stripe:${['#7ba68a', '#4caf6d', '#e2a93f', '#d98a74'][i % 4]}"><h3>${esc(m.name)}</h3><p class="muted">${esc(m.desc)}</p>
   <p style="background:var(--bg2);border-radius:14px;padding:10px 14px;overflow-wrap:anywhere"><b>${esc(m.account)}</b></p><button class="btn soft sm" data-act="copy" data-text="${esc(m.account)}">複製</button></article>`).join('') || `<div class="card empty">${TH('pay.empty')}</div>`}</div>`;
 };

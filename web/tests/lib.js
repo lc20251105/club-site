@@ -45,6 +45,8 @@ const settle = async p => { await idle(p); await p.waitForFunction(() => !docume
 
 async function open({ user, slug = 'lc', admin = false, view = 'desktop', hash = '', record = false, context } = {}) {
   const ctx = context || await T.browser.newContext({ viewport: VIEWS[view], timezoneId: 'Asia/Taipei', locale: 'zh-TW', acceptDownloads: true, ...(view === 'mobile' ? { hasTouch: true, isMobile: true } : {}) });
+  /* 官方 LINE 是外部網站：測試裡用假頁面接住，不真的連出去 */
+  if (!context) await ctx.route(/^https:\/\/(line\.me|lin\.ee)\//, r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>LINE</title>' }));
   const page = await ctx.newPage();
   watch(page, `${slug}${admin ? '/admin' : ''} ${user || '訪客'}`);
   if (record) {

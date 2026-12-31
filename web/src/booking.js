@@ -7,7 +7,7 @@ const addonChecks = (plan, chosen, attr) => (plan.addons.length ? `<h4 style="ma
 /* 方案彈窗：選子方案、加購、數量，再帶進預約 */
 const quoteRpc = input => rpc('quote_order', { p_club: Store.settings().clubId, p_input: input });
 const quoteCached = input => Store.query(`quote:${Store.me ? Store.me.userId : ''}:${JSON.stringify(input)}`, () => quoteRpc(input));
-const freeTag = sub => (sub.freeDesignate ? '<span class="tag green">可免費指定</span>' : '');
+const freeTag = sub => (sub.freeDesignate && feat('designate') ? '<span class="tag green">可免費指定</span>' : '');
 UI.actions.plan = btn => {
   const p = Store.get('plans', btn.dataset.id);
   if (!p || !p.subs.length) return;
@@ -85,7 +85,7 @@ const Booking = {
     const s = Booking.s;
     if (!Booking.plan()) { s.planId = ''; s.step = 1; }
     else if (!Orders.canDuo(Booking.plan(), Booking.subPlan())) s.teamSize = 1;
-    s.players = s.players.map(id => (id && (Store.get('players', id) || {}).on ? id : ''));
+    s.players = s.players.map(id => (feat('designate') && id && (Store.get('players', id) || {}).on ? id : ''));
     if (s.players[0] && s.players[0] === s.players[1]) s.players[1] = '';
     if (s.pos >= s.teamSize) s.pos = 0;
   },
@@ -129,13 +129,15 @@ function stepPlayer() {
     const taken = id && id === other;
     return `<button class="pick${s.players[s.pos] === id ? ' on' : ''}" data-act="bplayer" data-id="${esc(id)}"${taken ? ' disabled' : ''}>${pic}<span class="grow"><b>${name}</b><br><span class="small muted">${taken ? `已在位置 ${2 - s.pos}` : desc}</span></span>${price}</button>`;
   };
+  const sizes = `<div class="chips" role="radiogroup" aria-label="打手人數"><button class="chip${s.teamSize === 1 ? ' on' : ''}" data-act="bteam" data-n="1">1 位打手</button>${duo ? `<button class="chip${s.teamSize === 2 ? ' on' : ''}" data-act="bteam" data-n="2">2 位打手（雙護）</button>` : ''}</div>
+  ${duo ? '' : '<p class="small muted">這個子方案只開放 1 位打手。</p>'}`;
+  if (!feat('designate')) return `<h3>2. 打手</h3>${sizes}<p id="bk-nopick">打手由客服安排。</p>${hourly ? `<p class="small muted">計時單 ${money(sb.price)}／時。</p>` : ''}`;
   return `<h3>2. 選打手</h3>
-  <div class="chips" role="radiogroup" aria-label="打手人數"><button class="chip${s.teamSize === 1 ? ' on' : ''}" data-act="bteam" data-n="1">1 位打手</button>${duo ? `<button class="chip${s.teamSize === 2 ? ' on' : ''}" data-act="bteam" data-n="2">2 位打手（雙護）</button>` : ''}</div>
-  ${duo ? '' : '<p class="small muted">這個子方案只開放 1 位打手。</p>'}
+  ${sizes}
   <p class="small muted">${hourly ? HOURLY_NOTE : sb.freeDesignate ? '這個子方案可免費指定打手。' : '指定打手會加收該打手的指定費；交給客服安排免指定費。'}</p>
   ${s.teamSize === 2 ? `<div class="positions">${[0, 1].map(i => `<button class="pos${s.pos === i ? ' on' : ''}" data-act="bpos" data-i="${i}" aria-pressed="${s.pos === i}"><span class="small">位置 ${i + 1}</span><b>${s.players[i] ? esc(Orders.pname(s.players[i])) : '客服安排'}</b></button>`).join('')}</div><p class="small muted">點上面切換位置，再從下面挑人。兩個位置不能選同一位。</p>` : ''}
   <div class="picks">${card('', `<span class="ava sm">${brandMark()}</span>`, '不指定，由客服安排', '最快排到人', hourly ? `<span class="right rate">${money(sb.price)}／時</span>` : '<span class="right small muted">免指定費</span>')}
-  ${activePlayers().map(x => card(x.id, `<span class="ava sm">${avatarSVG(x)}</span>`, esc(x.name), `${x.score ? `★ ${x.score.overall.toFixed(1)}・` : ''}${esc(x.cat)}・${esc(x.cls)}`, hourly ? `<span class="right rate">${money(x.hourlyRate)}／時</span>` : sb.freeDesignate ? '<span class="right small muted">免指定費</span>' : `<span class="right rate small">指定費<br>+${money(x.designateFee)}</span>`)).join('')}</div>`;
+  ${activePlayers().map(x => card(x.id, `<span class="ava sm">${avatarSVG(x)}</span>`, esc(x.name), `${x.score && feat('ratings') ? `★ ${x.score.overall.toFixed(1)}・` : ''}${esc(x.cat)}・${esc(x.cls)}`, hourly ? `<span class="right rate">${money(x.hourlyRate)}／時</span>` : sb.freeDesignate ? '<span class="right small muted">免指定費</span>' : `<span class="right rate small">指定費<br>+${money(x.designateFee)}</span>`)).join('')}</div>`;
 }
 function stepTime() {
   const s = Booking.s, dur = Booking.reserved(), team = Booking.team().filter(Boolean);
@@ -177,7 +179,7 @@ function stepDone() {
     <div class="kv"><span>應付金額</span><b class="price">${money(o.due)}</b></div><div class="kv"><span>付款方式</span><b>${esc(m.name)}</b></div>
     ${o.wallet ? '' : `<div class="kv"><span>收款資訊</span><b>${esc(m.account)}</b></div>`}<div class="kv"><span>付款狀態</span><b>${payBadge(o)}</b></div></div>
     ${o.wallet ? `<p class="small muted">已用儲值餘額付款${reportOn() ? '，不需要回報' : ''}。</p>` : `<p class="small muted">${esc(m.desc)}</p>${!reportOn() && owes(o) ? sendSlip('pay.intro') : ''}`}
-    <div class="row" style="justify-content:center">${reportOn() && owes(o) ? `<button class="btn" data-act="report" data-id="${esc(o.id)}">我已付款，回報</button>` : ''}
+    <div class="row" style="justify-content:center">${reportOn() && owes(o) ? `<button class="btn" data-act="report" data-id="${esc(o.id)}">我已付款，回報</button>` : ''}${!reportOn() && !o.wallet && owes(o) ? lineCta(slipText(o), 'btn') : ''}
     <a class="btn ghost" href="#me">看我的訂單</a><button class="btn soft" data-act="bagain">再約一單</button></div></div>`;
 }
 
@@ -186,7 +188,7 @@ UI.pages.booking = el => {
   if (Booking.s.doneId && !Orders.get(Booking.s.doneId)) Booking.s = Booking.blank();
   if (Booking.s.doneId) { el.innerHTML = stepDone(); return; }
   if (!Store.settings().payments.some(m => m.on)) {
-    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>${TH('booking.notOpenTitle')}</h3><p class="muted pl">${TH('booking.notOpen', { line: `<b>${esc(Store.settings().lineId)}</b>` })}</p></div>`;
+    el.innerHTML = `${sectionHead('預約下單', 'cal')}<div class="card center" id="not-open"><h3>${TH('booking.notOpenTitle')}</h3><p class="muted pl">${TH('booking.notOpen', { line: `<b>${esc(Store.settings().lineId)}</b>` })}</p>${lineLink('', '開啟官方 LINE', 'btn')}</div>`;
     return;
   }
   const s = Booking.s;

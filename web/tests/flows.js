@@ -1867,5 +1867,190 @@ test('H4 結單不需顧客確認：老闆關閉開關→打手回報直接結�
   }
 });
 
+/* ---------- 官方 LINE、我的訂單、功能開關 ---------- */
+/* 點連結，回傳新開分頁的網址 */
+const popupUrl = async (p, selector) => {
+  const [pop] = await Promise.all([p.context().waitForEvent('page'), p.click(selector)]);
+  await pop.waitForURL(/^https:\/\/(line\.me|lin\.ee)\//);
+  const url = pop.url();
+  await pop.close();
+  return url;
+};
+const noOverflow = async (p, where) => assert(!(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `橫向溢出 @${where}`);
+const lcSettings = () => one('select * from club_settings where club_id = $1', [club('lc')]);
+
+test('L1 綠色匯款按鈕開官方 LINE：預填訂單編號、自訂網址、關閉回報時不改狀態', async () => {
+  const lc = club('lc'), who = await newCustomer('LINE客');
+  await sql("update club_settings set line_id = '@testline', line_url = '' where club_id = $1", [lc]);
+  try {
+    const c = await open({ user: who, view: 'mobile' });
+    eq(await c.getAttribute('#app .line-open', 'href'), 'https://line.me/R/ti/p/%40testline', '首頁的官方 LINE 連結');
+    const no = await book(c, { sub: 0, day: 4 });
+    const o = await orderByNo('lc', no);
+    await c.click('[data-act="report"]');
+    await c.waitForSelector('#rp-ok');
+    eq(await c.textContent('#rp-ok'), '回報並開啟官方 LINE', '按鈕文字');
+    const url = await popupUrl(c, '#rp-ok');
+    assert(url.startsWith('https://line.me/R/oaMessage/%40testline/?'), url);
+    assert(decodeURIComponent(url).includes(`訂單 ${no}，應付 $`), '沒有預填訂單：' + decodeURIComponent(url));
+    await c.waitForSelector('#rp-ok', { state: 'detached' });
+    eq((await orderByNo('lc', no)).pay_status, '已回報', '有記下回報');
+
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    await boss.fill('#st-lineurl', 'https://example.com/x');
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('.toast:has-text("官方 LINE 連結請填")');
+    eq((await lcSettings()).line_url, '', '不合格的網址不能存');
+    await boss.fill('#st-lineurl', 'https://lin.ee/abc123');
+    eq(await boss.getAttribute('#st-linetest a', 'href'), 'https://lin.ee/abc123', '測試開啟連結');
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('.toast:has-text("設定已儲存")');
+    eq((await lcSettings()).line_url, 'https://lin.ee/abc123', '存進資料庫');
+
+    await reload(c);
+    const no2 = await book(c, { sub: 0, day: 5 });
+    await c.click('[data-act="report"]');
+    eq(await popupUrl(c, '#rp-ok'), 'https://lin.ee/abc123', '自訂網址照原樣開');
+    await c.waitForSelector('#rp-ok', { state: 'detached' });
+
+    await sql("update club_settings set line_url = '', payment_report_enabled = false where club_id = $1", [lc]);
+    await reload(c);
+    const no3 = await book(c, { sub: 0, day: 6 });
+    const url3 = await popupUrl(c, '#app a.line-open:has-text("傳明細")');
+    assert(decodeURIComponent(url3).includes(`/R/oaMessage/@testline/?訂單 ${no3}，應付`), url3);
+    eq((await orderByNo('lc', no3)).pay_status, '未付款', '關閉回報時只開 LINE，不改狀態');
+    return `${no} 回報並開 LINE；${no2} 走自訂網址；${no3} 只開 LINE`;
+  } finally {
+    await sql("update club_settings set line_id = '@lc-demo', line_url = '', payment_report_enabled = true where club_id = $1", [lc]);
+  }
+});
+
+test('M1 手機找得到「我的訂單」：首頁按鈕與數量→進行中與歷史訂單；未登入先登入', async () => {
+  const who = await newCustomer('找訂單客');
+  const c0 = await open({ user: who });
+  const activeNo = await book(c0, { sub: 0, day: 4 });
+  const doneNo = await book(c0, { sub: 0, day: 5 });
+  await sql("update orders set status = '已結單', closed_at = now() where id = $1", [(await orderByNo('lc', doneNo)).id]);
+  await close(c0);
+
+  const c = await open({ view: 'mobile' });
+  assert(await c.isVisible('#home-orders'), '未登入首頁沒有「我的訂單」');
+  await c.click('#home-orders');
+  await c.fill('#lg-phone', T.data.users[who].phone);
+  await c.fill('#lg-pass', T.data.users[who].password);
+  await c.click('#lg-ok');
+  await c.waitForSelector('#me-active');
+  await settle(c);
+  await go(c, 'home');
+  eq((await c.textContent('#home-orders .count')).trim(), '1', '進行中數量');
+  await shot(c, 'home-myorders-mobile');
+  await c.click('#home-orders');
+  await c.waitForSelector('#me-active');
+  assert((await c.textContent('#me-active')).includes(activeNo), '進行中沒有新訂單');
+  const history = await c.textContent('#me-history');
+  assert(history.includes(doneNo) && history.includes('已結單'), '歷史訂單沒有已結單');
+  assert(!(await c.textContent('#me-active')).includes(doneNo), '已結單不該在進行中');
+  await shot(c, 'me-orders-mobile');
+  for (const width of [390, 360]) {
+    await c.setViewportSize({ width, height: 800 });
+    for (const r of ['home', 'me']) { await go(c, r); await noOverflow(c, `${width} #${r}`); }
+    const clipped = await c.$$eval('.tabbar a', a => a.filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent));
+    eq(clipped.join(), '', `${width} 底部列文字擠出格子`);
+  }
+  return `${activeNo} 在進行中、${doneNo} 在歷史訂單`;
+});
+
+test('S1 功能開關：老闆關掉小費、儲值、搶單大廳→畫面收起、伺服器拒絕→打開恢復', async () => {
+  const lc = club('lc'), who = await newCustomer('開關客');
+  const c = await open({ user: who });
+  const openNo = await book(c, { sub: 0, day: 4 });
+  const doneNo = await book(c, { sub: 0, players: [players().p1], day: 6 });
+  const done = await orderByNo('lc', doneNo);
+  await payFor(who, done.id);
+  await sql("update orders set status = '已結單', closed_at = now() where id = $1", [done.id]);
+  const wp = await one("insert into wallet_plans (club_id, name, pay_amount) values ($1, '開關測試方案', 500) returning id", [lc]);
+  const boss = await open({ user: 'owner', admin: true });
+  const set = async v => {
+    await tab(boss, 'settings');
+    for (const k of ['tips', 'wallet', 'hall']) await boss.selectOption(`#st-f-${k}`, v);
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+  };
+  const look = async on => {
+    await reload(c); await go(c, 'me');
+    eq(!!(await c.$(card(c, done.id, '[data-op="tip"]'))), on, '小費按鈕');
+    eq(!!(await c.$('[data-act="topup"]')), on, '儲值按鈕');
+    const p1 = await open({ user: 'p1', admin: true });
+    eq(!!(await p1.$('[data-act="tab"][data-tab="hall"]')), on, '搶單大廳分頁');
+    await close(p1);
+    const cs = await open({ user: 'cs', admin: true });
+    await tab(cs, 'dispatch');
+    const open1 = (await orderByNo('lc', openNo)).id;
+    eq(!!(await cs.$(`#openlist article[data-order="${open1}"] [data-op="bounty"]`)), on, '發到大廳按鈕');
+    await close(cs);
+  };
+  try {
+    await tab(boss, 'settings');
+    eq(await boss.$$eval('#st-features select', s => s.length), 12, '功能開關區塊列出全部');
+    await look(true);
+    await set('no');
+    const s = await lcSettings();
+    assert(!s.feat_tips && !s.feat_wallet && !s.feat_hall && s.feat_ratings, '沒有只關那三個');
+    assert((await one('select feat_tips v from club_settings where club_id = $1', [club('mami')])).v, '另一家不受影響');
+    await look(false);
+    let refused = '';
+    try { await api('p1', 'claim_slot', { p_order: (await orderByNo('lc', openNo)).id }); } catch (e) { refused = e.message; }
+    assert(refused.includes('本店目前未開放搶單大廳'), '資料庫沒擋：' + refused);
+    await reload(boss); await set('yes');
+    await look(true);
+  } finally {
+    await sql('update club_settings set feat_tips = true, feat_wallet = true, feat_hall = true where club_id = $1', [lc]);
+    await sql('delete from wallet_plans where id = $1', [wp.id]);
+  }
+  return '關閉後收起並拒絕，打開後恢復';
+});
+
+test('S2 全部開關都關：各角色每個畫面照常開得起來，顧客仍能下單（由客服安排打手）', async () => {
+  const lc = club('lc'), who = await newCustomer('全關客');
+  const keys = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+  await sql(`update club_settings set ${keys.map(k => `feat_${k} = false`).join(', ')} where club_id = $1`, [lc]);
+  try {
+    const c = await open({ user: who, view: 'mobile' });
+    for (const r of ['home', 'plans', 'players', 'booking', 'pay', 'reviews', 'me']) { await go(c, r); await noOverflow(c, `全關 顧客 #${r}`); }
+    await go(c, 'home');
+    eq(await c.$('a[href="#reviews"], #home-scores'), null, '評價入口應該收起');
+    const pl = await plan('lc', '絕密護航單');
+    await go(c, 'plans'); await c.click(`[data-act="plan"][data-id="${pl.id}"]`); await c.click('.modal [data-book]');
+    await c.waitForSelector('#bk-nopick');
+    eq(await c.$('[data-act="bplayer"]'), null, '不該能挑打手');
+    eq(await c.$('[data-act="bteam"][data-n="2"]'), null, '不該能選雙人');
+    await c.click('#bnext'); await c.locator('[data-act="bdate"]').nth(3).click(); await c.locator('.slot.ok').first().click(); await c.click('#bnext');
+    await c.click('#bsubmit');
+    await c.waitForSelector('#done-id', { timeout: 15000 });
+    const no = (await c.textContent('#done-id')).trim();
+    await go(c, 'me');
+    const o = await orderByNo('lc', no);
+    eq(await c.$(card(c, o.id, '[data-op="cancel"]')), null, '不該有取消按鈕');
+    for (const user of ['owner', 'accountant', 'cs', 'p1', 'dual']) {
+      const p = await open({ view: 'mobile', user, admin: true });
+      const roles = await p.$$eval('#rolebar [data-role]', b => b.map(x => x.dataset.role));
+      for (const r of roles.length ? roles : ['']) {
+        if (r) await role(p, r);
+        for (const t of await p.$$eval('[data-act="tab"]', b => b.map(x => x.dataset.tab))) {
+          assert(t !== 'hall', `${user} 還看得到搶單大廳`);
+          await tab(p, t);
+          await noOverflow(p, `全關 ${user} ${r} ${t}`);
+        }
+      }
+      await close(p);
+    }
+    return `${no} 下單成功，打手由客服安排`;
+  } finally {
+    await sql(`update club_settings set ${keys.map(k => `feat_${k} = true`).join(', ')} where club_id = $1`, [lc]);
+  }
+});
+
 module.exports = tests;
+
 

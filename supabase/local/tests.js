@@ -2598,6 +2598,227 @@ test('27e 關閉前已在待顧客確認／有爭議的單照原流程走完；�
   await rpc(F.A.c1, 'confirm_done', a.id);
 });
 
+/* ================= 28 官方 LINE 連結與功能開關 ================= */
+const FEATS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+const setF = (C, key, on) => as(C.owner, `update club_settings set feat_${key} = $2 where club_id = $1 returning 1`, [C.id, on]);
+/* 兩家各自獨立的俱樂部：C 會被關掉開關，D 維持全開 */
+const pair = async key => [await newClub(`f-${key}`), await newClub(`f-${key}-other`)];
+const posted = async (C, o = {}, solo = false) => { const r = await order(C, o); await rpc(C.owner, 'post_to_hall', r.id, 0, '', solo); return r.id; };
+const finishOrder = async C => { const o = await order(C, { players: ['p1'] }); await toReported(C, o.id, 'p1'); await rpc(C.c1, 'confirm_done', o.id); return o.id; };
+const rating = C => JSON.stringify([{ player_id: C.p1, skill: 5, voice: 5, emotion: 5, overall: 5 }]);
+
+test('28a 功能開關：預設全開（含種子的兩家）、只有該店老闆能改；官方 LINE 連結只收 line.me／lin.ee', async () => {
+  const cols = (await su("select column_name c from information_schema.columns where table_name = 'club_settings' and column_name like 'feat\\_%'")).map(x => x.c.slice(5));
+  assert.deepEqual(cols.sort(), [...FEATS].sort());
+  const seeded = await su("select to_jsonb(s) j from club_settings s join clubs c on c.id = s.club_id where c.slug in ('lc','mami')");
+  assert.equal(seeded.length, 2);
+  for (const { j } of seeded) { assert.ok(FEATS.every(k => j['feat_' + k] === true), '種子俱樂部要全開'); assert.equal(j.line_url, ''); }
+  const [C, D] = await pair('perm');
+  for (const k of FEATS) {
+    for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner])
+      assert.equal((await as(uid, `update club_settings set feat_${k} = false where club_id = $1 returning 1`, [C.id])).length, 0, `${k} 只有本店老闆能改`);
+    await rejects(as(null, `update club_settings set feat_${k} = false where club_id = $1`, [C.id]), DENIED, 'anon ' + k);
+    assert.equal((await setF(C, k, false)).length, 1, k);
+    assert.equal((await one(`select feat_${k} v from club_settings where club_id = $1`, [D.id])).v, true, '別家不受影響');
+    await setF(C, k, true);
+  }
+  const url = (uid, v) => as(uid, 'update club_settings set line_url = $2 where club_id = $1 returning 1', [C.id, v]);
+  for (const v of ['https://line.me/R/ti/p/@847pdweo', 'https://lin.ee/abc123', '']) assert.equal((await url(C.owner, v)).length, 1, v);
+  for (const v of ['http://line.me/x', 'https://line.me.evil.tw/x', 'https://evil.tw/https://lin.ee/', 'javascript:alert(1)', 'https://lin.ee/a b', 'https://lin.ee/"><x', 'https://lin.ee/' + 'a'.repeat(200)])
+    await rejects(url(C.owner, v), /check constraint/, v.slice(0, 40));
+  assert.equal((await url(C.c1, 'https://lin.ee/x')).length, 0);
+});
+
+test('28b 搶單大廳關閉：不能發懸賞、搶單、帶隊友、接受邀請、看大廳；可收回、指派、退單回待確認；重開恢復', async () => {
+  const [C, D] = await pair('hall'), MSG = /本店目前未開放搶單大廳/;
+  const single = await posted(C), duo = await posted(C, { team: 2 }, true), half = await posted(C, { team: 2 }), invited = await posted(C, { team: 2 }), back = await posted(C);
+  await rpc(C.p1u, 'claim_slot', half);
+  await rpc(C.p1u, 'invite_teammate', invited, C.p9);
+  const mine = await order(C, { players: ['p1'] });
+  await setF(C, 'hall', false);
+  const fresh = await order(C);
+  await rejects(rpc(C.owner, 'post_to_hall', fresh.id, 0, '', false), MSG, '發懸賞');
+  await rejects(rpc(C.p9u, 'claim_slot', single), MSG, 'claim_slot');
+  await rejects(rpc(C.p9u, 'claim_and_wait', duo), MSG, 'claim_and_wait');
+  await rejects(rpc(C.p9u, 'claim_solo', duo), MSG, 'claim_solo');
+  await rejects(rpc(C.p9u, 'invite_teammate', duo, C.p1), MSG, 'invite_teammate');
+  await rejects(rpc(C.p9u, 'fill_slot', half), MSG, 'fill_slot');
+  await rejects(rpc(C.p9u, 'respond_invite', invited, true), MSG, '接受邀請');
+  await rejects(as(C.p9u, 'select * from hall_list($1)', [C.id]), MSG, 'hall_list');
+  await rpc(C.p9u, 'respond_invite', invited, false);
+  await rpc(C.cs, 'recall_from_hall', back);
+  await rpc(C.cs, 'assign_slot', single, 0, C.p9);
+  assert.equal((await slots(single))[0].player_id, C.p9);
+  await rpc(C.p1u, 'withdraw_slot', mine.id);
+  assert.equal((await O(mine.id)).status, '待確認');
+  assert.equal((await su('select 1 from bounties where order_id = $1', [mine.id])).length, 0, '關閉時退單不能掛回大廳');
+  await rpc(C.p1u, 'withdraw_slot', half);
+  await posted(D); assert.ok((await as(D.p9u, 'select * from hall_list($1)', [D.id])).length);
+  await setF(C, 'hall', true);
+  await rpc(C.owner, 'post_to_hall', fresh.id, 0, '', false);
+  await rpc(C.p9u, 'claim_slot', fresh.id);
+  assert.equal((await slots(fresh.id))[0].player_id, C.p9);
+});
+
+test('28c 儲值關閉：不能申請或代客儲值；已送出的申請可確認、餘額可付款；重開恢復', async () => {
+  const [C, D] = await pair('wallet'), MSG = /本店目前未開放儲值/;
+  const plan = await walletPlan(C, 1000, 0), planD = await walletPlan(D, 1000, 0), c = await cid(C, C.c1);
+  const pending = await rpc(C.c1, 'request_topup', C.id, plan, C.method, '末五碼', []);
+  await setF(C, 'wallet', false);
+  await rejects(rpc(C.c1, 'request_topup', C.id, plan, C.method, '末五碼', []), MSG, '申請');
+  await rejects(rpc(C.acct, 'staff_topup', C.id, c, plan), MSG, '代客儲值');
+  await rejects(rpc(C.owner, 'staff_topup', C.id, c, null, 100), MSG, '自訂代客儲值');
+  await rpc(C.acct, 'confirm_topup', pending);
+  const paidOrder = await order(C, { extra: { pay_with_wallet: true } });
+  assert.equal((await O(paidOrder.id)).pay_status, '已收款', '餘額照樣可以付款');
+  assert.deepEqual(await wallet(C, C.c1), { principal: 400, bonus: 0 });
+  await rpc(D.c1, 'request_topup', D.id, planD, D.method, '末五碼', []);
+  await setF(C, 'wallet', true);
+  await rpc(C.c1, 'request_topup', C.id, plan, C.method, '末五碼', []);
+});
+
+test('28d 小費關閉：不能新增；已送出的照常確認；重開恢復', async () => {
+  const [C, D] = await pair('tips');
+  const id = await finishOrder(C), idD = await finishOrder(D);
+  const early = await rpc(C.c1, 'add_tip', id, [50], C.method, '末五碼');
+  await setF(C, 'tips', false);
+  await rejects(rpc(C.c1, 'add_tip', id, [50], C.method, '末五碼'), /本店目前未開放小費/);
+  await rpc(C.acct, 'confirm_tip', early);
+  assert.equal((await slots(id))[0].tip_share, 50);
+  await rpc(D.c1, 'add_tip', idD, [10], D.method, '末五碼');
+  await setF(C, 'tips', true);
+  await rpc(C.c1, 'add_tip', id, [10], C.method, '末五碼');
+});
+
+test('28e 評分關閉：不能評分、公開平均不給、結單通知不邀請評分；員工仍看得到舊分數；重開恢復', async () => {
+  const [C, D] = await pair('ratings');
+  const rated = await finishOrder(C), other = await finishOrder(C), idD = await finishOrder(D);
+  await rpc(C.c1, 'add_ratings', rated, rating(C));
+  const summary = uid => as(uid, 'select * from rating_summary($1)', [C.id]);
+  assert.equal((await summary(null)).length, 1);
+  await setF(C, 'ratings', false);
+  await rejects(rpc(C.c1, 'add_ratings', other, rating(C)), /本店目前未開放評分/);
+  for (const uid of [null, C.c1]) assert.equal((await summary(uid)).length, 0);
+  assert.equal((await summary(C.owner)).length, 1);
+  await su('update club_settings set customer_confirm_required = false where club_id = $1', [C.id]);
+  const o = await order(C, { players: ['p1'] });
+  await toReported(C, o.id, 'p1');
+  const texts = await noticesOf(C.c1, o.id);
+  assert.ok(texts.some(t => t.includes('訂單已結單')) && !texts.some(t => t.includes('評分')), texts.join());
+  await rpc(D.c1, 'add_ratings', idD, rating(D));
+  await setF(C, 'ratings', true);
+  await rpc(C.c1, 'add_ratings', other, rating(C));
+  assert.equal((await summary(null)).length, 1);
+});
+
+test('28f 限時特價關閉：下單原價、公開清單空、不能新增或啟用、可停用；別家照特價；重開恢復', async () => {
+  const [C, D] = await pair('flash'), MSG = /本店目前未開放限時特價/;
+  const sub = await flashSub(C), subD = await flashSub(D), spare = await flashSub(C);
+  const id = await saveFlash(C, sub);
+  await saveFlash(D, subD);
+  const list = uid => as(uid, 'select * from flash_sale_list($1)', [C.id]);
+  assert.equal((await quoteOf(C, sub)).due, 400);
+  await setF(C, 'flash', false);
+  assert.equal((await quoteOf(C, sub)).due, 600);
+  assert.equal((await quoteOf(C, sub)).flash, null);
+  const o = await order(C, { sub, extra: { expected_total: 600 } });
+  assert.equal((await bill(o.id)).due, 600); assert.equal((await bill(o.id)).flash_sale_id, null);
+  for (const uid of [null, C.c1, C.cs]) assert.equal((await list(uid)).length, 0);
+  assert.equal((await list(C.owner)).length, 1, '老闆仍看得到（畫面標示暫停）');
+  await rejects(saveFlash(C, spare), MSG, '新增');
+  await rpc(C.owner, 'set_flash_sale_active', id, false);
+  await rejects(rpc(C.owner, 'set_flash_sale_active', id, true), MSG, '啟用');
+  assert.equal((await quoteOf(D, subD)).due, 400);
+  await setF(C, 'flash', true);
+  await rpc(C.owner, 'set_flash_sale_active', id, true);
+  assert.equal((await quoteOf(C, sub)).due, 400);
+});
+
+test('28g 中途換打手關閉：不能加接手打手；既有接力照常填比例、移除、結單；重開恢復', async () => {
+  const [C] = await pair('relay');
+  await player(C, 'p4', '蜂醫', 600, 300, null);
+  const start = async () => { const o = await order(C, { players: ['p1'] }); await rpc(C.acct, 'confirm_payment', o.id); await rpc(C.p1u, 'start_order', o.id); return o.id; };
+  const a = await start(), b = await start();
+  await rpc(C.cs, 'add_relay', a, 0, C.p4, '');
+  await setF(C, 'relay', false);
+  await rejects(rpc(C.cs, 'add_relay', a, 0, C.p9, ''), /本店目前未開放中途換打手/);
+  await rejects(rpc(C.owner, 'add_relay', b, 0, C.p9, ''), /本店目前未開放中途換打手/);
+  await rpc(C.p1u, 'set_contribution', a, 0, C.p1, 100);
+  await rpc(C.p4u, 'set_contribution', a, 0, C.p4, 100);
+  await rpc(C.p4u, 'report_done', a, '1 單', '', [shot(C, a)]);
+  await rpc(C.c1, 'confirm_done', a);
+  assert.equal((await O(a)).status, '已結單');
+  await setF(C, 'relay', true);
+  await rpc(C.cs, 'add_relay', b, 0, C.p9, '');
+  await setF(C, 'relay', false);
+  await rpc(C.cs, 'remove_relay', b, 0);
+  await setF(C, 'relay', true);
+});
+
+test('28h 逾時警示關閉：不列逾時、不鎖、不通知、不能延長或解鎖；重開後立刻又算逾時', async () => {
+  const [C, D] = await pair('overdue'), MSG = /本店目前未開放逾時警示/;
+  const late = async Club => { const o = await order(Club, { players: ['p1'] }); await rpc(Club.acct, 'confirm_payment', o.id); await endedAgo(o.id, 120); return o.id; };
+  const id = await late(C), idD = await late(D);
+  assert.deepEqual(await overdueIds(C.owner, C), [id]);
+  await setF(C, 'overdue', false);
+  assert.deepEqual(await overdueIds(C.owner, C), []);
+  assert.equal((await as(C.p1u, 'select * from my_due_slots($1)', [C.id])).length, 0);
+  await rejects(rpc(C.p1u, 'extend_slot', id, 0, 30), MSG, '延長');
+  await rejects(rpc(C.cs, 'unlock_overdue', id, 0, 30), MSG, '解鎖');
+  const next = await order(C);
+  await rpc(C.cs, 'assign_slot', next.id, 0, C.p1);   // 沒有鎖
+  await db.query('select flag_overdue()');
+  assert.ok(!(await noticesOf(C.owner, id)).some(t => t.includes('超過預計結束時間')));
+  assert.deepEqual(await overdueIds(D.owner, D), [idD]);
+  await rpc(C.p1u, 'withdraw_slot', id);   // 關閉時，過了時間的已排定單可以照一般規則退單
+  assert.equal((await O(id)).status, '待確認');
+  const again = await late(C);
+  await setF(C, 'overdue', true);
+  assert.deepEqual(await overdueIds(C.owner, C), [again]);
+  await rejects(rpc(C.cs, 'assign_slot', (await order(C)).id, 0, C.p1), /逾時/, '重開後鎖定恢復');
+});
+
+test('28i 指定打手關閉：顧客不能指定；客服代客下單與指派照常；重開恢復', async () => {
+  const [C, D] = await pair('designate'), MSG = /本店目前不開放指定打手/;
+  await setF(C, 'designate', false);
+  await rejects(order(C, { players: ['p1'] }), MSG);
+  await rejects(order(C, { team: 2, players: [null, 'p9'] }), MSG);
+  const free = await order(C, { team: 2, players: [null, null] });
+  await rpc(C.cs, 'assign_slot', free.id, 0, C.p1);
+  const c = await cid(C, C.c1);
+  const manual = await order(C, { by: C.cs, players: ['p9'], extra: { customer_id: c, designate: [true] } });
+  assert.equal((await slots(manual.id))[0].player_id, C.p9);
+  await order(D, { players: ['p1'] });
+  await setF(C, 'designate', true);
+  await order(C, { players: ['p1'] });
+});
+
+test('28j 顧客自行取消關閉：顧客被擋、客服老闆照常；重開恢復', async () => {
+  const [C, D] = await pair('selfcancel');
+  const a = await order(C), d = await order(D);
+  await setF(C, 'self_cancel', false);
+  await rejects(rpc(C.c1, 'cancel_order', a.id), /本店不開放自行取消訂單/);
+  assert.equal((await O(a.id)).status, '待確認');
+  await rpc(C.cs, 'cancel_order', a.id);
+  await rpc(D.c1, 'cancel_order', d.id);
+  await setF(C, 'self_cancel', true);
+  await rpc(C.c1, 'cancel_order', (await order(C)).id);
+});
+
+test('28k 雙人單關閉：顧客與代客下單都不能開雙人；單人照常；既有雙人單照常完成；重開恢復', async () => {
+  const [C, D] = await pair('duo'), MSG = /本店目前不開放雙人單/;
+  const old = await order(C, { team: 2, players: ['p1', 'p9'] });
+  await setF(C, 'duo', false);
+  await rejects(order(C, { team: 2 }), MSG);
+  await rejects(order(C, { by: C.owner, team: 2, extra: { customer_id: await cid(C, C.c1) } }), MSG);
+  await order(C);
+  await toReported(C, old.id, 'p1');
+  await rpc(C.c1, 'confirm_done', old.id);
+  await order(D, { team: 2 });
+  await setF(C, 'duo', true);
+  await order(C, { team: 2 });
+});
+
 (async () => {
   db = await conn();
   let pass = 0, fail = 0, skip = 0;

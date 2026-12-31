@@ -11,7 +11,9 @@ const Wallet = (() => {
   const expiryText = at => (at ? `${lastDay(at).replace(/-/g, '/')} 前有效` : '無使用期限');
   const validText = days => (days ? `儲值後 ${days} 天內有效` : '無使用期限');
   const expiredBadge = '<span class="badge bad">已過期</span>';
-  const visible = () => activePlansW().length > 0 || balance() > 0;
+  /* 能不能再儲值看開關；關掉後有餘額的人仍看得到、用得到 */
+  const canTopup = () => feat('wallet') && activePlansW().length > 0;
+  const visible = () => canTopup() || balance() > 0;
   const orderNo = id => (id ? (Orders.get(id) || {}).no || '' : '');
   const txnNote = t => [orderNo(t.order_id) && `訂單 ${orderNo(t.order_id)}`, t.order_id ? '' : t.note].filter(Boolean).join('・');
   const txnTable = (rows, who) => table(['時間', ...(who ? ['顧客'] : []), '類型', '#本金', '#贈送金', '#餘額', '說明', ...(who ? ['經手'] : [])], rows.map(t =>
@@ -27,16 +29,17 @@ const Wallet = (() => {
     if (!visible() && !Store.list('topups').some(t => t.status === '已回報')) return '';
     const w = Store.list('wallet');
     const ups = Store.list('topups').filter(t => t.status !== '已入帳').slice(0, 5);
-    return `<section class="card stripe" id="my-wallet" style="--stripe:#e2a93f;margin-bottom:18px"><div class="row between"><h3 style="margin:0">我的儲值</h3>${activePlansW().length ? '<button class="btn sm" data-act="topup">儲值</button>' : ''}</div>
+    return `<section class="card stripe" id="my-wallet" style="--stripe:#e2a93f;margin-bottom:18px"><div class="row between"><h3 style="margin:0">我的儲值</h3>${canTopup() ? '<button class="btn sm" data-act="topup">儲值</button>' : ''}</div>
       <div class="kv total"><span>儲值餘額</span><span class="price" id="wl-balance">${money(balance())}</span></div>
       <div class="kv"><span>有效期限</span><b id="wl-expiry">${expired() ? `${expiredBadge} ${lastDay(w.expiresAt).replace(/-/g, '/')}` : expiryText(w.expiresAt)}</b></div>${expired() ? '<p class="err">儲值已過期，請聯絡客服</p>' : ''}
       <div class="kv"><span>本金</span><b id="wl-principal">${money(w.principal)}</b></div><div class="kv"><span>贈送金</span><b id="wl-bonus">${money(w.bonus)}</b></div>
       ${ups.map(t => `<div class="kv" data-topup="${esc(t.status)}"><span>${esc(t.plan_name)} ${money(t.pay_amount)}</span><b>${t.status === '已回報' ? '<span class="badge warn">確認中</span>' : `<span class="badge bad">未通過</span> ${esc(t.reason)}`}</b></div>`).join('')}
       <h4 class="sec">儲值紀錄</h4>${txnList(Store.list('walletTxns').slice(0, 30))}</section>`;
   }
+  const topupText = p => `儲值 ${money(p.pay)}（${p.name}），已匯款，附上明細`;
   UI.actions.topup = () => {
     const plans = activePlansW(), methods = Store.settings().payments.filter(m => m.on), me = Store.me;
-    if (!me || !plans.length) return;
+    if (!me || !plans.length || !feat('wallet')) return;
     if (!methods.length) return UI.toast('目前沒有可用的付款方式，請聯絡客服', 'bad');
     const info = id => { const m = methods.find(x => x.id === id) || {}; return `<div class="kv"><span>收款資訊</span><b>${esc(m.account)}</b></div><p class="small muted">${esc(m.desc)}</p>`; };
     UI.modal({
@@ -46,12 +49,16 @@ const Wallet = (() => {
         <label class="f">付款方式<select id="tu-method">${options(methods.map(m => [m.id, m.name]), methods[0].id)}</select></label><div id="tu-info">${info(methods[0].id)}</div>
         ${reportOn() ? `<p class="small pl" style="margin:0">${TH('topup.intro', { line: `<b>${esc(Store.settings().lineId || '')}</b>` })}</p><label class="f">末五碼或備註（選填）<input id="tu-text" maxlength="60" placeholder="例如：末五碼 12345"></label>
         <label class="f">付款截圖（選填，最多 3 張）<input type="file" accept="image/*" multiple></label><div class="picked"></div><p class="err" id="tu-err" role="alert"></p>` : sendSlip('topup.intro')}</div>`,
-      foot: reportOn() ? '<button class="btn soft" data-close>取消</button><button class="btn" id="tu-ok">我已付款，送出</button>' : '<button class="btn soft" data-close>關閉</button>',
+      foot: !reportOn() ? `<button class="btn soft" data-close>關閉</button>${lineCta(topupText(plans[0]), 'btn')}`
+        : `<button class="btn soft" data-close>取消</button>${lineHref() ? `<a class="btn line-open" id="tu-ok" href="${esc(lineHref(topupText(plans[0])))}" target="_blank" rel="noopener">送出並開啟官方 LINE</a>` : '<button class="btn" id="tu-ok">我已付款，送出</button>'}`,
       onMount: m => {
+        /* 換方案時連結裡的預填文字跟著換 */
+        $('#tu-plans', m).addEventListener('change', e => { const a = $('a.line-open', m), p = plans.find(x => x.id === e.target.value); if (a && p) a.href = lineHref(topupText(p)); });
         $('#tu-method', m).addEventListener('change', e => { $('#tu-info', m).innerHTML = info(e.target.value); });
         if (!$('#tu-ok', m)) return;
         const images = OrderUI.picker(m, 3);
-        $('#tu-ok', m).addEventListener('click', async () => {
+        $('#tu-ok', m).addEventListener('click', async e => {
+          if (acting) return e.preventDefault();
           const text = $('#tu-text', m).value.trim() || '已匯款，明細傳至官方 LINE', plan = $('[name="tu-plan"]:checked', m).value, method = $('#tu-method', m).value;
           const ok = await act(async () => {
             const dir = `${clubId()}/topups/${me.customer.id}`;
@@ -97,7 +104,7 @@ const Wallet = (() => {
 
   /* ---------- 老闆：儲值方案與說明 ---------- */
   const planRow = p => `<div class="rowbox" data-row="wplan" data-id="${esc(p.id || '')}">${inp('name', '方案名稱', p.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${p.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-wplan">刪除</button>${inp('pay', '付款金額', p.pay, '', 'number')}${inp('bonus', '贈送金', p.bonus, '', 'number')}${inp('note', '備註', p.note, '')}${inp('days', '有效天數（空＝無期限）', p.days || '', '', 'number')}</div>`;
-  const settingsCard = () => `<div class="card" style="margin-top:18px" id="st-wallet"><h3>儲值方案</h3><p class="small muted">沒有啟用中的方案時，顧客看不到儲值功能（已經有餘額的顧客仍看得到、可以使用）。</p>
+  const settingsCard = () => !feat('wallet') ? '' : `<div class="card" style="margin-top:18px" id="st-wallet"><h3>儲值方案</h3><p class="small muted">沒有啟用中的方案時，顧客看不到儲值功能（已經有餘額的顧客仍看得到、可以使用）。</p>
     <div class="rows-edit" id="st-wplans">${Store.list('walletPlans').map(planRow).join('')}</div><button class="btn sm ghost" data-act="add-wplan" style="margin-top:8px">＋ 儲值方案</button>
     <label class="f" style="margin-top:14px">儲值說明（退款方式等，儲值畫面會顯示）<textarea id="st-wterms" maxlength="1000">${esc(Store.settings().walletTerms)}</textarea></label>
     <p class="err" id="wp-err" role="alert"></p><div style="margin-top:12px"><button class="btn" data-act="save-wallet">儲存儲值設定</button></div></div>`;
@@ -163,7 +170,7 @@ const Wallet = (() => {
         <div class="kv"><span>累計消費（${c.order_count} 單）</span><b id="cd-spent">${money(c.spent)}</b></div><div class="kv"><span>小費合計</span><b id="cd-tips">${money(c.tips)}</b></div>
         <div class="kv"><span>儲值餘額（本金／贈送金）</span><b id="cd-balance">${money(c.principal + c.bonus)}（${money(c.principal)}／${money(c.bonus)}）</b></div>
         <div class="kv"><span>有效期限</span><b id="cd-expiry">${c.expired ? `${expiredBadge} ${lastDay(c.expires_at).replace(/-/g, '/')}` : expiryText(c.expires_at)}</b></div>
-        <div class="row" style="margin-top:10px">${canEditCustomer() ? '<button class="btn sm" data-w="edit">修改資料</button>' : ''}${staff ? '<button class="btn sm" data-w="topup">代客儲值</button><button class="btn sm soft" data-w="refund">現金退款</button><button class="btn sm soft" data-w="adjust">調整餘額</button><button class="btn sm soft" data-w="expiry">延長期限</button>' : ''}<button class="btn sm cream" data-w="csv">匯出 CSV</button></div>
+        <div class="row" style="margin-top:10px">${canEditCustomer() ? '<button class="btn sm" data-w="edit">修改資料</button>' : ''}${staff ? `${feat('wallet') ? '<button class="btn sm" data-w="topup">代客儲值</button>' : ''}<button class="btn sm soft" data-w="refund">現金退款</button><button class="btn sm soft" data-w="adjust">調整餘額</button><button class="btn sm soft" data-w="expiry">延長期限</button>` : ''}<button class="btn sm cream" data-w="csv">匯出 CSV</button></div>
         <h4 class="sec">訂單（${orders.length}）</h4><div id="cd-orders">${table(['日期', '訂單編號', '方案', '打手', '#應收', '#計入消費', '付款方式', '付款', '狀態'], orders.map(o =>
     `<tr data-order="${esc(o.order_id)}" style="cursor:pointer"><td class="nowrap">${esc(lastText(o.date))}</td><td><button class="btn sm soft">${esc(o.order_no)}</button></td><td>${esc(o.plan_name)}・${esc(o.sub_name)}</td><td>${esc(o.players || '')}</td><td class="n">${money(o.due)}</td><td class="n">${money(o.spent)}</td><td>${esc(o.pay_method)}</td><td>${badge(o.pay_status, PAY_BADGE)}</td><td>${badge(o.status, ORDER_BADGE)}</td></tr>`), '還沒有訂單')}</div>
         <h4 class="sec">儲值紀錄</h4><div id="cd-txns">${txnTable(txns)}</div></div>`,

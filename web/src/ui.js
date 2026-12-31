@@ -127,6 +127,22 @@ const PRIVACY_HTML = () => {
   <h4>保存與刪除</h4><p>訂單與帳務紀錄會保存供對帳使用。想查詢、更正或刪除資料，請聯絡客服。</p>
   <h4>聯絡方式</h4><p>LINE 官方客服：<b>${esc(st.lineId || '（尚未提供）')}</b></p>`;
 };
+/* 功能開關。這裡只決定畫面顯不顯示，真正的限制在資料庫 */
+const feat = k => (Store.settings().features || {})[k] !== false;
+
+/* 官方 LINE 連結：老闆填了完整連結就照用；否則用 @ 開頭的官方帳號 ID（有預填文字就開對話帶字，沒有就開官方帳號）。都沒有回空字串 */
+const LINE_URL_RE = /^https:\/\/(line\.me|lin\.ee)\/[^\s"<>]*$/;
+const buildLineHref = (lineId, lineUrl, text = '') => {
+  if (lineUrl) return lineUrl.length <= 200 && LINE_URL_RE.test(lineUrl) ? lineUrl : '';
+  const id = String(lineId || '').trim();
+  if (!/^@[A-Za-z0-9._-]+$/.test(id)) return '';
+  return text ? `https://line.me/R/oaMessage/${encodeURIComponent(id)}/?${encodeURIComponent(text)}` : `https://line.me/R/ti/p/${encodeURIComponent(id)}`;
+};
+const lineHref = text => buildLineHref(Store.settings().lineId, Store.settings().lineUrl, text);
+/* 一定用真的連結（不是 window.open），iPhone Safari 才不會擋 */
+const lineLink = (text = '', label = '開啟官方 LINE', cls = 'btn sm') => { const href = lineHref(text); return href ? `<a class="${cls} line-open" href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : ''; };
+/* 「傳明細」用：沒有可開的連結時，退回複製 ID */
+const lineCta = (text, cls = 'btn sm') => lineLink(text, '開啟官方 LINE 傳明細', cls) || (Store.settings().lineId ? `<button class="${cls} soft" data-act="copy" data-text="${esc(Store.settings().lineId)}">複製 LINE ID</button>` : '');
 const forgotText = () => `忘記密碼請聯絡 LINE 官方客服${Store.settings().lineId ? `（${Store.settings().lineId}）` : ''}，由客服幫你重設。`;
 
 const UI = {
@@ -224,7 +240,7 @@ const UI = {
         <label class="f">密碼（至少 8 個字）<input type="password" id="lg-pass" maxlength="72" autocomplete="current-password"></label>
         <div class="stack" data-reg hidden>
           <p class="small muted" style="margin:0">註冊即表示同意 <button type="button" class="linkbtn" id="lg-privacy">隱私權說明</button>。我們不寄簡訊驗證碼。</p></div>
-        <p class="small muted" style="margin:0" data-login><button type="button" class="linkbtn" id="lg-forgot">忘記密碼？</button></p><p class="small" id="lg-forgot-text" hidden style="margin:0">${esc(forgotText())}</p>
+        <p class="small muted" style="margin:0" data-login><button type="button" class="linkbtn" id="lg-forgot">忘記密碼？</button></p><p class="small" id="lg-forgot-text" hidden style="margin:0">${esc(forgotText())} ${lineLink('', '開啟官方 LINE', 'linkbtn')}</p>
         <p class="err" id="lg-err" role="alert"></p><button class="btn block" id="lg-ok">登入</button></form>`,
       onMount: (el, close) => {
         let reg = register;
@@ -283,6 +299,7 @@ const UI = {
     Store.poll();
   },
   render() {
+    if (UI.route === 'reviews' && !feat('ratings')) UI.route = 'home';
     UI.renderChrome();
     const main = $('#app');
     const strip = $('.days', main);
@@ -314,17 +331,17 @@ const UI = {
     const st = Store.settings();
     const s = UI.session();
     document.title = (APP === 'admin' ? '後台｜' : '') + st.name;
-    const link = (r, label, ic) => `<a href="#${r}" class="${UI.route === r ? 'on' : ''}">${ic ? icon(ic) : ''}<span>${label}</span></a>`;
+    const link = (r, label, ic, extra = '') => `<a href="#${r}" class="${UI.route === r ? 'on' : ''}">${ic ? icon(ic) : ''}<span>${label}</span>${extra}</a>`;
     const out = (href, label) => `<a href="${href}" data-out-link>${label}</a>`;
     Look.apply();
     $('#brandname').textContent = st.name;
     $('#footname').textContent = T('footer.text').replace(/\{name\}/g, () => st.name);
     $('#logo').innerHTML = brandMark();
     if (APP === 'site') {
-      $('#topnav').innerHTML = link('plans', '服務方案') + link('players', '打手名冊') + link('reviews', '顧客評價') + link('pay', '付款方式') +
+      $('#topnav').innerHTML = link('plans', '服務方案') + link('players', '打手名冊') + (feat('ratings') ? link('reviews', '顧客評價') : '') + link('pay', '付款方式') +
         (s ? link('me', '我的訂單') : '') + (UI.staffRoles().length ? out('admin/', '後台') : '');
       $('#tabbar').innerHTML = link('home', '首頁', 'home') + link('plans', '方案', 'tag') + link('players', '打手', 'users') +
-        link('booking', '預約', 'cal') + link('reviews', '評價', 'star') + link('pay', '付款', 'wallet');
+        link('booking', '預約', 'cal') + link('me', '我的訂單', 'list', activeBadge()) + (feat('ratings') ? link('reviews', '評價', 'star') : '') + link('pay', '付款', 'wallet');
     } else {
       $('#topnav').innerHTML = out('../', '回前台網站');
       $('#tabbar').hidden = true;

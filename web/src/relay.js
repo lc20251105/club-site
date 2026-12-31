@@ -39,7 +39,7 @@ const Relay = (() => {
 
   function slotHTML(o, slot, idx) {
     const r = roleNow(), manage = r === 'boss' || r === 'cs';
-    const addable = manage && slot.playerId && OPEN.includes(o.status) && slot.relay.length < 4;
+    const addable = feat('relay') && manage && slot.playerId && OPEN.includes(o.status) && slot.relay.length < 4;
     if (!slot.relay.length) {
       return addable ? `<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-op="relay-add" data-slot="${idx}">加入接手打手${o.teamSize === 2 ? `（位置 ${idx + 1}）` : ''}</button></div>` : '';
     }

@@ -5,8 +5,8 @@ const Overdue = (() => {
   const durText = m => (m >= 1440 ? `${Math.floor(m / 1440)} 天 ${Math.floor(m % 1440 / 60)} 小時` : m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分鐘` : `${m} 分鐘`);
   const clock = iso => fmtStamp(tpeStamp(iso));
   /* over 跟著時間變，查詢結果一變就重畫 */
-  const list = () => (staff() ? Store.query('due:list', async () => (await rpc('overdue_list', { p_club: Store.settings().clubId })).map(x => ({ ...x, over: minutesSince(x.expected_end) }))) || [] : []);
-  const mine = () => (roleNow() === 'player' ? Store.query('due:mine', () => rpc('my_due_slots', { p_club: Store.settings().clubId })) || [] : []);
+  const list = () => (staff() && feat('overdue') ? Store.query('due:list', async () => (await rpc('overdue_list', { p_club: Store.settings().clubId })).map(x => ({ ...x, over: minutesSince(x.expected_end) }))) || [] : []);
+  const mine = () => (roleNow() === 'player' && feat('overdue') ? Store.query('due:mine', () => rpc('my_due_slots', { p_club: Store.settings().clubId })) || [] : []);
   const due = (id, idx) => mine().find(x => x.order_id === id && x.idx === idx && x.ask);
   const locked = pid => list().some(x => x.player_id === pid);
   /* 打手下拉選單：客服不能選被鎖的人，老闆可以強制指派 */

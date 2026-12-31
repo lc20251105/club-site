@@ -9,7 +9,7 @@ const Orders = (() => {
   const player = id => (id ? Store.get('players', id) : null);
   const pname = id => (player(id) || {}).name || '（已移除）';
   const split = (total, n) => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
-  const canDuo = (plan, sub) => !!sub.allowDuo && (plan.billing === 'hourly' || sub.priceDuo != null);
+  const canDuo = (plan, sub) => feat('duo') && !!sub.allowDuo && (plan.billing === 'hourly' || sub.priceDuo != null);
 
   const openH = () => hm(Store.settings().open);
   const toSlot = t => { const h = hm(t); return h < openH() ? h + 24 : h; };
@@ -68,7 +68,7 @@ const Orders = (() => {
   const todayCount = pid => all().filter(o => o.date === ymd(nowTpe()) && o.status !== '已取消' && members(o).includes(pid)).length;
   const startsAt = o => { const d = parseYmd(o.date); d.setHours(Math.floor(o.startHour), (o.startHour % 1) * 60); return d; };
   const openSlots = o => o.slots.filter(s => !s.playerId && !s.invite);
-  const isBounty = o => !!o.bounty && o.status === '待確認';
+  const isBounty = o => feat('hall') && !!o.bounty && o.status === '待確認';
 
   return { get, split, canDuo, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
 })();

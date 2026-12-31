@@ -205,11 +205,11 @@ PANELS.board = el => {
   const r = (list || []).find(x => x.player_id === myId()) || { remain: 0, cut: 0, tip: 0, order_count: 0, total: 0, paid: 0, fixed_pay: 0, share: 0, adjust: 0 };
   el.innerHTML = `<div class="phead" style="margin-bottom:16px"><div class="ava">${avatarSVG(p)}</div><div><h2 style="margin:0">嗨，${esc(p.name)}</h2><div class="muted">${monthLabel(curMonth())}・今天也平安撤離</div></div></div>
   ${Overdue.playerHTML()}
-  ${p.on ? '' : '<p class="small" id="unlisted"><span class="badge warn">尚未上架</span> 老闆上架後顧客才能指定你，也才能搶單。</p>'}
+  ${p.on ? '' : '<p class="small" id="unlisted"><span class="badge warn">尚未上架</span> 老闆上架後才能接單。</p>'}
   ${!list ? loading : `<div class="stats">${stat('月底尚可領', money(Math.max(0, r.remain)), 'wallet', '#ffe7a3', 'pb-remain')}${stat('已扣抽成', money(r.cut), 'tag', '#f6b7a8', 'pb-cut')}${stat('加給（不抽成）', money(r.tip), 'gift', '#bfdccf', 'pb-tip')}${stat('已結單訂單數', r.order_count, 'check', '#cfe0f5', 'pb-count')}</div>
   <div class="card"><p style="margin:0">分潤 <b id="pb-share">${money(r.share)}</b>＋固定薪資 <b id="pb-fixed">${money(r.fixed_pay)}</b>＋加扣 <b id="pb-adjust">${signedMoney(r.adjust)}</b>＝本月應發合計 <b id="pb-total">${money(r.total)}</b>，已發放 <b>${money(r.paid)}</b>。</p></div>`}
   ${myAdjustments(null)}
-  <div class="card" id="pb-score" style="margin-top:18px"><h3>我的評分</h3>${p.score ? `<p class="small muted">${p.score.count} 份評分的平均</p>${scoreRows(p.score)}` : '<p class="muted">還沒有人評分。</p>'}</div>`;
+  ${feat('ratings') ? `<div class="card" id="pb-score" style="margin-top:18px"><h3>我的評分</h3>${p.score ? `<p class="small muted">${p.score.count} 份評分的平均</p>${scoreRows(p.score)}` : '<p class="muted">還沒有人評分。</p>'}</div>` : ''}`;
 };
 PANELS.mine = el => {
   const today = ymd(nowTpe());
@@ -233,7 +233,7 @@ PANELS.mine = el => {
     ${o.status === '待顧客確認' && o.report ? `<p class="small" style="margin:8px 0 0"><b>${esc(Orders.pname(o.report.by))} 已回報打完了</b>，等顧客確認。</p>` : ''}
     <div class="row" style="margin-top:12px">${o.status === '已排定' ? btn('start', o.id, '開始') : ''}${o.status === '進行中' && s.holder ? btn('done', o.id, '回報打完了', 'cream') : ''}${['待確認', '已排定'].includes(o.status) && s.holder && !s.relayed ? btn('quit', o.id, '退單', 'danger') : ''}${s.relayed ? `<button class="btn sm cream" data-act="detail" data-id="${esc(o.id)}">填打了多少</button>` : ''}<button class="btn sm soft" data-act="detail" data-id="${esc(o.id)}">詳情</button></div></article>`;
   };
-  el.innerHTML = `${Overdue.playerHTML()}<h2>今天與之後的排程</h2><div class="grid">${up.map(card).join('') || '<div class="card empty">目前沒有排程，去搶單大廳看看</div>'}</div>
+  el.innerHTML = `${Overdue.playerHTML()}<h2>今天與之後的排程</h2><div class="grid">${up.map(card).join('') || `<div class="card empty">目前沒有排程${feat('hall') ? '，去搶單大廳看看' : ''}</div>`}</div>
   ${wait.length ? `<h2 style="margin-top:26px">等待確認</h2><div class="grid">${wait.map(card).join('')}</div>` : ''}
   <h2 style="margin-top:26px">本月明細</h2>${table(['預約', '訂單編號', '方案', '狀態', '#我的金額', '#抽成', '#加給', '#分潤'], month.map(o => { const s = Relay.myPart(o, myId()); return `<tr data-order="${esc(o.id)}"><td>${esc(fmtDate(o.date))} ${esc(o.start)}<div class="small muted">${durText(o.hours, o.hoursMin)}</div></td><td>${esc(o.no)}</td><td>${esc(o.planName)}</td><td>${statusBadge(o)}</td><td class="n">${money(s.got)}</td><td class="n">${money(s.clubCut)}</td><td class="n">${money(s.bonus + s.extra + s.tipShare)}</td><td class="n">${money(s.playerShare)}</td></tr>`; }))}`;
 };
@@ -252,22 +252,38 @@ PANELS.profile = el => {
 };
 
 /* ---------- 設定 ---------- */
+const FEATURES = [
+  ['hall', '搶單大廳', '關閉：打手不能自己搶單、帶隊友或接受邀請，只由客服／老闆指派；大廳分頁收起來。'],
+  ['wallet', '儲值', '關閉：不能申請儲值或代客儲值；顧客已有的餘額仍可付款，已送出的儲值申請仍可確認。'],
+  ['tips', '小費', '關閉：顧客不能給小費；已送出的小費仍可由會計確認。'],
+  ['ratings', '評分', '關閉：不邀請評分、不能填評分表、前台不顯示分數；舊紀錄員工仍看得到。'],
+  ['flash', '限時特價', '關閉：下單一律原價，前台不顯示特價；已設定的特價顯示為暫停中。'],
+  ['relay', '中途換打手', '關閉：不能再加接手打手；已經接力的單照常填比例、結單。'],
+  ['overdue', '逾時警示與鎖定', '關閉：不警示、不鎖接單、沒有相關按鈕。重新開啟時，超過時間仍沒回報的單會立刻列入逾時。'],
+  ['designate', '顧客指定打手', '關閉：顧客預約時不能挑人（不收指定費，計時單用子方案基本時薪），由客服安排；客服代客下單仍可指定。'],
+  ['self_cancel', '顧客自行取消', '關閉：顧客不能在網站取消訂單，只能請客服或老闆取消。'],
+  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單）；已成立的雙人單照常完成。']
+];
 const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 PANELS.settings = el => {
   const s = Store.settings();
   el.innerHTML = `<h2>設定</h2><div class="card"><div class="form-grid">
     <label class="f">俱樂部名稱<input id="st-name" maxlength="20" value="${esc(s.name)}"></label>
-    <label class="f">LINE 客服 ID<input id="st-line" maxlength="30" value="${esc(s.lineId)}"></label>
+    <label class="f">LINE 客服 ID<input id="st-line" maxlength="30" value="${esc(s.lineId)}"><span class="small muted">官方帳號請含開頭的 @，顧客點「開啟官方 LINE」就會進到對話並帶好訂單文字。</span></label>
+    <label class="f">官方 LINE 連結（選填）<input id="st-lineurl" type="url" inputmode="url" maxlength="200" autocapitalize="off" placeholder="https://lin.ee/…" value="${esc(s.lineUrl)}"><span class="small muted">只接受 https://line.me/ 或 https://lin.ee/ 開頭。填了就直接開這個連結（不會帶文字）。</span><span class="small" id="st-linetest" style="overflow-wrap:anywhere"></span></label>
     <label class="f full">標語<input id="st-tag" maxlength="80" value="${esc(s.tagline)}"></label>
     <label class="f">預設抽成 %<input type="number" id="st-rate" min="0" max="100" step="1" value="${esc(s.rate)}"><span class="small muted">${esc(s.rateNote)}。只影響之後成立的新訂單。</span></label>
     <label class="f">指定費是否抽成<select id="st-feecut">${options([['yes', '是（指定費一起抽成）'], ['no', '否（指定費全給打手）']], s.feeCommissioned ? 'yes' : 'no')}</select><span class="small muted">只影響之後成立的新訂單。</span></label>
-    <label class="f">客人匯款回報<select id="st-report">${options([['yes', '開啟（客人可在網站按「我已匯款」）'], ['no', '關閉（客人只把明細傳官方 LINE）']], s.reportOn ? 'yes' : 'no')}</select><span class="small muted">關閉後，訂單、儲值、小費都不再讓客人回報匯款，由會計收到明細後直接確認收款（儲值用代客儲值）。</span></label>
     <label class="f">抽成範圍說明<input id="st-note" maxlength="40" value="${esc(s.rateNote)}"></label>
     <label class="f">長單門檻（小時）<input type="number" id="st-long" min="0.5" max="24" step="0.5" value="${esc(s.longHours)}"><span class="small muted">預估超過這個時數的單，只先保留前面這一段時段。</span></label>
-    <label class="f">結單要顧客確認<select id="st-confirm">${options([['no', '關閉（打手回報就結單）'], ['yes', '開啟（顧客確認才結單）']], s.confirmRequired ? 'yes' : 'no')}</select><span class="small muted">關閉：打手回報完成就結單，顧客的評分、小費只是回饋。開啟：回報後要等顧客確認，逾時才自動結單。</span></label>
     <label class="f">自動完成時數<input type="number" id="st-auto" min="1" max="168" step="1" value="${esc(s.autoHours)}"><span class="small muted">打手回報打完後，顧客超過這麼多小時沒動作就自動結單（1–168）。</span><span class="small muted" id="st-auto-off" hidden>「結單要顧客確認」關閉時用不到這個時數（關閉前就在待顧客確認的單仍照原本時數）。</span></label>
     <label class="f">逾時寬限（分鐘）<input type="number" id="st-grace" min="0" max="600" step="1" value="${esc(s.graceMin)}"><span class="small muted">超過預計結束時間這麼久還沒回報，打手會列入逾時並暫停接單（0–600）。</span></label>
     <label class="f">營業開始<select id="st-open">${options(HOURS, s.open)}</select></label><label class="f">營業結束（可跨日）<select id="st-close">${options(HOURS, s.close)}</select></label></div>
+    <h3 style="margin-top:20px">功能開關</h3><p class="small muted">每家俱樂部各自設定，改完按最下面的「儲存設定」。關掉的功能，顧客和員工都看不到也不能用；已經成立的訂單與帳不會變。</p>
+    <div class="form-grid" id="st-features">
+    <label class="f">客人匯款回報<select id="st-report">${options([['yes', '開啟（客人可在網站按「我已匯款」）'], ['no', '關閉（客人只把明細傳官方 LINE）']], s.reportOn ? 'yes' : 'no')}</select><span class="small muted">關閉後，訂單、儲值、小費都不再讓客人回報匯款，由會計收到明細後直接確認收款（儲值用代客儲值）。</span></label>
+    <label class="f">結單要顧客確認<select id="st-confirm">${options([['no', '關閉（打手回報就結單）'], ['yes', '開啟（顧客確認才結單）']], s.confirmRequired ? 'yes' : 'no')}</select><span class="small muted">關閉：打手回報完成就結單，顧客的評分、小費只是回饋。開啟：回報後要等顧客確認，逾時才自動結單。</span></label>
+    ${FEATURES.map(([k, label, help]) => `<label class="f">${label}<select id="st-f-${k}">${options([['yes', '開啟'], ['no', '關閉']], feat(k) ? 'yes' : 'no')}</select><span class="small muted">${help}</span></label>`).join('')}</div>
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
     ${Wallet.settingsCard()}`;
@@ -278,6 +294,13 @@ PANELS.settings = el => {
   };
   $('#st-confirm', el).addEventListener('change', autoState);
   autoState();
+  /* 邊打邊顯示實際會開的連結，讓老闆點開確認 */
+  const lineTest = () => {
+    const href = buildLineHref($('#st-line', el).value, $('#st-lineurl', el).value.trim(), '測試訊息');
+    $('#st-linetest', el).innerHTML = href ? `目前顧客會開：<span class="muted">${esc(href)}</span><br><a href="${esc(href)}" target="_blank" rel="noopener">測試開啟</a>` : $('#st-lineurl', el).value.trim() ? '<span class="err">連結格式不對</span>' : '<span class="muted">目前沒有可開的連結，顧客只會看到 ID 和複製按鈕。</span>';
+  };
+  ['#st-line', '#st-lineurl'].forEach(x => $(x, el).addEventListener('input', lineTest));
+  lineTest();
 };
 UI.actions['add-pay'] = () => { $('#st-pays').insertAdjacentHTML('beforeend', payRow({ name: '', desc: '', account: '', on: true })); UI.dirty = true; };
 UI.actions['del-pay'] = b => { b.closest('.rowbox').remove(); UI.dirty = true; };
@@ -294,7 +317,10 @@ UI.actions['save-settings'] = () => {
   if (!(Number.isInteger(grace) && grace >= 0 && grace <= 600)) return UI.toast('逾時寬限請填 0–600 的整數', 'bad');
   const pays = $$('#st-pays .rowbox').map(r => ({ id: r.dataset.id, name: $('[data-f="name"]', r).value.trim(), description: $('[data-f="desc"]', r).value.trim(), account: $('[data-f="account"]', r).value.trim(), active: $('[data-f="on"]', r).checked })).filter(m => m.name);
   const name = $('#st-name').value.trim() || Store.settings().name;
-  const settings = { line_id: $('#st-line').value.trim(), tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes' };
+  const lineUrl = $('#st-lineurl').value.trim();
+  if (lineUrl && !buildLineHref('', lineUrl)) return UI.toast('官方 LINE 連結請填 https://line.me/ 或 https://lin.ee/ 開頭，最多 200 字', 'bad');
+  const settings = { line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes' };
+  FEATURES.forEach(([k]) => { settings['feat_' + k] = $(`#st-f-${k}`).value === 'yes'; });
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
   const old = Store.settings().payments, cid = clubId();
   UI.dirty = false;

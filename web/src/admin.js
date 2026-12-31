@@ -13,7 +13,9 @@ const ROLE_TABS = {
 const Admin = { tab: '', month: curMonth(), sortKey: 'date', sortDir: 1, payFilter: '全部', filt: { status: '全部', date: '', player: '全部', q: '' } };
 
 const role = () => (UI.session() || {}).role;
-const can = tab => (ROLE_TABS[role()] || []).includes(tab);
+/* 關掉的功能，分頁跟著收起來 */
+const roleTabs = r => (ROLE_TABS[r] || []).filter(t => t !== 'hall' || feat('hall'));
+const can = tab => roleTabs(role()).includes(tab);
 const sumBy = (arr, k) => sumOf(arr, k);
 const options = (arr, sel) => arr.map(x => { const [v, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(t)}</option>`; }).join('');
 const monthList = () => [...new Set([curMonth(), ...Store.list('orders').map(o => o.createdAt.slice(0, 7)), ...Store.list('expenses').map(e => e.date.slice(0, 7))])].sort().reverse();
@@ -33,7 +35,7 @@ UI.pages.admin = el => {
   if (!me) return box('員工後台', Store.notice ? esc(Store.notice) : TH('admin.gate'), `<div class="row" style="justify-content:center"><button class="btn" data-act="login">登入</button>${back}</div>`);
   const s = UI.session();
   if (!s) return box('沒有後台權限', UI.staffRoles().includes('player') ? '你的打手資料還沒設定好，請找老闆。' : '這個帳號沒有員工身分。要當員工請到前台右上角「申請成為員工」，老闆核准後才能進來。', `<div class="row" style="justify-content:center">${back}<button class="btn danger" data-act="logout">登出</button></div>`);
-  const tabs = ROLE_TABS[s.role] || [];
+  const tabs = roleTabs(s.role);
   if (!tabs.includes(Admin.tab)) Admin.tab = tabs[0];
   const pending = s.role === 'boss' ? Store.list('applications').filter(a => a.status === 'pending').length : 0;
   /* 關閉「客人匯款回報」後沒有回報通知，在分頁上標出待確認筆數 */

@@ -430,3 +430,11 @@ s.was{color:var(--muted);font-weight:500;font-size:.85em}
 .relay-row{border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}
 .relay-log{margin-top:8px}
 .due-banner{border-color:var(--danger);color:var(--danger);margin-bottom:12px}
+
+/* 我的訂單入口與區塊 */
+.hero-cta .btn svg{width:19px;height:19px}
+.tabbar{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.tabbar a{position:relative;white-space:nowrap}
+.tabbar .count{position:absolute;top:2px;left:calc(50% + 6px)}
+.me-sec{margin:18px 0;scroll-margin-top:calc(var(--head) + 8px)}
+#my-wallet{scroll-margin-top:calc(var(--head) + 8px)}
