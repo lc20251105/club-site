@@ -165,7 +165,7 @@ UI.pages.home = el => {
   <section class="hero enter"><div>
     <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}${TH('home.badge')}</span>
     <h1>${TH('home.title1')}<br><em>${TH('home.title2')}</em></h1>
-    <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
+    <p class="muted" style="font-size:calc(1.1rem * var(--fs-body-scale))">${esc(st.tagline)}</p>
     <div class="row hero-cta"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a><button class="btn cream" id="home-orders" data-act="myorders">${icon('list')}${TH('home.btnOrders')}${activeBadge()}</button></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
   ${featuredSection()}
@@ -232,6 +232,6 @@ UI.pages.reviews = el => {
   const list = ratedPlayers();
   const count = list.reduce((n, p) => n + p.score.count, 0);
   const avg = count ? list.reduce((n, p) => n + p.score.overall * p.score.count, 0) / count : 0;
-  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
+  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:calc(3rem * var(--fs-head-scale));font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
   <div class="grid enter">${list.map(scoreCard).join('') || `<p class="muted">${TH('reviews.empty')}</p>`}</div>`;
 };

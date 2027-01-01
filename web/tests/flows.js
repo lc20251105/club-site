@@ -1403,7 +1403,7 @@ test('G2 取消後老闆刪除訂單：訂單消失、列出刪除紀錄；客�
   await boss.waitForSelector(row, { state: 'detached' });
   await boss.waitForSelector(`#deleted-orders tr[data-deleted="${no}"]`);
   assert((await boss.textContent(`#deleted-orders tr[data-deleted="${no}"]`)).includes('重複下單'), '紀錄缺原因');
-  eq(await boss.$$eval('.modal', m => m.length), 0, '彈窗要關掉');
+  await boss.waitForSelector('.modal', { state: 'detached', timeout: 10000 });   // 背景更新可能比彈窗關閉早一步把列拿掉
   eq((await sql('select 1 from orders where id = $1', [o.id])).length, 0, '資料庫還有訂單');
   await closeModals(cs);
   await cs.waitForSelector(row, { state: 'detached', timeout: 10000 });
@@ -2721,16 +2721,16 @@ test('V2 現在推薦：老闆加兩項、寫備註、調順序→首頁照順�
     const rows = () => boss.$$eval('#featured-admin .feat-name', x => x.map(e => e.textContent));
     eq((await rows()).join('|'), `1. 絕密護航單・${a.name}|2. 絕密護航單・${b.name}`, '加入順序');
     const second = await one('select id from featured_items where sub_plan_id = $1', [b.id]);
-    await boss.click(`[data-act="featured-edit"][data-id="${second.id}"]`);
-    await boss.fill('#ft-note', '今晚主打');
-    await boss.fill('#ft-ends', '2020-01-01T00:00');
-    await boss.click('#ft-save');
-    assert((await boss.textContent('#ft-err')).includes('已經過了'), '過去的時間要擋');
-    await boss.fill('#ft-ends', '');
-    await boss.click('#ft-save');
-    await boss.waitForSelector('.modal', { state: 'detached' });
-    await boss.click(`[data-act="featured-move"][data-id="${second.id}"][data-d="-1"]`);
-    await boss.waitForFunction(id => document.querySelector('#featured-admin [data-featured]').dataset.featured === id, second.id);
+    const field = f => boss.locator(`#featured-admin [data-featured="${second.id}"] [data-field="${f}"]`);
+    await field('ends').fill('2020-01-01T00:00');
+    await field('ends').blur();
+    assert((await boss.textContent(`#featured-admin [data-featured="${second.id}"] .ft-err`)).includes('已經過了'), '過去的時間要擋');
+    eq(await field('ends').inputValue(), '', '不能存的時間要還原');
+    await field('note').fill('今晚主打');
+    await field('note').blur();
+    await boss.waitForSelector('#featured-status:has-text("已儲存")');
+    await boss.click(`#featured-admin [data-featured="${second.id}"] [data-sort-move="-1"]`);
+    await boss.waitForFunction(id => document.querySelector('#featured-admin [data-featured]').dataset.featured === id && document.querySelector('#featured-status').textContent.includes('已儲存'), second.id);
     await noOverflow(boss, '方案管理的推薦卡');
     await shot(boss, 'featured-admin-mobile', true);
 
@@ -2772,8 +2772,9 @@ test('V2 現在推薦：老闆加兩項、寫備註、調順序→首頁照順�
     await reload(boss); await tab(boss, 'plans');
     const admin = await boss.textContent('#featured-admin');
     assert(admin.includes('已到期') && admin.includes('方案已下架'), '後台要標示：' + admin);
-    await boss.click(`#featured-admin [data-featured="${second.id}"] [data-act="featured-del"]`);
-    await boss.waitForFunction(() => document.querySelectorAll('#featured-admin [data-featured]').length === 2);
+    await boss.click(`#featured-admin [data-featured="${second.id}"] [data-act="ft-del"]`);
+    await boss.click('.modal [data-ok]');
+    await boss.waitForFunction(() => document.querySelectorAll('#featured-admin [data-featured]').length === 2 && document.querySelector('#featured-status').textContent.includes('已儲存'));
     await reload(guest); await go(guest, 'home');
     eq(await guest.locator('#home-featured').count(), 0, '沒有可顯示的就整區收起');
 
@@ -2801,6 +2802,359 @@ test('V2 現在推薦：老闆加兩項、寫備註、調順序→首頁照順�
     await sql('update club_settings set feat_featured = true where club_id = $1', [lc]);
   }
   return '順序、價錢、帶入預約、到期／下架／開關';
+});
+
+/* ---------- 拖拉排序、字體大小 ---------- */
+const savedOk = p => p.waitForFunction(() => document.querySelector('#featured-status').textContent.includes('已儲存'));
+const featIds = async () => (await sql('select id from featured_items where club_id = $1 order by sort, created_at, id', [club('lc')])).map(x => x.id);
+const domIds = p => p.$$eval('#featured-admin [data-featured]', x => x.map(e => e.dataset.featured));
+const centre = async loc => { const b = await loc.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+/* 手指：用 CDP 送真的觸控事件（瀏覽器自己產生 pointerType=touch 的指標事件，touch-action 也照算） */
+async function finger(p) {
+  const cdp = await p.context().newCDPSession(p);
+  const send = (type, pt) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pt ? [{ x: Math.round(pt.x), y: Math.round(pt.y) }] : [] });
+  return {
+    down: pt => send('touchStart', pt),
+    async move(from, to, steps = 12) { for (let i = 1; i <= steps; i++) { await send('touchMove', { x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps }); await p.waitForTimeout(16); } },
+    up: () => send('touchEnd')
+  };
+}
+/* 把 from 把手所在的項目拖到 to 項目的上緣（收合後才量目標位置） */
+async function dragAbove(p, from, to, touch) {
+  await from.scrollIntoViewIfNeeded();
+  const a = await centre(from), f = touch ? await finger(p) : null;
+  const nudge = { x: a.x, y: a.y - 12 };
+  if (f) { await f.down(a); await f.move(a, nudge, 3); } else { await p.mouse.move(a.x, a.y); await p.mouse.down(); await p.mouse.move(nudge.x, nudge.y, { steps: 3 }); }
+  await p.waitForSelector('.sort-ph');
+  const box = await to.boundingBox(), end = { x: a.x, y: box.y + 8 };
+  if (f) { await f.move(nudge, end); await f.up(); } else { await p.mouse.move(end.x, end.y, { steps: 12 }); await p.mouse.up(); }
+  await p.waitForSelector('.sort-ph', { state: 'detached' });
+}
+async function featureThree() {
+  const lc = club('lc'), pl = await plan('lc', '絕密護航單');
+  const subs = await sql('select id, name from sub_plans where plan_id = $1 order by sort limit 3', [pl.id]);
+  await unfeature();
+  for (const [k, s] of subs.entries()) await sql('insert into featured_items (club_id, plan_id, sub_plan_id, sort) values ($1,$2,$3,$4)', [lc, pl.id, s.id, k + 1]);
+  return { pl, subs, ids: await featIds() };
+}
+const homeNames = async g => { await reload(g); await go(g, 'home'); return (await g.locator('#home-featured .feat-card h3').allTextContents()).join('|'); };
+
+test('V3 推薦拖拉排序：手指與滑鼠拖把手→順序存起來、首頁跟著變；Esc 取消；鍵盤上下鍵；存失敗會還原', async () => {
+  const { subs, ids } = await featureThree();
+  const [A, B, C] = ids, [na, nb, nc] = subs.map(s => s.name);
+  try {
+    const guest = await open({ hash: 'home', view: 'mobile' });
+    for (const view of ['mobile', 'desktop']) {
+      const touch = view === 'mobile';
+      for (const [k, id] of ids.entries()) await sql('update featured_items set sort = $2 where id = $1', [id, k + 1]);
+      const boss = await open({ user: 'owner', admin: true, view });
+      await tab(boss, 'plans');
+      const handle = id => boss.locator(`#featured-admin [data-featured="${id}"] [data-sort-handle]`);
+      const row = id => boss.locator(`#featured-admin [data-featured="${id}"]`);
+      eq(await handle(A).evaluate(e => getComputedStyle(e).touchAction), 'none', '把手不讓頁面跟著捲');
+      eq(await row(A).evaluate(e => getComputedStyle(e).touchAction), 'auto', '其他地方照常捲');
+      await dragAbove(boss, handle(C), row(A), touch);
+      eq((await domIds(boss)).join(), [C, A, B].join(), `${view} 畫面順序`);
+      await savedOk(boss);
+      eq((await featIds()).join(), [C, A, B].join(), `${view} 資料庫順序`);
+      await reload(boss); await tab(boss, 'plans');
+      eq((await domIds(boss)).join(), [C, A, B].join(), `${view} 重新整理後`);
+      eq(await homeNames(guest), [nc, na, nb].join('|'), `${view} 首頁順序`);
+      if (!touch) {
+        const a = await centre(handle(B));
+        await boss.mouse.move(a.x, a.y); await boss.mouse.down(); await boss.mouse.move(a.x, a.y - 300, { steps: 10 });
+        await boss.keyboard.press('Escape');
+        await boss.mouse.up();
+        eq(await boss.locator('.sort-ph, .sort-dragging, .sorting').count(), 0, 'Esc 後收乾淨');
+        eq((await domIds(boss)).join(), [C, A, B].join(), 'Esc 取消不改順序');
+        /* 鍵盤 */
+        await handle(C).focus();
+        await boss.keyboard.press('ArrowDown');
+        await boss.keyboard.press('ArrowDown');
+        eq((await domIds(boss)).join(), [A, B, C].join(), '鍵盤往下兩格');
+        eq(await boss.evaluate(() => document.activeElement.closest('[data-featured]')?.dataset.featured), C, '焦點跟著卡片');
+        await savedOk(boss);
+        await boss.waitForTimeout(400);
+        eq((await featIds()).join(), [A, B, C].join(), '鍵盤排序寫進資料庫');
+        await boss.keyboard.press('ArrowUp');
+        await savedOk(boss);
+        eq((await featIds()).join(), [A, C, B].join(), '鍵盤往上');
+        /* 存失敗：跳提示、回到原本順序 */
+        boss.allow = [/ERR_FAILED/, /Failed to load/];
+        await boss.route('**/rest/v1/rpc/reorder_featured', r => r.abort());
+        await handle(B).focus();
+        await boss.keyboard.press('ArrowUp');
+        await boss.waitForSelector('#toasts .toast.bad');
+        await boss.waitForFunction(() => document.querySelector('#featured-status').textContent.includes('已還原'));
+        eq((await domIds(boss)).join(), [A, C, B].join(), '失敗後畫面還原');
+        await boss.unroute('**/rest/v1/rpc/reorder_featured');
+      }
+      await noOverflow(boss, '拖拉後');
+      await shot(boss, `featured-editor-${view}`, true);
+      await close(boss);
+    }
+    await close(guest);
+  } finally { await unfeature(); }
+  return '390 觸控與 1440 滑鼠都能拖；Esc、鍵盤、失敗還原';
+});
+
+test('V4 推薦卡片就地編輯：＋新增、改備註、複製、移除自動儲存；手指滑卡片本身會捲頁、拖到邊緣會自動捲', async () => {
+  const { pl, subs, ids } = await featureThree();
+  const other = await plan('lc', '賭大紅單');
+  try {
+    const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+    await tab(boss, 'plans');
+    const count = () => boss.locator('#featured-admin [data-card]').count();
+    await boss.click('#ft-new');
+    eq(await count(), 4, '多一張空白卡');
+    eq((await featIds()).length, 3, '還沒選項目不寫入');
+    const draft = boss.locator('#featured-admin .feat-row.draft');
+    eq(await draft.locator(`option[value="${pl.id}|${subs[0].id}"]`).evaluate(o => o.disabled), true, '已在清單的不能再選');
+    await draft.locator('[data-field="note"]').fill('新上架');
+    await draft.locator('[data-field="item"]').selectOption(`${other.id}|`);
+    await boss.waitForFunction(() => !document.querySelector('#featured-admin .draft') && document.querySelectorAll('#featured-admin [data-featured]').length === 4);
+    await savedOk(boss);
+    const added = await one('select * from featured_items where plan_id = $1 and sub_plan_id is null', [other.id]);
+    eq(added.note, '新上架', '草稿的備註一起存');
+    const card = boss.locator(`#featured-admin [data-featured="${added.id}"]`);
+    await card.locator('[data-field="note"]').fill('今晚主打');
+    assert((await card.locator('.feat-preview').textContent()).includes('今晚主打'), '邊打邊預覽');
+    assert((await card.locator('.feat-preview').textContent()).includes('賭大紅單'), '預覽名稱');
+    assert(await card.locator('.feat-preview .price').count(), '預覽價錢');
+    /* 換到下一欄就存，游標不能掉 */
+    await card.locator('[data-field="ends"]').focus();
+    await savedOk(boss);
+    await boss.waitForTimeout(500);
+    eq((await one('select note from featured_items where id = $1', [added.id])).note, '今晚主打', '改備註');
+    eq(await boss.evaluate(() => document.activeElement.dataset.field), 'ends', '存檔後游標還在');
+    await card.locator('[data-field="ends"]').fill('2099-01-02T03:04');
+    await card.locator('[data-field="ends"]').blur();
+    await savedOk(boss);
+    await boss.waitForTimeout(500);
+    eq((await one("select to_char(ends_at at time zone 'Asia/Taipei', 'YYYY-MM-DD HH24:MI') t from featured_items where id = $1", [added.id])).t, '2099-01-02 03:04', '下架時間');
+    /* 複製：帶備註與時間，排在來源下面 */
+    await sql("update featured_items set note = '限今天' where id = $1", [ids[0]]);
+    await reload(boss); await tab(boss, 'plans');
+    await boss.click(`#featured-admin [data-featured="${ids[0]}"] [data-act="ft-copy"]`);
+    eq(await boss.$eval('#featured-admin [data-card]:nth-child(2) [data-field="note"]', e => e.value), '限今天', '複製的備註');
+    const sub4 = await one('select id from sub_plans where plan_id = $1 order by sort offset 3 limit 1', [pl.id]);
+    const pick = sub4 ? `${pl.id}|${sub4.id}` : `${pl.id}|`;
+    await boss.selectOption('#featured-admin .draft [data-field="item"]', pick);
+    await boss.waitForFunction(() => !document.querySelector('#featured-admin .draft'));
+    await savedOk(boss);
+    await boss.waitForTimeout(500);
+    const after = await featIds();
+    eq(after.length, 5, '五項');
+    eq(after[0], ids[0], '來源不動');
+    eq((await one('select note from featured_items where id = $1', [after[1]])).note, '限今天', '複製品排在第二');
+    /* 移除：要確認 */
+    await boss.click(`#featured-admin [data-featured="${after[1]}"] [data-act="ft-del"]`);
+    await boss.click('.modal [data-close]');
+    eq((await featIds()).length, 5, '取消就不刪');
+    await boss.click(`#featured-admin [data-featured="${after[1]}"] [data-act="ft-del"]`);
+    await boss.click('.modal [data-ok]');
+    await savedOk(boss);
+    await boss.waitForTimeout(300);
+    eq((await featIds()).length, 4, '移除');
+    eq(await count(), 4, '畫面也是四張');
+    /* 手指滑卡片本身：頁面要能捲 */
+    await boss.evaluate(() => window.scrollTo(0, 0));
+    const f = await finger(boss);
+    const from = { x: 200, y: 600 };
+    await f.down(from); await f.move(from, { x: 200, y: 200 }); await f.up();
+    await boss.waitForFunction(() => window.scrollY > 100);
+    eq((await featIds()).join(), (await domIds(boss)).join(), '滑動不會改順序');
+    /* 把最後一張拖到畫面上緣停住：自動往上捲到第一張 */
+    const now = await domIds(boss);
+    const last = boss.locator(`#featured-admin [data-featured="${now[3]}"] [data-sort-handle]`);
+    await last.scrollIntoViewIfNeeded();
+    await boss.evaluate(() => window.scrollBy(0, 300));
+    const a = await centre(last), start = await boss.evaluate(() => window.scrollY);
+    await f.down(a); await f.move(a, { x: a.x, y: 80 });
+    await boss.waitForFunction(id => document.querySelector('#feat-list > .sort-ph')?.nextElementSibling?.nextElementSibling?.dataset.featured === id || document.querySelector('#feat-list > :not(.sort-dragging)')?.classList.contains('sort-ph'), now[0], { timeout: 8000 });
+    assert(await boss.evaluate(s => window.scrollY < s, start), '沒有自動捲動');
+    await f.up();
+    await savedOk(boss);
+    await boss.waitForTimeout(300);
+    eq((await featIds())[0], now[3], '最後一張拖到最前面');
+    await close(boss);
+  } finally { await unfeature(); }
+  return '新增、就地編輯、複製、移除、捲動';
+});
+
+test('V5 其他拖拉排序：方案順序（自動儲存）、子方案、打手分類、付款方式（按原本的儲存鈕）', async () => {
+  const lc = club('lc');
+  const planOrder = async () => (await sql('select id from plans where club_id = $1 order by sort, id', [lc])).map(x => x.id);
+  const sorts = await sql('select id, sort from plans where club_id = $1', [lc]);
+  const cats = (await one('select player_categories c from club_settings where club_id = $1', [lc])).c;
+  const pl = await plan('lc', '絕密護航單');
+  const subSorts = await sql('select id, sort from sub_plans where plan_id = $1', [pl.id]);
+  await unfeature();
+  await sql("insert into payment_methods (club_id, name, sort) values ($1, '排序測試', 99)", [lc]);
+  const paySorts = await sql('select id, sort from payment_methods where club_id = $1', [lc]);
+  try {
+    const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+    const names = sel => boss.$$eval(sel, x => x.map(e => e.value));
+    await tab(boss, 'plans');
+    const p0 = await planOrder();
+    const planCardOf = id => boss.locator(`#plan-list [data-plan="${id}"]`);
+    await dragAbove(boss, planCardOf(p0[2]).locator('[data-sort-handle]'), planCardOf(p0[0]), true);
+    await boss.waitForSelector('#toasts .toast:has-text("順序已儲存")');
+    eq((await planOrder()).join(), [p0[2], p0[0], p0[1], ...p0.slice(3)].join(), '方案順序');
+    /* 子方案 */
+    await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
+    const subs = () => names('#ep-subs [data-f="name"]');
+    const s0 = await subs();
+    const subRows = boss.locator('#ep-subs > [data-sort-item]');
+    await dragAbove(boss, subRows.nth(2).locator('[data-sort-handle]'), subRows.nth(0), true);
+    eq((await subs()).join(), [s0[2], s0[0], s0[1], ...s0.slice(3)].join(), '子方案畫面順序');
+    await noOverflow(boss, '子方案編輯');
+    await boss.click('#ep-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    eq((await sql('select name from sub_plans where plan_id = $1 order by sort', [pl.id])).map(x => x.name).join(), [s0[2], s0[0], s0[1], ...s0.slice(3)].join(), '子方案存檔');
+    /* 打手分類 */
+    await tab(boss, 'players');
+    await boss.click('[data-act="edit-cats"]');
+    const catRows = boss.locator('.cat-row');
+    const c0 = await names('.cat-name');
+    await dragAbove(boss, catRows.nth(2).locator('[data-sort-handle]'), catRows.nth(0), true);
+    eq((await names('.cat-name')).join(), [c0[2], c0[0], c0[1]].join(), '分類畫面順序');
+    await boss.click('#cat-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    eq((await one('select player_categories c from club_settings where club_id = $1', [lc])).c.join(), [c0[2], c0[0], c0[1]].join(), '分類存檔');
+    /* 付款方式 */
+    await tab(boss, 'settings');
+    const pays = () => names('#st-pays [data-f="name"]');
+    const m0 = await pays();
+    const payRows = boss.locator('#st-pays > [data-sort-item]');
+    await dragAbove(boss, payRows.nth(m0.length - 1).locator('[data-sort-handle]'), payRows.nth(0), true);
+    eq((await pays())[0], '排序測試', '付款方式畫面順序');
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+    eq((await sql('select name from payment_methods where club_id = $1 order by sort, id', [lc]))[0].name, '排序測試', '付款方式存檔');
+    await close(boss);
+  } finally {
+    for (const x of sorts) await sql('update plans set sort = $2 where id = $1', [x.id, x.sort]);
+    for (const x of subSorts) await sql('update sub_plans set sort = $2 where id = $1', [x.id, x.sort]);
+    await sql('update club_settings set player_categories = $2 where club_id = $1', [lc, cats]);
+    await sql("delete from payment_methods where club_id = $1 and name = '排序測試'", [lc]);
+    for (const x of paySorts) await sql('update payment_methods set sort = $2 where id = $1', [x.id, x.sort]);
+  }
+});
+
+const fontSizes = p => p.evaluate(() => {
+  const px = sel => { const e = document.querySelector(sel); return e ? parseFloat(getComputedStyle(e).fontSize) : 0; };
+  return { h1: px('#app .hero h1'), h2: px('#app .section-head h2'), h3: px('#app .plan-card h3'), p: px('#app .plan-card p'), body: px('body'), btn: px('#app .hero-cta .btn'), tab: px('#tabbar a') };
+});
+const setLook = (slug, patch) => sql('update club_settings set look = look || $2::jsonb where club_id = $1', [club(slug), JSON.stringify(patch)]);
+
+test('V6 字體大小：老闆設標題特小＋內文大→前台跟著變、重新整理還在、另一家不變；不認得的值當標準；恢復標準', async () => {
+  const before = (await one('select look from club_settings where club_id = $1', [club('lc')])).look;
+  try {
+    const guest = await open({ hash: 'home', view: 'mobile' });
+    const other = await open({ hash: 'home', view: 'mobile', slug: 'mami' });
+    const std = await fontSizes(guest), stdOther = await fontSizes(other);
+    eq(std.body, 16, '標準內文');
+    const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+    await tab(boss, 'look');
+    const previewSizes = () => boss.evaluate(() => ['.fs-h', '.fs-p'].map(s => parseFloat(getComputedStyle(document.querySelector('#fs-preview ' + s)).fontSize)));
+    const [ph, pp] = await previewSizes();
+    await boss.click('[data-act="lk-size"][data-k="head_size"][data-v="xs"]'); await idle(boss);
+    await boss.click('[data-act="lk-size"][data-k="body_size"][data-v="l"]'); await idle(boss);
+    const [ph2, pp2] = await previewSizes();
+    assert(ph2 < ph && pp2 > pp, `預覽沒變：${ph}→${ph2} ${pp}→${pp2}`);
+    await shot(boss, 'font-size-panel', true);
+    /* 存其他外觀不能把字體大小弄丟 */
+    await boss.click('[data-act="lk-color"][data-k="accent"][data-v="#ffd0da"]'); await idle(boss);
+    const saved = (await one('select look from club_settings where club_id = $1', [club('lc')])).look;
+    eq(`${saved.head_size}|${saved.body_size}`, 'xs|l', '資料庫');
+    for (const round of ['第一次', '重新整理']) {
+      await reload(guest);
+      const now = await fontSizes(guest);
+      assert(now.h1 < std.h1 && now.h2 < std.h2 && now.h3 < std.h3, `${round} 標題沒變小 ${JSON.stringify(now)}`);
+      assert(now.p > std.p && now.body > std.body && now.btn > std.btn, `${round} 內文沒變大 ${JSON.stringify(now)}`);
+    }
+    await reload(other);
+    eq(JSON.stringify(await fontSizes(other)), JSON.stringify(stdOther), '另一家不變');
+    await guest.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    assert((await fontSizes(guest)).h1 < std.h1, '深色模式一樣');
+    await setLook('lc', { head_size: '99', body_size: '__proto__' });
+    await reload(guest);
+    eq(JSON.stringify(await fontSizes(guest)), JSON.stringify(std), '不認得的值當標準');
+    await setLook('lc', { head_size: 'xl', body_size: 'xs' });
+    await reload(boss); await tab(boss, 'look');
+    await boss.click('[data-act="lk-size-reset"]'); await idle(boss);
+    await reload(guest);
+    eq(JSON.stringify(await fontSizes(guest)), JSON.stringify(std), '恢復標準');
+    assert(!(await guest.evaluate(() => document.querySelector('#look-css').textContent.includes('--fs-'))), '標準不寫任何字級 CSS');
+    assert(await guest.evaluate(() => [...document.styleSheets].some(s => [...s.cssRules].some(r => r.cssText.includes('max(16px')))) || (await guest.content()).includes('max(16px,1em)'), 'iOS 輸入框 16px 規則');
+    for (const p of [guest, other, boss]) await close(p);
+  } finally { await sql('update club_settings set look = $2 where club_id = $1', [club('lc'), before]); }
+});
+
+test('V7 字體最大／最小：320～1440 各主要畫面（含後台）沒有橫向溢出、標籤按鈕不重疊', async () => {
+  const slugLooks = await sql('select look from club_settings where club_id = $1', [club('lc')]);
+  const texts = (await one('select name from clubs where id = $1', [club('lc')])).name;
+  await featureLong();
+  let n = 0;
+  /* 看得到的按鈕、標籤、選單字兩兩不可相交；單行字不可超出自己的框 */
+  const problemsOn = p => p.evaluate(() => {
+    const root = [...document.querySelectorAll('.modal')].pop() || document.body;
+    const seen = e => { const r = e.getBoundingClientRect(); return r.width && r.height && getComputedStyle(e).visibility !== 'hidden'; };
+    const els = [...root.querySelectorAll('.sort-handle,.pill,.tag,.badge,.chip,.btn,.iconbtn,.tabbar a,.side button,.topnav a,.slot,.day,.fs-step,.brand')].filter(seen).filter(e => !e.closest('.thumb,.table-wrap,.sheet-wrap,.days,.side'));
+    const bad = [];
+    const doc = document.documentElement.scrollWidth;
+    if (doc > innerWidth + 1) bad.push(`橫向溢出 ${doc}>${innerWidth}`);
+    const body = root.querySelector('.modal-body');
+    if (body && body.scrollWidth > body.clientWidth + 1) bad.push(`彈窗溢出 ${body.scrollWidth}>${body.clientWidth}`);
+    els.forEach((a, i) => els.slice(i + 1).forEach(b => {
+      /* 固定的頁首／底部選單、可捲動的彈窗內容會蓋住別的東西，只比同一層的 */
+      if (a.contains(b) || b.contains(a) || ['.tabbar', 'header.top', '.modal-body'].some(s => !!a.closest(s) !== !!b.closest(s))) return;
+      const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+      if (Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1) bad.push(`重疊 ${a.textContent.trim().slice(0, 12)}｜${b.textContent.trim().slice(0, 12)}`);
+    }));
+    /* 不會換行的字不能比框寬（按鈕、標籤、選單） */
+    [...root.querySelectorAll('.btn,.tabbar a span,.chip,.slot,.day,.fs-step,.tag,.pill')].filter(seen).forEach(e => { const box = e.closest('.tabbar a') || e; if (e.scrollWidth > box.clientWidth + 1 && e.clientWidth) bad.push(`字超出框 ${e.textContent.trim().slice(0, 12)} ${e.scrollWidth}>${box.clientWidth}`); });
+    return bad.slice(0, 6);
+  });
+  const found = [];
+  const check = async (p, where) => { await p.waitForTimeout(60); const bad = await problemsOn(p); n++; if (bad.length) { found.push(`${where}：${bad.join('；')}`); await shot(p, `fs-bad-${found.length}`, true); } };
+  try {
+    for (const [tag, size] of [['最大', 'xl'], ['最小', 'xs']]) {
+      await setLook('lc', { head_size: size, body_size: size });
+      const g = await open({ view: 'mobile' }), c = await open({ user: 'c1', view: 'mobile' });
+      const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+      for (const [width, height] of [[320, 700], [360, 800], [390, 844], [412, 915], [1440, 900]]) {
+        const at = `${tag} ${width}`;
+        for (const p of [g, c, boss]) { await p.setViewportSize({ width, height }); await closeModals(p); }
+        for (const r of ['home', 'plans', 'players', 'booking', 'pay', 'reviews', 'me']) { await go(g, r); await g.waitForTimeout(500); await check(g, `${at} 訪客 #${r}`); }
+        await go(g, 'home'); await g.waitForTimeout(700); await shot(g, `fs-${size}-home-${width}`, true);
+        await go(g, 'plans'); await g.locator('[data-act="plan"]').first().click(); await check(g, `${at} 方案詳情`); await closeModals(g);
+        await g.click('#userbtn'); await check(g, `${at} 登入`); await closeModals(g);
+        for (const r of ['home', 'me', 'pay']) { await go(c, r); await c.waitForTimeout(500); await check(c, `${at} 顧客 #${r}`); }
+        await go(c, 'me');
+        if (await c.locator('[data-act="detail"]').count()) { await c.locator('[data-act="detail"]').first().click(); await check(c, `${at} 訂單詳情`); await closeModals(c); }
+        const pl = await plan('lc', '絕密護航單');
+        await go(c, 'plans'); await c.click(`[data-act="plan"][data-id="${pl.id}"]`); await c.click('.modal [data-book]');
+        await check(c, `${at} 預約2`);
+        await c.click('#bnext'); await c.locator('[data-act="bdate"]').nth(1).click(); await settle(c); await check(c, `${at} 預約3`);
+        await c.locator('.slot.ok').first().click(); await c.click('#bnext'); await check(c, `${at} 預約4`);
+        const tabs = await boss.$$eval('[data-act="tab"]', b => b.map(x => x.dataset.tab));
+        for (const t of ['dispatch', 'orders', 'settings', 'plans', 'look']) assert(tabs.includes(t), '後台少了分頁 ' + t);
+        for (const t of tabs) {
+          await tab(boss, t); await check(boss, `${at} 後台 ${t}`);
+          if (t === 'plans') { await boss.locator('[data-act="edit-plan"]').nth(1).click(); await check(boss, `${at} 編輯方案`); await closeModals(boss); }
+          if (width === 320) await shot(boss, `fs-${size}-admin-${t}`, true);
+        }
+      }
+      for (const p of [g, c, boss]) await close(p);
+    }
+    assert(!found.length, `${found.length} 個畫面有問題（共 ${texts}）\n    ` + found.slice(0, 25).join('\n    '));
+  } finally {
+    await unfeature();
+    await sql('update club_settings set look = $2 where club_id = $1', [club('lc'), slugLooks[0].look]);
+  }
+  return `${n} 個畫面`;
 });
 
 module.exports = tests;

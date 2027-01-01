@@ -220,6 +220,7 @@ const UI = {
     UI.forgetForm();
     await Auth.signOut();
     Store.reset();
+    Featured.reset();
     await Store.reload();
     UI.toast('已登出');
     if (APP === 'site') UI.go('home'); else UI.render();
@@ -299,6 +300,7 @@ const UI = {
     Store.poll();
   },
   render() {
+    Sortable.cancel();
     if (UI.route === 'reviews' && !feat('ratings')) UI.route = 'home';
     UI.renderChrome();
     const main = $('#app');
@@ -325,7 +327,7 @@ const UI = {
   softRender() {
     const f = document.activeElement;
     const typing = f && $('#app').contains(f) && f.matches('select,textarea,input:not([type=checkbox]):not([type=radio])') && !f.closest('[data-nodirty]');
-    if (typing || UI.dirty) UI.renderChrome(); else UI.refresh();
+    if (typing || UI.dirty || Sortable.active || Featured.busy) UI.renderChrome(); else UI.refresh();
   },
   renderChrome() {
     Names.sync();

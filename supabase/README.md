@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～34`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～35`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -27,6 +27,7 @@
 - `32_profile_phone.sql`：顧客改自己的資料（`update_my_customer`）、老闆更換顧客手機號碼（`change_account_phone`），見「帳號與登入」。要在換上新版前端之前跑
 - `33_purchase_limits_music.sql`：每個帳號限購（`sub_plans.limit_count`／`limit_period`／`new_only`）、限時特價每帳號次數、背景音樂的 `public-media` 空間，見「限購」「限時特價」「背景音樂」。要在換上新版前端之前跑
 - `34_age_featured.sql`：打手年齡下限改成可調規則（拿掉固定 18）、年齡可不公開（`player_ages`）、首頁「現在推薦」（`featured_items`、`feat_featured`），見「打手年齡」「現在推薦」。要在換上新版前端之前跑
+- `35_featured_reorder.sql`：「現在推薦」拖拉排序用的 `reorder_featured(p_club, p_ids)`（老闆限定，一次寫好全部順序）。**要在換上新版前端之前跑**，沒跑的話推薦排序會存不進去（畫面跳錯誤並還原）
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -82,6 +83,7 @@
 
 ## 現在推薦（`featured_items`）
 - 寫入方式和方案相同：直接寫表，policy 限該店老闆。`sub_plan_id` 空＝整個方案。每店最多 12 項（含已到期），備註最多 30 字。
+- 排序：`reorder_featured(p_club, p_ids)`（`35`）只有該店老闆能呼叫；`p_ids` 要剛好是本店全部項目（含已到期），缺、多、重複或混到別家就整批不動。
 - 刪掉方案或子方案會一起刪（外鍵 cascade）；下架方案、超過 `ends_at`、`feat_featured` 關閉時，顧客讀不到。關閉時不能新增。
 
 ## 雙人平分與時數
@@ -288,7 +290,7 @@
 
 ## 之後套到真的 Supabase
 1. Authentication：開啟 Email 登入、**關閉 Confirm email**，最短密碼設 8。使用者自己「修改密碼」走 Supabase Auth 的 `updateUser`，若開了 Secure password change，登入超過一段時間會要求重新登入。
-2. SQL Editor 依序執行 `migrations/*.sql`（01～32；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
+2. SQL Editor 依序執行 `migrations/*.sql`（01～35；`33`～`35` 依序在換上新版前端之前跑；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
 3. 執行 `seeds/clubs.sql`（抽成預設 18%）。收款方式要老闆在後台新增，否則顧客無法下單。
 4. 老闆先在網站註冊，再手動設定：
    ```sql

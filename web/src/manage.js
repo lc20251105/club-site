@@ -3,75 +3,18 @@
 PANELS.plans = el => {
   const ps = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">方案管理</h2><button class="btn" data-act="edit-plan" data-id="">＋ 新增方案</button></div>
-  ${featuredAdminCard()}<div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div>
-  <div class="row"><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="1" aria-label="下移"${i < ps.length - 1 ? '' : ' disabled'}>↓</button>
+  ${Featured.html()}<p class="small muted" style="margin:0 0 8px">按住 ⠿ 拖拉可以調整方案順序，放開就儲存。</p><div class="stack" id="plan-list">${ps.map(p => `<div class="card stripe row between" data-plan="${esc(p.id)}" data-sort-item style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div class="sort-head" style="flex:1 1 220px">${sortHandle(p.name)}<div class="grow"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div></div>
+  <div class="row"><button class="iconbtn" data-sort-move="-1" aria-label="上移">↑</button><button class="iconbtn" data-sort-move="1" aria-label="下移">↓</button>
   <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button>${featuredButton(p.id)}</div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
+  Featured.bind();
+  Sortable.bind($('#plan-list'), items => savePlanOrder(items.map(i => i.dataset.plan)), { collapse: true });
 };
-/* ---------- 現在推薦（首頁推哪些單） ---------- */
-const FEATURED_MAX = 12;
-const featuredButton = (planId, subId = '') => {
-  if (!feat('featured')) return '';
-  const on = Store.list('featured').some(x => x.planId === planId && x.subId === subId);
-  return `<button class="btn sm soft" data-act="featured-add" data-plan-id="${esc(planId)}" data-sub-id="${esc(subId)}"${on ? ' disabled' : ''}>${on ? '已推薦' : '加入推薦'}</button>`;
-};
-const featuredAdminCard = () => {
-  const list = Store.list('featured').map(x => ({ x, t: featuredTarget(x) })).filter(y => y.t);
-  return `<div class="card" id="featured-admin" style="margin-bottom:14px"><h3 style="margin:0">現在推薦</h3>
-  <p class="small muted" style="margin:6px 0">首頁最上面推的單，照這裡的順序顯示，最多 ${FEATURED_MAX} 項。按方案或子方案旁的「加入推薦」。</p>
-  ${feat('featured') ? '' : '<p class="small" id="featured-paused"><span class="badge warn">暫停中</span> 「現在推薦」功能已關閉：首頁不顯示。到「設定」打開就恢復。</p>'}
-  <div class="stack">${list.map(({ x, t }, i) => {
-    const name = t.sub ? `${t.plan.name}・${t.sub.name}` : `${t.plan.name}（整個方案）`;
-    const state = featuredExpired(x) ? '<span class="badge dim">已到期</span>' : t.plan.on ? '' : '<span class="badge dim">方案已下架，顧客看不到</span>';
-    return `<div class="feat-row" data-featured="${esc(x.id)}"><div class="feat-main"><b class="feat-name">${i + 1}. ${esc(name)}</b> ${state}<div class="small muted">${x.note ? `備註：<span class="feat-note">${esc(x.note)}</span>・` : ''}${x.endsAt ? `到 ${esc(flashTime(x.endsAt))} 下架` : '不自動下架'}</div></div>
-    <div class="row"><button class="iconbtn" data-act="featured-move" data-id="${esc(x.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="featured-move" data-id="${esc(x.id)}" data-d="1" aria-label="下移"${i < list.length - 1 ? '' : ' disabled'}>↓</button>
-    <button class="btn sm soft" data-act="featured-edit" data-id="${esc(x.id)}">備註／時間</button><button class="btn sm danger" data-act="featured-del" data-id="${esc(x.id)}">移除</button></div></div>`;
-  }).join('') || '<p class="muted small" style="margin:0">還沒有推薦項目，首頁不會出現這一區。</p>'}</div></div>`;
-};
-UI.actions['featured-add'] = b => {
-  if (!can('plans')) return;
-  const sort = Math.max(0, ...Store.list('featured').map(x => x.sort)) + 1;
-  act(() => q(sb.from('featured_items').insert({ club_id: clubId(), plan_id: b.dataset.planId, sub_plan_id: b.dataset.subId || null, sort })), '已加入「現在推薦」');
-};
-UI.actions['featured-del'] = b => {
-  if (!can('plans')) return;
-  act(() => mustChange(sb.from('featured_items').delete().eq('id', b.dataset.id)), '已移除');
-};
-UI.actions['featured-move'] = b => {
-  if (!can('plans')) return;
-  const list = [...Store.list('featured')];
-  const i = list.findIndex(x => x.id === b.dataset.id), j = i + +b.dataset.d;
-  if (i < 0 || j < 0 || j >= list.length) return;
-  [list[i], list[j]] = [list[j], list[i]];
-  act(async () => { for (const [k, x] of list.entries()) if (x.sort !== k + 1) await mustChange(sb.from('featured_items').update({ sort: k + 1 }).eq('id', x.id)); });
-};
-UI.actions['featured-edit'] = b => {
-  if (!can('plans')) return;
-  const x = Store.get('featured', b.dataset.id);
-  if (!x) return;
-  const old = x.endsAt ? tpeStamp(x.endsAt) : '';
-  UI.modal({
-    title: '推薦備註與下架時間',
-    body: `<div class="form-grid"><label class="f full">備註（選填，最多 30 字）<input id="ft-note" maxlength="30" value="${esc(x.note)}" placeholder="例如：今晚主打"></label>
-      <label class="f full">自動下架時間（選填，台灣時間）<input id="ft-ends" type="datetime-local" value="${esc(old)}"><span class="small muted">留空＝一直顯示到你移除。</span></label></div><p class="err" id="ft-err" role="alert"></p>`,
-    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ft-save">儲存</button>',
-    onMount: (m, close) => $('#ft-save', m).addEventListener('click', async () => {
-      const v = $('#ft-ends', m).value, ends = !v ? null : v === old ? x.endsAt : tpeIso(v);
-      if (v && v !== old && Date.parse(ends) <= Date.now()) { $('#ft-err', m).textContent = '下架時間已經過了'; return; }
-      if (await act(() => mustChange(sb.from('featured_items').update({ note: $('#ft-note', m).value.trim(), ends_at: ends }).eq('id', x.id)), '已儲存', $('#ft-err', m))) close();
-    })
-  });
-};
-
 /* RLS 擋掉的更新不會報錯，只是 0 列：要當成失敗 */
 const mustChange = async query => { const rows = await q(query.select('id')); if (!rows.length) throw new Error('沒有權限'); return rows; };
-UI.actions['move-plan'] = b => {
+function savePlanOrder(ids) {
   if (!can('plans')) return;
-  const ps = [...Store.list('plans')].sort((a, c) => a.sort - c.sort);
-  const i = ps.findIndex(p => p.id === b.dataset.id), j = i + +b.dataset.d;
-  if (j < 0 || j >= ps.length) return;
-  [ps[i], ps[j]] = [ps[j], ps[i]];
-  act(async () => { for (const [k, p] of ps.entries()) if (p.sort !== k + 1) await mustChange(sb.from('plans').update({ sort: k + 1 }).eq('id', p.id)); });
-};
+  act(async () => { for (const [k, id] of ids.entries()) if ((Store.get('plans', id) || {}).sort !== k + 1) await mustChange(sb.from('plans').update({ sort: k + 1 }).eq('id', id)); }, '順序已儲存');
+}
 UI.actions['toggle-plan'] = b => {
   if (!can('plans')) return;
   const p = Store.get('plans', b.dataset.id);
@@ -83,9 +26,12 @@ const limitFields = s => `<div class="full row limit-box"><label class="check"><
 const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
-const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
+const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
   ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+/* 可拖拉的表單列：拖的時候只剩這一行 */
+const rowHead = name => `<div class="sort-head full">${sortHandle(name)}<b class="sort-title"></b><span class="grow"></span><button type="button" class="btn sm soft" data-sort-move="-1" aria-label="上移">↑</button><button type="button" class="btn sm soft" data-sort-move="1" aria-label="下移">↓</button></div>`;
+const rowTitle = row => ($('[data-f="name"]', row).value.trim() || '（未命名）');
 const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
 const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
 UI.actions['edit-plan'] = b => {
@@ -110,6 +56,7 @@ UI.actions['edit-plan'] = b => {
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
     onMount: (m, close) => {
       m.addEventListener('click', e => { if (e.target.closest('[data-del]')) e.target.closest('.rowbox').remove(); });
+      Sortable.bind($('#ep-subs', m), () => {}, { collapse: true, title: rowTitle });   // 順序在按「儲存方案」時照畫面寫入
       let image = p.image || '', picked = '';
       const showImage = () => { $('#ep-imgprev', m).innerHTML = safeImage(image) ? `<img src="${image}" alt="">` : icon($('#ep-icon', m).value); };
       showImage();
@@ -173,7 +120,7 @@ UI.actions['edit-plan'] = b => {
 
 /* ---------- 打手管理與個人資料 ---------- */
 const playerCats = () => Store.settings().playerCats || [];
-const catRow = (name, orig) => `<div class="row cat-row" data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px"><input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
+const catRow = (name, orig) => `<div class="row cat-row" data-sort-item data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px">${sortHandle(name)}<input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1;min-width:0"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
 UI.actions['edit-cats'] = () => {
   if (!can('players')) return;
   UI.modal({
@@ -182,6 +129,7 @@ UI.actions['edit-cats'] = () => {
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="cat-save">儲存分類</button>',
     onMount: m => {
       const list = $('#cat-list', m);
+      Sortable.bind(list, () => {});
       $('#cat-add', m).addEventListener('click', () => { list.insertAdjacentHTML('beforeend', catRow('', '')); const all = $$('.cat-name', list); all[all.length - 1].focus(); });
       list.addEventListener('click', e => {
         const b = e.target.closest('[data-cat]'); if (!b) return;
@@ -349,7 +297,7 @@ const FEATURES = [
   ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。'],
   ['featured', '現在推薦', '關閉：首頁不顯示推薦區，方案管理不能加入推薦；清單保留，重新打開就恢復。']
 ];
-const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
+const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}" data-sort-item>${rowHead(m.name)}${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 /* ---------- 可調規則（club_settings.rules）：範圍由資料庫再檢查一次 ---------- */
 const NOTIFY_ROLES = [['cs', '客服'], ['accountant', '會計'], ['owner', '老闆']];
 /* [鍵, 標題, 型別, 說明, 最小, 最大] */
@@ -445,6 +393,7 @@ PANELS.settings = el => {
     $('#st-auto', el).disabled = off;
     $('#st-auto-off', el).hidden = !off;
   };
+  Sortable.bind($('#st-pays', el), () => { UI.dirty = true; }, { collapse: true, title: rowTitle });   // 順序在按「儲存設定」時寫入
   $('#st-confirm', el).addEventListener('change', autoState);
   autoState();
   const duoState = () => {

@@ -3809,6 +3809,26 @@ test('34d 現在推薦：最多 12 項（併發也一樣）、到期與下架方
   assert.equal((await featuredOf(C, C.owner)).length, 11, '刪方案跟著消失');
 });
 
+test('35 現在推薦排序：一次寫好全部順序；只有該店老闆；清單不完整、重複、混到別家整批不動', async () => {
+  const [C, D] = await rulesPair('r35');
+  const a = (await feature(C, C.subB, { sort: 1 }))[0].id;
+  const b = (await feature(C, null, { sort: 2 }))[0].id;
+  const c = (await feature(C, await newSub(C, '排序'), { sort: 3 }))[0].id;
+  const other = (await feature(D, D.subB, { sort: 5 }))[0].id;
+  const order = async () => (await featuredOf(C, null)).map(x => x.id);
+  const ver = async () => Number(await rpc(C.c1, 'club_version', C.id));
+  const v0 = await ver();
+  await rpc(C.owner, 'reorder_featured', C.id, [c, a, b]);
+  assert.deepEqual(await order(), [c, a, b]);
+  assert.ok(await ver() > v0, '其他裝置要重新載入');
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner]) await rejects(rpc(uid, 'reorder_featured', C.id, [a, b, c]), DENIED);
+  await rejects(rpc(null, 'reorder_featured', C.id, [a, b, c]), DENIED, 'anon');
+  for (const bad of [[a, b], [a, a, b], [a, b, other], [a, b, c, other], [], null]) await rejects(rpc(C.owner, 'reorder_featured', C.id, bad), /剛剛有變動/, JSON.stringify(bad));
+  await rejects(rpc(C.owner, 'reorder_featured', D.id, [other]), DENIED, '別家');
+  assert.deepEqual(await order(), [c, a, b], '失敗時順序不動');
+  assert.equal((await one('select sort from featured_items where id = $1', [other])).sort, 5);
+});
+
 (async () => {
   db = await conn();
   let pass = 0, fail = 0, skip = 0;

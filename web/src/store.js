@@ -157,7 +157,8 @@ const Store = (() => {
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '',
         musicMode: ['upload', 'off'].includes(look.music_mode) ? look.music_mode : 'builtin', musicPath: look.music_path || '', musicUrl: Files.mediaUrl(look.music_path),
-        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50 } });
+        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50,
+        headSize: Look.sizeKey(look.head_size), bodySize: Look.sizeKey(look.body_size) } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
     next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active, perCount: f.per_account_count, perPeriod: f.per_account_period }));
