@@ -432,8 +432,9 @@ s.was{color:var(--muted);font-weight:500;font-size:.85em}
 .kv.flash-sum{align-items:center}
 .kv.flash-sum b{color:var(--danger)}
 .fs-subs{flex:1 0 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
-.fs-sub{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
-.fs-sub>span{min-width:0;overflow-wrap:anywhere}
+.fs-sub{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
+.fs-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.fs-sub>span{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
 .fs-sub .btn{flex:none}
 .relay-row{border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}
 .relay-log{margin-top:8px}
@@ -446,3 +447,10 @@ s.was{color:var(--muted);font-weight:500;font-size:.85em}
 .tabbar .count{position:absolute;top:2px;left:calc(50% + 6px)}
 .me-sec{margin:18px 0;scroll-margin-top:calc(var(--head) + 8px)}
 #my-wallet{scroll-margin-top:calc(var(--head) + 8px)}
+/* 現在推薦 */
+.feat-card h3,.feat-card .feat-plan,.feat-card .feat-note,.feat-row .feat-name,.feat-row .feat-note,.feat-sub{overflow-wrap:anywhere}
+.feat-card .feat-note{white-space:normal}
+.feat-card .feat-info:empty{display:none}
+.feat-card .feat-info>br:first-child{display:none}
+.feat-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+.feat-row .feat-main{flex:1 1 200px;min-width:0}

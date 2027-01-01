@@ -40,7 +40,7 @@ const findSub = subId => { for (const p of Store.list('plans')) { const s = p.su
 /* 方案管理卡片裡的子方案清單 */
 const flashSubRows = p => `<div class="fs-subs">${p.subs.map(s => {
   const f = Store.list('flashSales').find(x => x.subId === s.id && flashOpen(x));
-  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
+  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span><div class="fs-acts">${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}${featuredButton(p.id, s.id)}</div></div>`;
 }).join('')}${p.billing === 'hourly' ? '<p class="small muted" style="margin:4px 0 0">計時單的價錢依打手時薪計算，不支援限時特價。</p>' : ''}</div>`;
 const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `／${f.quota} 單，剩 ${f.remaining}`}`;
 function flashList() {

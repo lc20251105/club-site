@@ -10,12 +10,13 @@ const nowTpe = () => toTpe();
 const one = x => (Array.isArray(x) ? x[0] : x) || null;
 
 /* 功能開關：資料庫欄位是 club_settings.feat_<名稱>；沒讀到一律當開啟 */
-const FEATURE_KEYS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+const FEATURE_KEYS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo', 'featured'];
 const RULE_DEFAULTS = {
   qty_max_customer: 8, qty_max_staff: 12, unpaid_max: 3, booking_days: 0, min_lead_minutes: 0, order_prefix: 'A',
   notify_new_order: ['cs', 'owner'], notify_payment: ['accountant', 'owner'], issue_hours: 72, issue_max: 3,
   self_cancel_hours: 0, cs_cancel_closed: false, cs_refund: false,
   relay_max: 4, extend_choices: [30, 60, 120], locked_pickable: false, player_can_quit: true, player_sees_contact: true, report_shot_required: true,
+  player_min_age: 0, show_player_age: true,
   tip_min: 1, tip_max: 0, tip_choices: [50, 100, 200]
 };
 const rule = k => Store.settings().rules[k];
@@ -30,7 +31,7 @@ const Store = (() => {
   const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
-    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
+    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [], featured: [] });
   let data = empty();
   let me = null;             // { userId, roles, active, customer, playerId, application }
   let notice = '';           // 要顯示給使用者的狀態（例如帳號已停用）
@@ -139,7 +140,7 @@ const Store = (() => {
     const backoffice = APP === 'admin' && (staff || playerView);
     const mine = t => sb.from(t).select('*').eq('club_id', cid);
 
-    const [cs, clubRow, plans, players, pays, summary, walletPlans, flashSales] = await Promise.all([
+    const [cs, clubRow, plans, players, pays, summary, walletPlans, flashSales, featured] = await Promise.all([
       q(sb.from('club_settings').select('*').eq('club_id', cid).single()),
       q(sb.from('clubs').select('name').eq('id', cid).single()),
       q(sb.from('plans').select('*,sub_plans(*),addons(*)').eq('club_id', cid).order('sort').order('id')),
@@ -147,7 +148,8 @@ const Store = (() => {
       q(sb.from('payment_methods').select('*').eq('club_id', cid).order('sort').order('id')),
       rpc('rating_summary', { p_club: cid }),
       q(mine('wallet_plans').order('sort').order('pay_amount').order('id')),
-      rpc('flash_sale_list', { p_club: cid })
+      rpc('flash_sale_list', { p_club: cid }),
+      q(mine('featured_items').order('sort').order('created_at').order('id'))
     ]);
     const look = cs.look || {};
     Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
@@ -160,6 +162,7 @@ const Store = (() => {
     next.plans = plans.map(mapPlan);
     next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active, perCount: f.per_account_count, perPeriod: f.per_account_period }));
     next.players = players.map(mapPlayer);
+    next.featured = featured.map(x => ({ id: x.id, planId: x.plan_id, subId: x.sub_plan_id || '', note: x.note, endsAt: x.ends_at || '', sort: x.sort }));
     /* 公開的只有每位打手的平均；逐筆評分另外依身分讀 */
     summary.forEach(x => {
       const p = next.players.find(y => y.id === x.player_id);
@@ -216,6 +219,8 @@ const Store = (() => {
         }
         const [pay, units] = await Promise.all([fetchAll(() => mine('member_pay').order('user_id')), fetchAll(() => mine('pay_entries').order('user_id').order('month'))]);
         next.memberPay = pay; next.payEntries = units;
+        /* 不公開年齡時 players.age 是空的；員工和打手本人另外讀得到實際年齡（打手只讀得到自己的） */
+        (await fetchAll(() => mine('player_ages').order('player_id'))).forEach(a => { const p = next.players.find(x => x.id === a.player_id); if (p) p.age = a.age; });
         if (staff) {
           next.customers = (await fetchAll(() => mine('customers').order('created_at').order('id'))).map(cmap);
           next.accounts = await rpc('account_list', { p_club: cid });
@@ -255,8 +260,8 @@ const Store = (() => {
     return queued;
   }
 
-  /* 特價開始或結束不會改版本號，要自己看時間 */
-  const flashKey = () => data.flashSales.map(f => flashState(f)).join();
+  /* 特價開始或結束、推薦到期不會改版本號，要自己看時間 */
+  const flashKey = () => data.flashSales.map(f => flashState(f)).join() + data.featured.map(x => (featuredExpired(x) ? 0 : 1)).join('');
   let flashSeen = '';
   let polling = false;
   async function poll() {

@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～33`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～34`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -26,6 +26,7 @@
 - `31_open_rules.sql`：可調規則（`club_settings.rules`），規則見「可調規則」。要在換上新版前端之前跑
 - `32_profile_phone.sql`：顧客改自己的資料（`update_my_customer`）、老闆更換顧客手機號碼（`change_account_phone`），見「帳號與登入」。要在換上新版前端之前跑
 - `33_purchase_limits_music.sql`：每個帳號限購（`sub_plans.limit_count`／`limit_period`／`new_only`）、限時特價每帳號次數、背景音樂的 `public-media` 空間，見「限購」「限時特價」「背景音樂」。要在換上新版前端之前跑
+- `34_age_featured.sql`：打手年齡下限改成可調規則（拿掉固定 18）、年齡可不公開（`player_ages`）、首頁「現在推薦」（`featured_items`、`feat_featured`），見「打手年齡」「現在推薦」。要在換上新版前端之前跑
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -36,6 +37,8 @@
 | clubs / club_settings | 名稱、標語、LINE、外觀、營業時段 | 所有人 |
 | club_private | 抽成 %、抽成說明 | 老闆、會計 |
 | plans / sub_plans / addons / payment_methods | 方案與收款方式 | 所有人（下架的只有員工） |
+| featured_items | 首頁「現在推薦」 | 顧客只讀得到未到期、方案上架中、功能開啟的；老闆看全部並直接增刪改 |
+| player_ages | 打手實際年齡（由 `players.age` 的觸發器寫入） | 員工、本人 |
 | flash_sales | 限時特價 | 進行中與即將開始的所有人可讀；老闆看全部；寫入只走 RPC |
 | players | 打手公開檔案、時薪、指定費、班表 | 所有人（未上架：員工與本人） |
 | player_private | 打手綁定帳號、個人抽成 | 老闆、會計、本人 |
@@ -71,6 +74,15 @@
 - 31 重新定義了 `create_order`、`cancel_order`、`refund_preview`、`refund_and_cancel`、`report_payment`、`report_done`、`report_issue`、`request_topup`、`add_tip`、`add_relay`、`withdraw_slot`、`order_contact`、`app.guard_locked`；之後要改這些函式，請從 31 的版本改起。
 - `cs_refund` 開啟時，客服走 `refund_and_cancel` 只會做「標記已退款、實收歸零」；`update_order_finance` 仍限會計與老闆。
 - 加新規則：`app.rule_defaults()`、`app.check_rules()`、要執行它的函式、`store.js:RULE_DEFAULTS`、`manage.js:RULE_FIELDS`，再加一條測試。
+
+## 打手年齡
+- `rules.player_min_age`（0～99，預設 0＝不限）：觸發器 `app.player_age` 在新增或改 `players.age` 時檢查（0～99、不得低於下限），年齡可不填。既有資料不檢查，下次改年齡才會擋。
+- `rules.show_player_age`（預設 true）：false 時 `players.age` 一律是空的（訪客、顧客拿不到），實際值在 `player_ages`（員工與本人可讀）。切回 true 由 `app.sync_player_age` 抄回去。寫入一律寫 `players.age`。
+- 直接用 SQL 改資料也會經過這兩個觸發器；不要直接寫 `player_ages`。
+
+## 現在推薦（`featured_items`）
+- 寫入方式和方案相同：直接寫表，policy 限該店老闆。`sub_plan_id` 空＝整個方案。每店最多 12 項（含已到期），備註最多 30 字。
+- 刪掉方案或子方案會一起刪（外鍵 cascade）；下架方案、超過 `ends_at`、`feat_featured` 關閉時，顧客讀不到。關閉時不能新增。
 
 ## 雙人平分與時數
 - 以下「雙護總價」指 `default_duo` 關閉時的 `price_duo`；預設雙護的店看下一節。

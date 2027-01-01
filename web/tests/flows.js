@@ -1411,6 +1411,7 @@ test('G2 取消後老闆刪除訂單：訂單消失、列出刪除紀錄；客�
 });
 
 test('D 驗收11：兩個入口所有畫面 1440×900／390×844 無橫向溢出', async () => {
+  await featureLong();
   let n = 0;
   const check = async (p, where) => {
     const o = await p.evaluate(() => {
@@ -1490,6 +1491,7 @@ test('D 驗收11：兩個入口所有畫面 1440×900／390×844 無橫向溢出
       await close(p);
     }
   }
+  await unfeature();
   return `${n} 個畫面／彈窗`;
 });
 
@@ -1992,7 +1994,7 @@ test('S1 功能開關：老闆關掉小費、儲值、搶單大廳→畫面收�
   };
   try {
     await tab(boss, 'settings');
-    eq(await boss.$$eval('#st-features select', s => s.length), 13, '功能開關區塊列出全部');   // 12 個舊開關＋預設雙護
+    eq(await boss.$$eval('#st-features select', s => s.length), 14, '功能開關區塊列出全部');   // 13 個開關＋預設雙護
     await look(true);
     await set('no');
     const s = await lcSettings();
@@ -2013,7 +2015,7 @@ test('S1 功能開關：老闆關掉小費、儲值、搶單大廳→畫面收�
 
 test('S2 全部開關都關：各角色每個畫面照常開得起來，顧客仍能下單（由客服安排打手）', async () => {
   const lc = club('lc'), who = await newCustomer('全關客');
-  const keys = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+  const keys = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo', 'featured'];
   await sql(`update club_settings set ${keys.map(k => `feat_${k} = false`).join(', ')} where club_id = $1`, [lc]);
   try {
     const c = await open({ user: who, view: 'mobile' });
@@ -2629,6 +2631,178 @@ test('K3 背景音樂：老闆上傳→前台按鈕播放上傳的檔案；不�
   return '上傳的 wav 播放中；不要音樂收起按鈕；內建恢復';
 });
 
+/* ---------- 打手年齡與「現在推薦」 ---------- */
+const unfeature = () => sql('delete from featured_items');
+/* 版面用：最長的備註＋限購＋限時特價限量＋整個方案 */
+async function featureLong() {
+  const lc = club('lc'), pl = await plan('lc', '絕密護航單');
+  const subs = await sql('select id from sub_plans where plan_id = $1 order by sort limit 2', [pl.id]);
+  await unfeature();
+  await sql("insert into featured_items (club_id, plan_id, sub_plan_id, note, sort) values ($1,$2,$3,$4,1), ($1,$2,$5,'ABCDEFGHIJKLMNOPQRSTUVWXYZABCD',2), ($1,$2,null,'今晚主打',3)", [lc, pl.id, subs[0].id, '今晚主打'.repeat(7), subs[1].id]);
+}
+
+test('V1 打手年齡：下限 18 時擋 16 歲；不限時老闆存得了→首頁與名冊看得到；改成不公開後顧客端看不到也拿不到', async () => {
+  const id = players().p2;
+  const before = (await one('select age from players where id = $1', [id])).age;
+  const boss = await open({ user: 'owner', admin: true });
+  const setRule = async (key, value) => {
+    await tab(boss, 'settings');
+    if (key === 'show_player_age') await boss.selectOption(`#st-r-${key}`, value); else await boss.fill(`#st-r-${key}`, value);
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+    await boss.evaluate(() => { document.querySelector('#toasts').innerHTML = ''; });
+  };
+  const edit = async () => { await tab(boss, 'players'); await boss.click(`[data-act="edit-player"][data-id="${id}"]`); await boss.waitForSelector('#pp-age'); };
+  const view = async (g, want) => {
+    await go(g, 'home');
+    const home = await g.textContent(`#app .pcard[data-id="${id}"]`);
+    await go(g, 'players');
+    const roster = await g.textContent(`#app .pcard[data-id="${id}"]`);
+    await g.click(`.pcard[data-id="${id}"]`);
+    const modal = await g.textContent('.modal-body');
+    await closeModals(g);
+    for (const [where, text] of [['首頁', home], ['名冊', roster], ['彈窗', modal]]) eq(text.includes('16 歲'), want, `${where}年齡：${text.slice(0, 60)}`);
+  };
+  try {
+    await setRule('player_min_age', '18');
+    await edit();
+    eq(await boss.getAttribute('#pp-age', 'min'), '18', '編輯器下限');
+    await boss.fill('#pp-age', '16');
+    await boss.click('#pp-save');
+    eq(await boss.textContent('#pp-err'), '打手需年滿 18 歲', '訊息用設定的數字');
+    await closeModals(boss);
+    await setRule('player_min_age', '0');
+    await edit();
+    await boss.fill('#pp-age', '16');
+    await boss.click('#pp-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    eq((await one('select age from players where id = $1', [id])).age, 16, '資料庫');
+    const g = await open({ view: 'mobile' });
+    await view(g, true);
+    await close(g);
+
+    await setRule('show_player_age', 'no');
+    const g2 = await open({ view: 'mobile', record: true });
+    await view(g2, false);
+    const sent = g2.seen.filter(r => r.url.includes('/rest/v1/players'));
+    assert(sent.length && sent.every(r => JSON.parse(r.body).every(x => x.age === null)), '訪客拿到的資料還有年齡');
+    assert(!g2.seen.some(r => r.url.includes('player_ages')), '訪客不該讀年齡表');
+    await close(g2);
+    await reload(boss);
+    await edit();
+    eq(await boss.inputValue('#pp-age'), '16', '老闆仍看得到實際年齡');
+    assert((await boss.textContent('.modal-body')).includes('不公開年齡'), '編輯器要說明');
+    await boss.click('#pp-save');   // 原樣儲存不能把年齡弄丟
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    eq((await one('select age from player_ages where player_id = $1', [id])).age, 16, '原樣儲存後');
+  } finally {
+    await sql("update club_settings set rules = rules - 'player_min_age' - 'show_player_age' where club_id = $1", [club('lc')]);
+    await sql('update players set age = $2 where id = $1', [id, before]);
+  }
+  return '16 歲：下限 18 擋下、不限可存；不公開時顧客端沒有資料';
+});
+
+test('V2 現在推薦：老闆加兩項、寫備註、調順序→首頁照順序顯示價錢／特價／限購→點了帶進預約；到期與關閉開關會收起', async () => {
+  const lc = club('lc'), pl = await plan('lc', '絕密護航單'), other = await plan('lc', '賭大紅單');
+  const [a, b] = await sql('select id, name, price, limit_count, limit_period from sub_plans where plan_id = $1 order by sort limit 2', [pl.id]);
+  const money = n => `$${n.toLocaleString('en-US')}`;
+  await unfeature();
+  await sql('update flash_sales set active = false where sub_plan_id = any($1)', [[a.id, b.id]]);   // 前面情境的特價（有訂單用過，不能刪）
+  const guest = await open({ hash: 'home', view: 'mobile' });
+  eq(await guest.locator('#home-featured').count(), 0, '沒有項目時整區不出現');
+  const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+  try {
+    await sql("update sub_plans set limit_count = 2, limit_period = 'day' where id = $1", [b.id]);
+    await sql("insert into flash_sales (club_id, sub_plan_id, item_name, price, starts_at, ends_at, quota, per_account_count) values ($1,$2,'x',$3, now() - interval '1 hour', now() + interval '1 day', 3, 1)", [lc, b.id, b.price - 50]);
+    await tab(boss, 'plans');
+    const add = async sel => { await boss.click(sel); await boss.waitForSelector(`${sel}:disabled`); };
+    await add(`[data-act="featured-add"][data-sub-id="${a.id}"]`);
+    await add(`[data-act="featured-add"][data-sub-id="${b.id}"]`);
+    const rows = () => boss.$$eval('#featured-admin .feat-name', x => x.map(e => e.textContent));
+    eq((await rows()).join('|'), `1. 絕密護航單・${a.name}|2. 絕密護航單・${b.name}`, '加入順序');
+    const second = await one('select id from featured_items where sub_plan_id = $1', [b.id]);
+    await boss.click(`[data-act="featured-edit"][data-id="${second.id}"]`);
+    await boss.fill('#ft-note', '今晚主打');
+    await boss.fill('#ft-ends', '2020-01-01T00:00');
+    await boss.click('#ft-save');
+    assert((await boss.textContent('#ft-err')).includes('已經過了'), '過去的時間要擋');
+    await boss.fill('#ft-ends', '');
+    await boss.click('#ft-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    await boss.click(`[data-act="featured-move"][data-id="${second.id}"][data-d="-1"]`);
+    await boss.waitForFunction(id => document.querySelector('#featured-admin [data-featured]').dataset.featured === id, second.id);
+    await noOverflow(boss, '方案管理的推薦卡');
+    await shot(boss, 'featured-admin-mobile', true);
+
+    await reload(guest);
+    const cards = guest.locator('#home-featured .feat-card');
+    eq((await cards.locator('h3').allTextContents()).join('|'), `${b.name}|${a.name}`, '首頁順序');
+    eq(await guest.$eval('#app .hero', e => e.nextElementSibling.id), 'home-featured', '緊接在主視覺下面');
+    eq(await guest.textContent('#home-featured h2'), '現在推薦', '標題');
+    const first = cards.nth(0), text = await first.textContent();
+    for (const want of ['今晚主打', '絕密護航單', money(b.price - 50), money(b.price), '剩 3 單', '每天限購 2 次', '每個帳號限用特價 1 次']) assert(text.includes(want), `卡片少了 ${want}：${text}`);
+    eq(await first.locator('.foot s.was').textContent(), money(b.price), '原價劃掉');
+    eq(await cards.nth(1).locator('.foot .price').textContent(), money(a.price) + `／${(await one('select unit from sub_plans where id = $1', [a.id])).unit}`, '原價顯示');
+    /* 價錢和方案彈窗一模一樣 */
+    const onCard = await first.locator('.foot .price').innerHTML();
+    await go(guest, 'plans');
+    await guest.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    eq(await guest.locator('.modal [data-sub="1"] .right .price').innerHTML(), onCard, '和方案頁一致');
+    await closeModals(guest);
+    await go(guest, 'home');
+    await shot(guest, 'featured-home-mobile', true);
+    await guest.locator('#home-featured .feat-card').nth(0).click();
+    await guest.waitForSelector('[data-act="bteam"], [data-act="bplayer"]');
+    const summary = await guest.textContent('#summary');
+    assert(summary.includes(b.name) && summary.includes('絕密護航單'), '預約沒有帶到項目：' + summary);
+
+    /* 整個方案：點了開方案彈窗 */
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="featured-add"][data-plan-id="${other.id}"][data-sub-id=""]`);
+    await boss.waitForFunction(() => document.querySelectorAll('#featured-admin [data-featured]').length === 3);
+    await reload(guest); await go(guest, 'home');
+    await guest.locator('#home-featured .feat-card:has-text("整個方案")').click();
+    eq(await guest.textContent('.modal-head h3'), '賭大紅單', '方案彈窗');
+    await closeModals(guest);
+
+    await sql("update featured_items set ends_at = now() - interval '1 minute' where sub_plan_id = $1", [a.id]);
+    await sql('update plans set active = false where id = $1', [other.id]);
+    await reload(guest); await go(guest, 'home');
+    eq((await guest.locator('#home-featured .feat-card h3').allTextContents()).join('|'), b.name, '到期與下架的不顯示');
+    await reload(boss); await tab(boss, 'plans');
+    const admin = await boss.textContent('#featured-admin');
+    assert(admin.includes('已到期') && admin.includes('方案已下架'), '後台要標示：' + admin);
+    await boss.click(`#featured-admin [data-featured="${second.id}"] [data-act="featured-del"]`);
+    await boss.waitForFunction(() => document.querySelectorAll('#featured-admin [data-featured]').length === 2);
+    await reload(guest); await go(guest, 'home');
+    eq(await guest.locator('#home-featured').count(), 0, '沒有可顯示的就整區收起');
+
+    await sql('update featured_items set ends_at = null where sub_plan_id = $1', [a.id]);
+    const toggle = async v => {
+      await tab(boss, 'settings');
+      await boss.selectOption('#st-f-featured', v);
+      await boss.click('[data-act="save-settings"]');
+      await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+      await boss.evaluate(() => { document.querySelector('#toasts').innerHTML = ''; });
+      await reload(guest); await go(guest, 'home');
+    };
+    await toggle('no');
+    eq(await guest.locator('#home-featured').count(), 0, '關閉後首頁收起');
+    await tab(boss, 'plans');
+    assert(await boss.$('#featured-paused'), '後台要寫暫停中');
+    eq(await boss.locator('[data-act="featured-add"]').count(), 0, '不能再加');
+    await toggle('yes');
+    eq(await guest.locator('#home-featured .feat-card').count(), 1, '打開後恢復');
+  } finally {
+    await unfeature();
+    await sql("delete from flash_sales where sub_plan_id = $1 and item_name = 'x'", [b.id]);
+    await sql('update sub_plans set limit_count = $2, limit_period = $3 where id = $1', [b.id, b.limit_count, b.limit_period]);
+    await sql('update plans set active = true where id = $1', [other.id]);
+    await sql('update club_settings set feat_featured = true where club_id = $1', [lc]);
+  }
+  return '順序、價錢、帶入預約、到期／下架／開關';
+});
+
 module.exports = tests;
 
 
@@ -2651,6 +2825,7 @@ test('D2 打手卡片：窄手機上價格、指定費、頭像、標籤不重�
   try {
     await sql("update players set hourly_rate = 1200, designate_fee = 1000, roles = '{紅狼,蜂醫}', tags = '{聲音好聽,很會帶新手,不壓力,晚班常駐}' where id = $1", [P.p1]);
     await sql("update players set designate_fee = 0, roles = '{}', bio = '' where id = $1", [P.p2]);
+    await featureLong();
     let n = 0;
     for (const [width, height] of [[320, 700], [360, 800], [390, 844], [412, 915]]) {
       const g = await open({ view: 'mobile' });
@@ -2659,6 +2834,12 @@ test('D2 打手卡片：窄手機上價格、指定費、頭像、標籤不重�
         await go(g, r); await g.waitForTimeout(800);
         const bad = await overlaps(g);
         assert(!bad.length, `${width} #${r} 重疊：${bad.join('、')}`);
+        if (r === 'home') {
+          eq(await g.locator('.feat-card').count(), 3, `${width} 推薦卡片`);
+          eq(await g.$$eval('.feat-card', cards => cards.filter(c => { const b = c.getBoundingClientRect(); return b.right > innerWidth + 1 || [...c.querySelectorAll('*')].some(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > b.right + 1 || r.left < b.left - 1); }); }).length), 0, `${width} 推薦卡片內容超出`);
+          await noOverflow(g, `${width} 首頁推薦`);
+          await shot(g, `featured-${width}`, true);
+        }
         if (r === 'plans') continue;
         const card = id => g.locator(`.pcard[data-id="${id}"]`);
         const long = card(P.p1), free = card(P.p2);
@@ -2682,6 +2863,7 @@ test('D2 打手卡片：窄手機上價格、指定費、頭像、標籤不重�
     }
     return `${n} 組卡片`;
   } finally {
+    await unfeature();
     for (const x of before) await sql('update players set hourly_rate = $2, designate_fee = $3, roles = $4, bio = $5, tags = $6 where id = $1', [x.id, x.hourly_rate, x.designate_fee, x.roles, x.bio, x.tags]);
   }
 });

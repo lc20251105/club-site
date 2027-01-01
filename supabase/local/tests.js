@@ -238,7 +238,7 @@ test('2 直接 INSERT/UPDATE/DELETE 訂單、金額、狀態、抽成、付款�
   /* 整體稽核：anon/authenticated 在受保護的表上沒有任何寫入權 */
   const bad = await su(`select grantee, table_name, privilege_type from information_schema.role_table_grants
     where table_schema = 'public' and grantee in ('anon','authenticated','PUBLIC') and privilege_type <> 'SELECT'
-      and (grantee <> 'authenticated' or table_name not in ('players','plans','sub_plans','addons','payment_methods','expenses','reviews','member_pay','pay_entries','wallet_plans'))`);
+      and (grantee <> 'authenticated' or table_name not in ('players','plans','sub_plans','addons','payment_methods','expenses','reviews','member_pay','pay_entries','wallet_plans','featured_items'))`);   // featured_items 和方案一樣，由 policy 限老闆
   assert.deepEqual(bad, []);
   const noRls = await su("select tablename from pg_tables where schemaname = 'public' and not rowsecurity");
   assert.deepEqual(noRls, []);
@@ -2600,7 +2600,7 @@ test('27e 關閉前已在待顧客確認／有爭議的單照原流程走完；�
 });
 
 /* ================= 28 官方 LINE 連結與功能開關 ================= */
-const FEATS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+const FEATS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo', 'featured'];
 const setF = (C, key, on) => as(C.owner, `update club_settings set feat_${key} = $2 where club_id = $1 returning 1`, [C.id, on]);
 /* 兩家各自獨立的俱樂部：C 會被關掉開關，D 維持全開 */
 const pair = async key => [await newClub(`f-${key}`), await newClub(`f-${key}-other`)];
@@ -3687,6 +3687,126 @@ test('33g 背景音樂儲存空間：public-media 只收音檔、8MB、只有該
     assert.equal((await c.query("select * from storage.objects where bucket_id = 'public-media'")).rows.length, 1, '公開可讀');
     await c.query('commit');
   } finally { await c.end(); }
+});
+
+/* ================= 34 打手年齡下限與公開、首頁「現在推薦」 ================= */
+const addPlayer = (C, name, age, by) => as(by || C.owner, 'insert into players (club_id, name, age, shifts) values ($1,$2,$3,$4) returning id', [C.id, name, age, ALL_WEEK]);
+const setAge = (C, id, age, by) => as(by || C.owner, 'update players set age = $2 where id = $1 returning 1', [id, age]);
+const publicAge = async (uid, id) => (await as(uid, 'select age from players where id = $1', [id]))[0].age;
+
+test('34a 打手年齡：預設不限（16 歲可以）、本店設 18 就擋並說明；別家不受影響；只有老闆能改規則；0–99、可不填', async () => {
+  const [C, D] = await rulesPair('r34a');
+  const kid = (await addPlayer(C, '小十六', 16))[0].id;
+  assert.equal(await publicAge(null, kid), 16);
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner]) assert.equal((await setRules(C, { player_min_age: 18 }, uid)).length, 0);
+  await rejects(as(null, "update club_settings set rules = '{\"player_min_age\":18}' where club_id = $1", [C.id]), DENIED, 'anon');
+  for (const bad of [{ player_min_age: -1 }, { player_min_age: 100 }, { player_min_age: '18' }, { show_player_age: 'no' }]) await rejects(setRules(C, bad), /規則/, JSON.stringify(bad));
+  await setRules(C, { player_min_age: 18 });
+  await rejects(addPlayer(C, '又一個', 16), /打手需年滿 18 歲/);
+  await rejects(setAge(C, C.p1, 17), /打手需年滿 18 歲/);
+  assert.equal((await setAge(C, C.p1, 18)).length, 1);
+  assert.equal(await publicAge(null, kid), 16, '既有資料不動');
+  assert.equal((await as(C.owner, "update players set name = '改名' where id = $1 returning 1", [kid])).length, 1, '不改年齡的編輯照常');
+  assert.equal((await addPlayer(C, '沒填', null)).length, 1);
+  await rejects(setAge(C, C.p1, 100), /0–99/);
+  assert.ok((await addPlayer(D, '別家十六', 16))[0].id, '別家不受影響');
+  assert.equal((await setAge(D, D.p1, 0)).length, 1);
+  await rejects(setAge(D, D.p1, -1), /0–99/);
+});
+
+test('34b 不公開年齡：訪客與顧客連資料都拿不到；員工與本人看得到實際年齡；打開後恢復；別人改不到', async () => {
+  const [C, D] = await rulesPair('r34b');
+  await setAge(C, C.p1, 16);
+  await setAge(C, C.p9, 30);
+  await setAge(D, D.p1, 21);
+  const real = async uid => (await as(uid, 'select player_id, age from player_ages where club_id = $1', [C.id])).map(x => x.age).sort();
+  await setRules(C, { show_player_age: false });
+  for (const uid of [null, C.c1, D.owner, C.owner, C.p1u]) assert.equal(await publicAge(uid, C.p1), null);
+  assert.equal(await publicAge(null, D.p1), 21, '別家照舊公開');
+  await rejects(as(null, 'select * from player_ages'), DENIED, 'anon');
+  assert.deepEqual(await real(C.c1), []);
+  assert.deepEqual(await real(D.owner), []);
+  assert.deepEqual(await real(C.p1u), [16], '打手只看得到自己的');
+  for (const uid of [C.owner, C.cs, C.acct]) assert.deepEqual(await real(uid), [16, 30]);
+  await rejects(as(C.owner, 'update player_ages set age = 1'), DENIED, '只能經由 players 改');
+  /* 不公開時照樣能改、能清掉 */
+  await setAge(C, C.p1, 19);
+  const late = (await addPlayer(C, '新人', 17))[0].id;
+  assert.equal(await publicAge(null, late), null);
+  assert.deepEqual(await real(C.owner), [17, 19, 30]);
+  await setAge(C, C.p9, null);
+  assert.deepEqual(await real(C.owner), [17, 19]);
+  /* 別家老闆拿這位打手的 id 插入，動不到年齡 */
+  await as(D.owner, 'insert into players (id, club_id, name, age) values ($1,$2,$3,50) on conflict do nothing returning id', [C.p1, D.id, '冒名']);
+  assert.deepEqual(await real(C.owner), [17, 19]);
+  await setRules(C, {});
+  assert.deepEqual([await publicAge(null, C.p1), await publicAge(null, late), await publicAge(null, C.p9)], [19, 17, null]);
+});
+
+const feature = (C, sub, extra = {}, by) => {
+  const cols = { club_id: C.id, plan_id: C.planB, sub_plan_id: sub, ...extra }, k = Object.keys(cols);
+  return as(by || C.owner, `insert into featured_items (${k}) values (${k.map((_, i) => '$' + (i + 1))}) returning id`, Object.values(cols));
+};
+const featuredOf = async (C, uid) => (await as(uid, 'select id, sub_plan_id, note from featured_items where club_id = $1 order by sort, created_at, id', [C.id]));
+
+test('34c 現在推薦：只有老闆能寫、別家隔離、備註 30 字、順序照 sort、資料版本跟著變', async () => {
+  const [C, D] = await rulesPair('r34c');
+  const ver = async () => Number(await rpc(C.c1, 'club_version', C.id));
+  const v0 = await ver();
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner]) await rejects(feature(C, C.subB, {}, uid), DENIED);
+  await rejects(as(null, 'insert into featured_items (club_id, plan_id) values ($1,$2)', [C.id, C.planB]), DENIED, 'anon');
+  const a = (await feature(C, C.subB, { sort: 2, note: '  今晚主打 ' }))[0].id;
+  const b = (await feature(C, null, { sort: 1 }))[0].id;
+  assert.ok(await ver() > v0, '其他裝置要重新載入');
+  for (const uid of [null, C.c1, C.cs, C.owner, D.c1]) assert.deepEqual((await featuredOf(C, uid)).map(x => x.id), [b, a]);
+  assert.equal((await featuredOf(C, null))[1].note, '今晚主打');
+  assert.equal((await featuredOf(D, null)).length, 0);
+  await rejects(feature(C, C.subB), /duplicate key/);
+  await rejects(feature(C, C.subSolo, { note: '字'.repeat(31) }), /最多 30|check constraint/);
+  await rejects(feature(D, C.subB), /找不到這個方案/, '別家的方案');
+  await rejects(feature(C, D.subB), /找不到這個方案/, '別家的子方案');
+  await rejects(feature(C, C.subC), /找不到這個方案/, '子方案不在這個方案裡');
+  for (const uid of [C.cs, C.c1, D.owner]) {
+    assert.equal((await as(uid, "update featured_items set note = 'x' where id = $1 returning 1", [a])).length, 0);
+    assert.equal((await as(uid, 'delete from featured_items where id = $1 returning 1', [a])).length, 0);
+  }
+  await as(C.owner, 'update featured_items set sort = 0 where id = $1', [a]);
+  assert.deepEqual((await featuredOf(C, null)).map(x => x.id), [a, b]);
+  await rejects(as(C.owner, 'update featured_items set club_id = $2 where id = $1', [a, D.id]), /找不到|權限|row-level/);
+});
+
+test('34d 現在推薦：最多 12 項（併發也一樣）、到期與下架方案顧客讀不到、刪子方案／方案跟著消失、功能開關', async () => {
+  const [C, D] = await rulesPair('r34d');
+  const subs = [];
+  for (let i = 0; i < 13; i++) subs.push(await newSub(C, '推' + i));
+  const ids = [];
+  for (let i = 0; i < 11; i++) ids.push((await feature(C, subs[i], { sort: i }))[0].id);
+  const sql = 'insert into featured_items (club_id, plan_id, sub_plan_id) values ($1,$2,$3)';
+  const err = await race(C.owner, sql, [C.id, C.planB, subs[11]], C.owner, sql, [C.id, C.planB, subs[12]]);
+  assert.match(err && err.message, /最多 12 項/);
+  await rejects(feature(C, subs[12]), /最多 12 項/);
+  assert.equal((await featuredOf(C, null)).length, 12);
+  await as(C.owner, "update featured_items set ends_at = now() - interval '1 second' where id = $1", [ids[0]]);
+  await as(C.owner, "update featured_items set ends_at = now() + interval '1 day' where id = $1", [ids[1]]);
+  assert.equal((await featuredOf(C, null)).length, 11, '到期的不回傳');
+  assert.equal((await featuredOf(C, C.c1)).length, 11);
+  assert.equal((await featuredOf(C, C.owner)).length, 12, '老闆看得到到期的，才能移除');
+  await as(C.owner, 'delete from sub_plans where id = $1', [subs[1]]);
+  assert.equal((await featuredOf(C, C.owner)).length, 11, '刪子方案跟著消失');
+  await as(C.owner, 'update plans set active = false where id = $1', [C.planB]);
+  assert.equal((await featuredOf(C, null)).length, 0, '下架方案');
+  await as(C.owner, 'update plans set active = true where id = $1', [C.planB]);
+  await setF(C, 'featured', false);
+  assert.equal((await featuredOf(C, null)).length, 0);
+  assert.equal((await featuredOf(C, C.owner)).length, 11, '清單保留');
+  await rejects(feature(C, subs[12]), /未開放/);
+  assert.ok((await feature(D, D.subB))[0].id, '別家照常');
+  await setF(C, 'featured', true);
+  assert.equal((await featuredOf(C, null)).length, 10);
+  const plan = (await as(C.owner, "insert into plans (club_id, name) values ($1, '臨時') returning id", [C.id]))[0].id;
+  await feature(C, null, { plan_id: plan });
+  await as(C.owner, 'delete from plans where id = $1', [plan]);
+  assert.equal((await featuredOf(C, C.owner)).length, 11, '刪方案跟著消失');
 });
 
 (async () => {

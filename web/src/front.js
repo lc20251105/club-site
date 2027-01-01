@@ -19,6 +19,8 @@ const feeTag = p => `<span class="pill">指定費 +${money(p.designateFee)}</spa
 /* 指定費是 0 或俱樂部沒開指定功能，就整個不顯示 */
 const showFee = p => feat('designate') && p.designateFee > 0;
 /* 空的欄位不要留下「擅長：」這種只有標題的行 */
+/* 老闆可以不公開年齡（資料庫也不給顧客）；沒填或 0 就不顯示 */
+const ageText = p => (rule('show_player_age') && p.age ? `${p.age} 歲` : '');
 const filled = list => (list || []).filter(v => String(v == null ? '' : v).trim());
 const tagList = list => filled(list).map(t => `<span class="tag">${esc(t)}</span>`).join('');
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
@@ -82,7 +84,7 @@ const planCard = (p, i) => `<article class="card stripe lift plan-card" style="-
 
 const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">
   <div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><h3>${esc(p.name)}</h3>
-  <div>${starText(p)} <span class="small muted">${esc(filled([p.age && `${p.age} 歲`, p.cls]).join('・'))}</span></div>
+  <div>${starText(p)} <span class="small muted">${esc(filled([ageText(p), p.cls]).join('・'))}</span></div>
   <div class="small"><span class="dot${onToday(p) ? '' : ' off'}"></span>${onToday(p) ? '今天有上班' : '今天休假'}</div></div></div>
   <div class="pills"><span class="pill-pair">${rateTag(p)}<span class="small muted">計時單</span></span>${showFee(p) ? feeTag(p) : ''}</div>
   <div class="tags">${p.cat ? `<span class="tag green">${esc(p.cat)}</span>` : ''}${tagList(p.tags)}</div>
@@ -131,6 +133,29 @@ const activeCount = () => (APP === 'site' && Store.me ? Store.list('orders').fil
 const activeBadge = () => { const n = activeCount(); return n ? `<span class="count" aria-label="進行中 ${n} 張">${n > 99 ? '99+' : n}</span>` : ''; };
 UI.actions.myorders = () => (Store.me ? UI.go('me') : UI.loginModal(() => UI.go('me')));
 
+/* ---------- 現在推薦（老闆挑、老闆排；首頁主視覺下面） ---------- */
+const featuredExpired = x => !!x.endsAt && Date.parse(x.endsAt) <= Date.now();
+/* 推薦項目對到的方案與子方案；子方案被刪掉就是 null */
+const featuredTarget = x => { const plan = Store.get('plans', x.planId); const sub = plan && x.subId ? plan.subs.find(s => s.id === x.subId) : null; return plan && plan.subs.length && (!x.subId || sub) ? { x, plan, sub } : null; };
+const featuredNow = () => (!feat('featured') ? [] : Store.list('featured').filter(x => !featuredExpired(x)).map(featuredTarget).filter(t => t && t.plan.on));
+/* 價錢、限購、限時特價都用方案頁同一套顯示 */
+const featuredCard = ({ x, plan, sub }) => `<article class="card stripe lift plan-card feat-card" style="--stripe:#d9604c" data-act="featured" data-id="${esc(x.id)}" role="button" tabindex="0">
+  ${x.note ? `<div><span class="tag flash feat-note">${esc(x.note)}</span></div>` : ''}<h3>${esc(sub ? sub.name : plan.name)}</h3><div class="small muted feat-plan">${sub ? esc(plan.name) : '整個方案'}</div>
+  ${sub ? `<div class="feat-info">${limitLine(sub)}${flashLine(plan, sub)}</div>` : flashCard(plan)}
+  <div class="foot">${sub ? `<b class="price">${subPrice(plan, sub)}</b>` : planFrom(plan)}<span class="btn sm">${sub ? '預約' : '看內容'}</span></div></article>`;
+const featuredSection = () => {
+  const list = featuredNow();
+  return list.length ? `<section class="section" id="home-featured">${sectionHead(TH('home.featuredTitle'), 'rocket')}${T('home.featuredSub') ? `<p class="muted pl feat-sub">${TH('home.featuredSub')}</p>` : ''}<div class="grid enter">${list.map(featuredCard).join('')}</div></section>` : '';
+};
+/* 子方案：直接帶進預約（和方案頁按「預約這個方案」一樣）；整個方案或買不了的項目：開方案彈窗 */
+UI.actions.featured = btn => {
+  const t = featuredNow().find(y => y.x.id === btn.dataset.id);
+  if (!t) return;
+  if (!t.sub || soldOut(t.sub)) return UI.actions.plan({ dataset: { id: t.plan.id } });
+  Booking.begin({ planId: t.plan.id, sub: t.plan.subs.indexOf(t.sub), qty: 1, addons: [] });
+  UI.go('booking');
+};
+
 /* ---------- 首頁 ---------- */
 UI.pages.home = el => {
   const st = Store.settings();
@@ -143,6 +168,7 @@ UI.pages.home = el => {
     <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
     <div class="row hero-cta"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a><button class="btn cream" id="home-orders" data-act="myorders">${icon('list')}${TH('home.btnOrders')}${activeBadge()}</button></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
+  ${featuredSection()}
   <section class="card line-card">
     <span class="bubble">${icon('chat')}</span>
     <div class="grow"><div class="small">${TH('line.label', { open: esc(st.open), close: esc(st.close) })}</div><div class="id">${esc(st.lineId)}</div></div>
@@ -178,7 +204,7 @@ UI.actions.player = btn => {
   UI.modal({
     title: `打手介紹：${p.name}`,
     body: `<div class="center"><div class="ava lg" style="margin:0 auto 10px">${avatarSVG(p)}</div>
-      <div>${starText(p)} ${esc(filled([p.age && `${p.age} 歲`, p.cat, p.cls]).join('・'))}</div>
+      <div>${starText(p)} ${esc(filled([ageText(p), p.cat, p.cls]).join('・'))}</div>
       <div class="pills center"><span class="pill-pair"><span class="small muted">計時單</span>${rateTag(p)}</span>${showFee(p) ? `<span class="pill-pair">${feeTag(p)}<span class="small muted">（一般方案指定時加收）</span></span>` : ''}</div>
       <div class="tags" style="justify-content:center;margin:8px 0">${tagList(p.tags)}</div></div>
       ${p.bio && p.bio.trim() ? `<p>${esc(p.bio)}</p>` : ''}${filled(p.roles).length ? `<p class="small muted">擅長角色：${filled(p.roles).map(esc).join('、')}</p>` : ''}

@@ -10,6 +10,8 @@ const Texts = (() => {
     ['home.btnBook', '主視覺按鈕：預約', '立即預約'],
     ['home.btnPlayers', '主視覺按鈕：看打手', '看看打手'],
     ['home.btnOrders', '主視覺按鈕：我的訂單', '我的訂單'],
+    ['home.featuredTitle', '推薦區標題（老闆在「方案管理」挑項目）', '現在推薦'],
+    ['home.featuredSub', '推薦區副標題（選填）', ''],
     ['home.stepsTitle', '步驟區標題', '三步驟開撤'],
     ['home.step1t', '步驟 1 標題', '選方案'],
     ['home.step1d', '步驟 1 說明', '體驗、護航、賭紅、趣味單，挑你想玩的。', true],
@@ -105,7 +107,7 @@ const Names = (() => {
       if (Array.isArray(v)) return v.forEach(x => walk(x, mine));
       if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { if (k !== 'timeline') walk(x, mine || USER_KEYS.has(k)); });
     };
-    ['plans', 'players', 'reviews', 'orders', 'customers', 'expenses', 'accounts'].forEach(k => walk(Store.list(k), false));
+    ['plans', 'players', 'reviews', 'orders', 'customers', 'expenses', 'accounts', 'featured'].forEach(k => walk(Store.list(k), false));
     walk(Store.settings(), false);
     if (Store.me) walk(Store.me.customer, false);
     return [...out].sort((a, b) => b.length - a.length);
@@ -189,7 +191,7 @@ const TextsPanel = (() => {
     const attrs = `data-f maxlength="${x.max}" placeholder="${esc(x.def)}"`;
     const codes = (x.def.match(/\{\w+\}/g) || []).map(c => `${c} 會換成${CODES[c.slice(1, -1)]}`).join('、');
     return `<div class="tx-item" data-tx="${x.key}"><label class="f">${esc(x.label)}${x.multiline ? `<textarea ${attrs} rows="3">${esc(val)}</textarea>` : `<input ${attrs} value="${esc(val)}">`}</label>
-      <div class="tx-foot"><span class="small muted">預設：${esc(x.def)}${codes ? `<br>${esc(codes)}` : ''}</span><button class="btn sm soft" data-act="tx-reset" data-k="${x.key}">恢復預設</button></div></div>`;
+      <div class="tx-foot"><span class="small muted">預設：${esc(x.def || '（空白）')}${codes ? `<br>${esc(codes)}` : ''}</span><button class="btn sm soft" data-act="tx-reset" data-k="${x.key}">恢復預設</button></div></div>`;
   };
   async function write(texts) {
     const rows = await q(sb.from('club_settings').update({ texts }).eq('club_id', Store.settings().clubId).select('club_id'));

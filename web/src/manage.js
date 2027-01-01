@@ -3,10 +3,65 @@
 PANELS.plans = el => {
   const ps = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">方案管理</h2><button class="btn" data-act="edit-plan" data-id="">＋ 新增方案</button></div>
-  <div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div>
+  ${featuredAdminCard()}<div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div>
   <div class="row"><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="1" aria-label="下移"${i < ps.length - 1 ? '' : ' disabled'}>↓</button>
-  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button></div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
+  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button>${featuredButton(p.id)}</div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
 };
+/* ---------- 現在推薦（首頁推哪些單） ---------- */
+const FEATURED_MAX = 12;
+const featuredButton = (planId, subId = '') => {
+  if (!feat('featured')) return '';
+  const on = Store.list('featured').some(x => x.planId === planId && x.subId === subId);
+  return `<button class="btn sm soft" data-act="featured-add" data-plan-id="${esc(planId)}" data-sub-id="${esc(subId)}"${on ? ' disabled' : ''}>${on ? '已推薦' : '加入推薦'}</button>`;
+};
+const featuredAdminCard = () => {
+  const list = Store.list('featured').map(x => ({ x, t: featuredTarget(x) })).filter(y => y.t);
+  return `<div class="card" id="featured-admin" style="margin-bottom:14px"><h3 style="margin:0">現在推薦</h3>
+  <p class="small muted" style="margin:6px 0">首頁最上面推的單，照這裡的順序顯示，最多 ${FEATURED_MAX} 項。按方案或子方案旁的「加入推薦」。</p>
+  ${feat('featured') ? '' : '<p class="small" id="featured-paused"><span class="badge warn">暫停中</span> 「現在推薦」功能已關閉：首頁不顯示。到「設定」打開就恢復。</p>'}
+  <div class="stack">${list.map(({ x, t }, i) => {
+    const name = t.sub ? `${t.plan.name}・${t.sub.name}` : `${t.plan.name}（整個方案）`;
+    const state = featuredExpired(x) ? '<span class="badge dim">已到期</span>' : t.plan.on ? '' : '<span class="badge dim">方案已下架，顧客看不到</span>';
+    return `<div class="feat-row" data-featured="${esc(x.id)}"><div class="feat-main"><b class="feat-name">${i + 1}. ${esc(name)}</b> ${state}<div class="small muted">${x.note ? `備註：<span class="feat-note">${esc(x.note)}</span>・` : ''}${x.endsAt ? `到 ${esc(flashTime(x.endsAt))} 下架` : '不自動下架'}</div></div>
+    <div class="row"><button class="iconbtn" data-act="featured-move" data-id="${esc(x.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="featured-move" data-id="${esc(x.id)}" data-d="1" aria-label="下移"${i < list.length - 1 ? '' : ' disabled'}>↓</button>
+    <button class="btn sm soft" data-act="featured-edit" data-id="${esc(x.id)}">備註／時間</button><button class="btn sm danger" data-act="featured-del" data-id="${esc(x.id)}">移除</button></div></div>`;
+  }).join('') || '<p class="muted small" style="margin:0">還沒有推薦項目，首頁不會出現這一區。</p>'}</div></div>`;
+};
+UI.actions['featured-add'] = b => {
+  if (!can('plans')) return;
+  const sort = Math.max(0, ...Store.list('featured').map(x => x.sort)) + 1;
+  act(() => q(sb.from('featured_items').insert({ club_id: clubId(), plan_id: b.dataset.planId, sub_plan_id: b.dataset.subId || null, sort })), '已加入「現在推薦」');
+};
+UI.actions['featured-del'] = b => {
+  if (!can('plans')) return;
+  act(() => mustChange(sb.from('featured_items').delete().eq('id', b.dataset.id)), '已移除');
+};
+UI.actions['featured-move'] = b => {
+  if (!can('plans')) return;
+  const list = [...Store.list('featured')];
+  const i = list.findIndex(x => x.id === b.dataset.id), j = i + +b.dataset.d;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  act(async () => { for (const [k, x] of list.entries()) if (x.sort !== k + 1) await mustChange(sb.from('featured_items').update({ sort: k + 1 }).eq('id', x.id)); });
+};
+UI.actions['featured-edit'] = b => {
+  if (!can('plans')) return;
+  const x = Store.get('featured', b.dataset.id);
+  if (!x) return;
+  const old = x.endsAt ? tpeStamp(x.endsAt) : '';
+  UI.modal({
+    title: '推薦備註與下架時間',
+    body: `<div class="form-grid"><label class="f full">備註（選填，最多 30 字）<input id="ft-note" maxlength="30" value="${esc(x.note)}" placeholder="例如：今晚主打"></label>
+      <label class="f full">自動下架時間（選填，台灣時間）<input id="ft-ends" type="datetime-local" value="${esc(old)}"><span class="small muted">留空＝一直顯示到你移除。</span></label></div><p class="err" id="ft-err" role="alert"></p>`,
+    foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ft-save">儲存</button>',
+    onMount: (m, close) => $('#ft-save', m).addEventListener('click', async () => {
+      const v = $('#ft-ends', m).value, ends = !v ? null : v === old ? x.endsAt : tpeIso(v);
+      if (v && v !== old && Date.parse(ends) <= Date.now()) { $('#ft-err', m).textContent = '下架時間已經過了'; return; }
+      if (await act(() => mustChange(sb.from('featured_items').update({ note: $('#ft-note', m).value.trim(), ends_at: ends }).eq('id', x.id)), '已儲存', $('#ft-err', m))) close();
+    })
+  });
+};
+
 /* RLS 擋掉的更新不會報錯，只是 0 列：要當成失敗 */
 const mustChange = async query => { const rows = await q(query.select('id')); if (!rows.length) throw new Error('沒有權限'); return rows; };
 UI.actions['move-plan'] = b => {
@@ -183,14 +238,14 @@ const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-
 UI.actions['edit-player'] = b => {
   if (!can('players')) return;
   const old = Store.get('players', b.dataset.id);
-  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
+  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: null, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
   UI.modal({
     title: old ? `編輯打手：${p.name}` : '新增打手', wide: true,
     body: `${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
       <label class="f">名字 *<input id="pp-name" maxlength="20" value="${esc(p.name)}"></label>
       <label class="f">分類<select id="pp-cat">${options(playerCats().includes(p.cat) || !p.cat ? playerCats() : [...playerCats(), [p.cat, `${p.cat}（已刪除的分類）`]], p.cat)}</select></label>
       <label class="f">兵種<select id="pp-cls">${options(['突擊', '支援', '工程', '偵察'], p.cls)}</select></label>
-      <label class="f">年齡<input type="number" id="pp-age" min="18" max="80" value="${esc(p.age)}"></label>
+      <label class="f">年齡（選填）<input type="number" id="pp-age" min="${rule('player_min_age')}" max="99" step="1" value="${p.age == null ? '' : esc(p.age)}">${rule('show_player_age') ? '' : '<span class="small muted">目前設定為不公開年齡，顧客看不到。</span>'}</label>
       <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>
       <label class="f">指定費（一般方案被指定時加收）<input type="number" id="pp-fee" min="0" step="10" value="${esc(p.designateFee)}"></label>
       <label class="f">個人抽成 %（空白 = 預設）<input type="number" id="pp-rate" min="0" max="100" value="${p.rate == null ? '' : esc(p.rate)}"></label>
@@ -208,8 +263,10 @@ UI.actions['edit-player'] = b => {
       $('#pp-save', m).addEventListener('click', async () => {
         const name = v('name');
         if (!name) { $('#pp-err', m).textContent = '請填名字'; return; }
-        const age = Math.round(+v('age') || 0);
-        if (age < 18) { $('#pp-err', m).textContent = '打手需年滿 18 歲'; return; }
+        /* 看不懂的輸入（瀏覽器會給空字串）不能當成「沒填」把年齡清掉 */
+        const age = v('age') === '' && !$('#pp-age', m).validity.badInput ? null : Number(v('age') || NaN), minAge = rule('player_min_age');
+        if (age != null && !(Number.isInteger(age) && age >= 0 && age <= 99)) { $('#pp-err', m).textContent = '年齡請填 0–99 的整數'; return; }
+        if (age != null && age < minAge) { $('#pp-err', m).textContent = `打手需年滿 ${minAge} 歲`; return; }
         const rate = v('rate') === '' ? null : Math.min(100, Math.max(0, +v('rate') || 0));
         const data = { name, hourly_rate: toMoney(v('hourly')), designate_fee: toMoney(v('fee')), category: v('cat'), class: v('cls'), age, tags: splitList(v('tags')), roles: splitList(v('roles')), bio: v('bio'), shifts: readShifts(m), active: $('#pp-on', m).checked, look: { ...p.look, bg: v('bg'), gear: v('gear'), hair: v('hair') } };
         const ok = await act(async () => {
@@ -289,7 +346,8 @@ const FEATURES = [
   ['overdue', '逾時警示與鎖定', '關閉：不警示、不鎖接單、沒有相關按鈕。重新開啟時，超過時間仍沒回報的單會立刻列入逾時。'],
   ['designate', '顧客指定打手', '關閉：顧客預約時不能挑人（不收指定費，計時單用子方案基本時薪），由客服安排；客服代客下單仍可指定。'],
   ['self_cancel', '顧客自行取消', '關閉：顧客不能在網站取消訂單，只能請客服或老闆取消。'],
-  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。']
+  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。'],
+  ['featured', '現在推薦', '關閉：首頁不顯示推薦區，方案管理不能加入推薦；清單保留，重新打開就恢復。']
 ];
 const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 /* ---------- 可調規則（club_settings.rules）：範圍由資料庫再檢查一次 ---------- */
@@ -311,6 +369,8 @@ const RULE_FIELDS = [
     ['cs_cancel_closed', '客服可以取消已結單的訂單', 'bool', '會把打手在這張單的分潤移除。客服自己接的單仍不能處理。'],
     ['cs_refund', '客服可以「退款並取消」', 'bool', '客服自己接的單仍不能處理。']]],
   ['打手', [
+    ['player_min_age', '打手年齡下限', 'int', '0＝不限。只檢查之後新增或編輯的打手資料。', 0, 99],
+    ['show_player_age', '公開打手年齡', 'bool', '否：網站不顯示年齡，顧客端也拿不到資料。'],
     ['relay_max', '一個位置最多幾位打手接力', 'int', '含原打手。', 2, 4],
     ['extend_choices', '「繼續打」的時間選項（分鐘）', 'list', '用逗號分開，最多 6 個，每個 1–480。', 1, 480],
     ['locked_pickable', '逾時中的打手顧客仍可指定', 'bool', '員工指派與打手接單照舊擋住。'],
