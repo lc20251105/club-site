@@ -22,7 +22,7 @@ UI.actions['toggle-plan'] = b => {
 };
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
 /* 限購：次數、期間、同組共用、限新客。規則由資料庫在下單時執行 */
-const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f">次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f">期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label>${inp('limitGroup', '共用額度組名（選填，同名一起算）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
+const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>共用額度組名（選填，要一起算的項目填一模一樣的名字）<input data-f="limitGroup" type="text" value="${esc(s.limitGroup)}"></label><label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
 const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, soloOnly: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const teamMode = s => (s.soloOnly ? 'solo' : s.allowSolo ? 'both' : 'duo');
@@ -68,6 +68,8 @@ UI.actions['edit-plan'] = b => {
       /* 護航人數或計價方式一變，價格欄的名稱和單護價欄位跟著換 */
       const syncRows = () => { const hourly = $('#ep-billing', m).value === 'hourly'; $$('[data-row="sub"]', m).forEach(r => { const d = $('[data-f="duoOk"]', r); if (!d) return; const so = $('[data-f="allowSolo"]', r).checked, md = so && !d.checked ? 'solo' : so ? 'both' : 'duo'; $('.price-label', r).textContent = priceLabel(duo, hourly, md); $('.solo-price-field', r).hidden = hourly || md !== 'both'; }); };
       $('#ep-subs', m).addEventListener('change', e => { if (e.target.matches('[data-f="duoOk"],[data-f="allowSolo"]')) syncRows(); });
+      /* 沒勾「每個帳號限購」就把次數、期間、組名收起來：看得到這些欄位＝限購有開 */
+      $('#ep-subs', m).addEventListener('change', e => { if (e.target.matches('[data-f="limitOn"]')) $$('.limit-more', e.target.closest('.limit-box')).forEach(x => { x.hidden = !e.target.checked; }); });
       $('#ep-billing', m).addEventListener('change', e => {
         const hourly = e.target.value === 'hourly';
         syncRows();

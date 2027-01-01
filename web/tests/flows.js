@@ -2501,7 +2501,10 @@ test('K1 限購：老闆設每月 1 次→顧客買一次後項目停用並顯�
   await tab(boss, 'plans');
   await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
   const row = boss.locator('[data-row="sub"]').nth(0);
+  eq(await row.locator('[data-f="limitCount"]').isVisible(), false, '沒勾限購時次數欄位收起來');
+  eq(await row.locator('[data-f="limitGroup"]').isVisible(), false, '沒勾限購時組名欄位收起來');
   await row.locator('[data-f="limitOn"]').check();
+  eq(await row.locator('[data-f="limitCount"]').isVisible() && await row.locator('[data-f="limitPeriod"]').isVisible() && await row.locator('[data-f="limitGroup"]').isVisible(), true, '勾了才出現');
   await row.locator('[data-f="limitCount"]').fill('0');
   await boss.click('#ep-save');
   assert((await boss.textContent('#ep-err')).includes('限購次數'), '次數 0 沒擋下');
