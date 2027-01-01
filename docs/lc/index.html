@@ -4996,6 +4996,7 @@ const Texts = (() => {
   add('名稱與用語：身分名稱（改了之後全站都跟著換）', [
     ['role.customer', '顧客', '顧客'], ['role.player', '打手', '打手'], ['role.cs', '客服', '客服'], ['role.accountant', '會計', '會計'], ['role.boss', '老闆', '老闆']
   ]);
+  add('名稱與用語：單護、雙護的叫法（改了之後全站都跟著換）', [['term.solo', '單護（1 位打手）', '單護'], ['term.duo', '雙護（2 位打手）', '雙護']]);
   add('名稱與用語：訂單狀態（只改顯示的字）', ['待確認', '已排定', '進行中', '待顧客確認', '已結單', '有爭議', '已取消', '搶單中'].map(s => [`status.${s}`, s, s]));
   add('名稱與用語：選單與按鈕', [
     ['nav.plans', '上方選單：方案', '服務方案'], ['nav.players', '上方選單：打手', '打手名冊'], ['nav.reviews', '上方選單：評價', '顧客評價'], ['nav.pay', '上方選單：付款', '付款方式'], ['nav.me', '上方選單：訂單', '我的訂單'],
@@ -5090,7 +5091,7 @@ const Names = (() => {
   }
   /* 每次重畫後呼叫：名稱有改動才重掃整頁（改回預設時會還原） */
   function sync() {
-    const pairs = ROLES.map(r => [Texts.defaults[`role.${r}`], T(`role.${r}`)]).filter(([a, b]) => a !== b);
+    const pairs = [...ROLES.map(r => `role.${r}`), 'term.solo', 'term.duo'].map(k => [Texts.defaults[k], T(k)]).filter(([a, b]) => a !== b);
     const next = JSON.stringify(pairs);
     safe = null;
     if (next === signature) return;

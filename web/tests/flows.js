@@ -2270,6 +2270,44 @@ test('D1b 只能單護／只能雙護：老闆用兩個勾選框設定→只單�
   }
 });
 
+test('D1c 單護／雙護的叫法：老闆在網站文字改成單人／雙人→方案卡片、方案彈窗、預約都跟著換；改回預設就還原', async () => {
+  const lc = club('lc');
+  const pl = await plan('lc', '絕密護航單');
+  const before = (await one('select texts from club_settings where club_id = $1', [lc])).texts;
+  await sql('update flash_sales set active = false where club_id = $1', [lc]);
+  await sql('update club_settings set default_duo = true where club_id = $1', [lc]);
+  try {
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    await boss.click('.btn[data-tab="texts"]');
+    await boss.waitForSelector('#panel[data-panel="texts"]');
+    await boss.fill('[data-tx="term.solo"] [data-f]', '單人');
+    await boss.fill('[data-tx="term.duo"] [data-f]', '雙人');
+    await boss.click('[data-act="tx-save"]');
+    await boss.waitForSelector('#toasts .toast:has-text("文字已儲存")');
+    await idle(boss);
+    eq(await boss.inputValue('[data-tx="term.duo"] [data-f]'), '雙人', '設定欄位本身');
+    const me = await newCustomer('叫法客');
+    const c = await open({ user: me, view: 'mobile' });
+    await go(c, 'plans');
+    const card = await c.innerText(`[data-act="plan"][data-id="${pl.id}"]`);
+    assert(card.includes('雙人') && !card.includes('雙護'), '方案卡片：' + card);
+    await c.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    const modal = await c.innerText('.modal');
+    assert(modal.includes('雙人') && !modal.includes('雙護') && !modal.includes('單護'), '方案彈窗：' + modal);
+    await c.click('.modal [data-book]');
+    await c.waitForSelector('#sum-mode');
+    assert((await c.innerText('#sum-mode')).includes('雙人'), '訂單明細');
+    await noOverflow(c, '叫法 預約');
+    await sql('update club_settings set texts = $2 where club_id = $1', [lc, JSON.stringify(before)]);
+    await reload(c);
+    await go(c, 'plans');
+    assert((await c.innerText(`[data-act="plan"][data-id="${pl.id}"]`)).includes('雙護'), '改回預設要還原');
+  } finally {
+    await sql('update club_settings set texts = $2, default_duo = false where club_id = $1', [lc, JSON.stringify(before)]);
+  }
+});
+
 /* ---------- N. 開放給老闆調整的規則與名稱 ---------- */
 const saveSettings = async boss => {
   await boss.click('[data-act="save-settings"]');
