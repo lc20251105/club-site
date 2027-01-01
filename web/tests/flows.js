@@ -3074,6 +3074,16 @@ test('V6 字體大小：老闆設標題特小＋內文大→前台跟著變、�
       assert(now.h1 < std.h1 && now.h2 < std.h2 && now.h3 < std.h3, `${round} 標題沒變小 ${JSON.stringify(now)}`);
       assert(now.p > std.p && now.body > std.body && now.btn > std.btn, `${round} 內文沒變大 ${JSON.stringify(now)}`);
     }
+    /* 首頁大標題單獨調：只動 h1，其他標題不變；選回「跟著標題」就恢復 */
+    const mid = await fontSizes(guest);
+    await boss.click('[data-act="lk-size"][data-k="hero_size"][data-v="xl"]'); await idle(boss);
+    await reload(guest);
+    const hero = await fontSizes(guest);
+    assert(hero.h1 > mid.h1 * 1.5, `大標題沒有單獨變大 ${mid.h1}→${hero.h1}`);
+    eq(hero.h2, mid.h2, '其他標題不受大標題影響');
+    await boss.click('[data-act="lk-size"][data-k="hero_size"][data-v=""]'); await idle(boss);
+    await reload(guest);
+    eq((await fontSizes(guest)).h1, mid.h1, '跟著標題');
     await reload(other);
     eq(JSON.stringify(await fontSizes(other)), JSON.stringify(stdOther), '另一家不變');
     await guest.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });

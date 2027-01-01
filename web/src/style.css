@@ -93,7 +93,7 @@ main.admin-main{max-width:1600px}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:center;padding:14px 0 0}
 .hero .kicker{display:inline-flex;gap:8px;align-items:center;background:var(--cream);color:var(--cream-ink);font-weight:800;border-radius:99px;padding:4px 16px;margin-bottom:14px}
 .hero .kicker svg{width:18px;height:18px}
-.hero h1{margin-bottom:14px}
+.hero h1{margin-bottom:14px;font-size:calc(clamp(2.1rem,6vw,3.6rem) * var(--fs-hero-scale,var(--fs-head-scale)));text-wrap:balance;overflow-wrap:anywhere}
 .hero h1 em{font-style:normal;background:linear-gradient(transparent 62%,var(--cream) 62%);padding:0 4px}
 .hero-art>svg{width:100%;height:auto;max-height:440px}
 .float{animation:float 4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}

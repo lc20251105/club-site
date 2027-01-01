@@ -1,10 +1,13 @@
 /* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片、背景音樂 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50, headSize: '', bodySize: '' };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50, headSize: '', bodySize: '', heroSize: '' };
   /* 字體大小五段：代號 → 名稱、標題倍率、內文倍率。'' ＝標準（不寫任何 CSS，和原本完全一樣） */
   const SIZES = [['xs', '特小', 0.7, 0.85], ['s', '小', 0.85, 0.92], ['', '標準', 1, 1], ['l', '大', 1.15, 1.12], ['xl', '特大', 1.3, 1.25]];
   /* 不認得的值一律當標準 */
   const sizeKey = v => (SIZES.some(x => x[0] === v) ? v : '');
+  /* 首頁大標題可以單獨調：'' ＝跟著「標題大小」；其他是自己的倍率 */
+  const HERO = [['', '跟著標題', 0], ['xs', '特小', 0.6], ['s', '小', 0.8], ['m', '標準', 1], ['l', '大', 1.15], ['xl', '特大', 1.3]];
+  const heroKey = v => (HERO.some(x => x[0] === v) ? v : '');
   const scales = look => ({ head: SIZES.find(x => x[0] === sizeKey(look.headSize))[2], body: SIZES.find(x => x[0] === sizeKey(look.bodySize))[3] });
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
   const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
@@ -79,6 +82,8 @@ const Look = (() => {
     const z = scales(look), fs = {};
     if (z.head !== 1) fs['fs-head-scale'] = z.head;
     if (z.body !== 1) fs['fs-body-scale'] = z.body;
+    const hk = heroKey(look.heroSize);
+    if (hk) fs['fs-hero-scale'] = HERO.find(x => x[0] === hk)[2];
     return block(':root', v.light) + block(':root[data-theme="dark"]', v.dark) + block(':root', fs) + img;
   }
   const baseUrl = () => { const s = document.querySelector('script[src$="config.js"]'); return s ? s.src.replace(/config\.js.*$/, '') : ''; };
@@ -111,14 +116,14 @@ const Look = (() => {
     const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '',
       bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '',
       music_mode: l.musicMode, music_path: l.musicPath || '', music_volume: l.musicVolume,
-      head_size: l.headSize || '', body_size: l.bodySize || '', ...patch };
+      head_size: l.headSize || '', body_size: l.bodySize || '', hero_size: l.heroSize || '', ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
   const setPlanImage = (id, path) => q(sb.from('plans').update({ image_path: path }).eq('id', id));
   /* 選檔 → 縮圖 → 上傳到公開空間，回傳路徑 */
   const uploadPublic = data => Files.upload('public-images', Store.settings().clubId, data);
-  return { DEFAULT, SIZES, sizeKey, scales, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
+  return { DEFAULT, SIZES, sizeKey, HERO, heroKey, scales, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
 })();
 
 /* 有上傳 Logo 就用圖片，否則用鼠鼠 */
@@ -147,17 +152,20 @@ const ownBackground = look => `<div class="lk-own"><h4>自己的背景圖</h4><p
 const sizeRow = (k, title, cur) => `<div class="fs-row"><b>${title}</b><div class="fs-steps" role="group" aria-label="${title}">${Look.SIZES.map(([v, n]) => `<button class="fs-step${cur === v ? ' on' : ''}" data-act="lk-size" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}">${n}</button>`).join('')}</div></div>`;
 const sizeCard = (look, sample) => `<div class="card" data-look="size"><h3>字體大小</h3><p class="muted small">標題和內文分開調，點一下立刻套用到整個網站（含後台）。「標準」就是原本的大小。</p>
   ${sizeRow('head_size', '標題大小', Look.sizeKey(look.headSize))}${sizeRow('body_size', '內文大小', Look.sizeKey(look.bodySize))}
+  <div class="fs-row"><b>首頁大標題</b><div class="fs-steps" role="group" aria-label="首頁大標題">${Look.HERO.map(([v, n]) => `<button class="fs-step${Look.heroKey(look.heroSize) === v ? ' on' : ''}" data-act="lk-size" data-k="hero_size" data-v="${v}" aria-pressed="${Look.heroKey(look.heroSize) === v}">${n}</button>`).join('')}</div></div>
+  <p class="muted small">「首頁大標題」是首頁最上面那句標語，可以和其他標題分開調。</p>
   <div class="fs-preview" id="fs-preview" aria-label="字體大小預覽"><h2 class="fs-h">熱門方案</h2><p class="fs-p">這是一段內文：挑你想玩的方案，選打手和時間就能預約。</p><button class="btn fs-b" type="button">立即預約</button>
     ${sample ? planCard(sample, 0).replace('data-act="plan"', '').replace('role="button" tabindex="0"', '') : ''}</div>
-  <button class="btn sm soft" data-act="lk-size-reset"${Look.sizeKey(look.headSize) || Look.sizeKey(look.bodySize) ? '' : ' disabled'} style="margin-top:10px">恢復標準</button></div>`;
+  <button class="btn sm soft" data-act="lk-size-reset"${Look.sizeKey(look.headSize) || Look.sizeKey(look.bodySize) || Look.heroKey(look.heroSize) ? '' : ' disabled'} style="margin-top:10px">恢復標準</button></div>`;
 const saveSizes = patch => {
   if (!can('look')) return;
-  const local = { headSize: 'head_size' in patch ? patch.head_size : Look.get().headSize, bodySize: 'body_size' in patch ? patch.body_size : Look.get().bodySize };
+  const local = { headSize: 'head_size' in patch ? patch.head_size : Look.get().headSize, bodySize: 'body_size' in patch ? patch.body_size : Look.get().bodySize,
+    heroSize: 'hero_size' in patch ? patch.hero_size : Look.get().heroSize };
   Look.apply({ ...Look.get(), ...local }, false);   // 不等雲端，先看到效果
   act(() => Look.save(patch), '字體大小已套用');
 };
 UI.actions['lk-size'] = b => saveSizes({ [b.dataset.k]: b.dataset.v });
-UI.actions['lk-size-reset'] = () => saveSizes({ head_size: '', body_size: '' });
+UI.actions['lk-size-reset'] = () => saveSizes({ head_size: '', body_size: '', hero_size: '' });
 
 /* ---------- 背景音樂 ---------- */
 const AUDIO_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav' };
@@ -235,6 +243,6 @@ UI.actions['lk-reset'] = async () => {
   if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、背景圖、顏色、字體大小和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
   act(async () => {
     await q(sb.from('plans').update({ image_path: '' }).eq('club_id', Store.settings().clubId));
-    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '', bg_image_path: '', bg_image_mode: 'cover', bg_image_tone: '', head_size: '', body_size: '' });
+    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '', bg_image_path: '', bg_image_mode: 'cover', bg_image_tone: '', head_size: '', body_size: '', hero_size: '' });
   }, '已恢復預設外觀');
 };
