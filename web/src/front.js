@@ -67,11 +67,14 @@ const payBadge = o => (APP === 'site' && !reportOn() && o.payStatus === '已收�
 const payText = o => (o.wallet ? `儲值（本金 ${o.walletPrincipal}／贈 ${o.walletBonus}）` : methodName(o.payMethod));
 const minPrice = p => (p.subs.length ? Math.min(...p.subs.map(s => priceNow(p, s))) : 0);
 /* 預設雙護：單護最低價（沒有任何子方案開放單護就是 null）。計時單看基本時薪 */
-const minSolo = p => { const v = p.subs.filter(s => Orders.soloOk(p, s)).map(s => (p.billing === 'hourly' ? s.price : s.priceSolo)); return v.length ? Math.min(...v) : null; };
+const minSolo = p => { const v = p.subs.filter(s => Orders.soloOk(p, s)).map(s => (Orders.soloOnly(s) ? priceNow(p, s) : Orders.soloPrice(p, s))); return v.length ? Math.min(...v) : null; };
 const planFrom = p => {
   if (!Orders.duoDefault()) return `<span class="price">${money(minPrice(p))}<span class="small muted"> 起</span></span>`;
   const solo = minSolo(p), hourly = p.billing === 'hourly';
-  return `<span><span class="price"><span class="small">雙護${hourly ? '每位' : ''} </span>${money(minPrice(p))}<span class="small muted">${hourly ? '／時' : ''} 起</span></span>${solo == null ? '' : `<br><span class="small muted solo-from">單護 ${money(solo)}${hourly ? '／時' : ''} 起</span>`}</span>`;
+  /* 整個方案都只能單護：只出單護價，不出現雙護字樣 */
+  if (p.subs.length && p.subs.every(Orders.soloOnly)) return `<span class="price solo-from"><span class="small">單護 </span>${money(solo)}<span class="small muted">${hourly ? '／時' : ''} 起</span></span>`;
+  const duoSubs = p.subs.filter(s => !Orders.soloOnly(s)), duoMin = Math.min(...duoSubs.map(s => priceNow(p, s)));
+  return `<span><span class="price"><span class="small">雙護${hourly ? '每位' : ''} </span>${money(duoSubs.length ? duoMin : minPrice(p))}<span class="small muted">${hourly ? '／時' : ''} 起</span></span>${solo == null ? '' : `<br><span class="small muted solo-from">單護 ${money(solo)}${hourly ? '／時' : ''} 起</span>`}</span>`;
 };
 const stars = n => `<span class="star" aria-label="${esc(n)} 顆星">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
 const onToday = p => !!p.shifts[nowTpe().getDay()];

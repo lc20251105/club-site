@@ -3848,3 +3848,32 @@ test('35 現在推薦排序：一次寫好全部順序；只有該店老闆；�
   console.log(`\n結果：${pass} 通過、${fail} 失敗、${skip} 略過（共 ${tests.length}）`);
   process.exit(fail ? 1 : 0);
 })();
+
+test('36 只能單護：不帶人數就是 1 位、收牌價；要 2 位被擋；計時單照基本時薪；特價也適用；只有老闆能改；別的子方案不變', async () => {
+  const C = await duoClub('solo36');
+  assert.equal((await one('select solo_only v from sub_plans where id = $1', [C.subB])).v, false, '預設不是只單護');
+  for (const uid of [C.cs, C.acct, C.c1, C.p1u]) await as(uid, 'update sub_plans set solo_only = true where id = $1', [C.subB]).catch(() => {});
+  assert.equal((await one('select solo_only v from sub_plans where id = $1', [C.subB])).v, false, '只有老闆能改');
+  assert.equal((await q30(C)).team_size, 2, '原本是雙護');
+  await as(C.owner, 'update sub_plans set solo_only = true where id = $1', [C.subB]);
+  const q = await q30(C, { qty: 2 });
+  assert.deepEqual([q.team_size, q.amounts, q.due], [1, [1200], 1200]);
+  assert.equal((await q30(C, { team: 1 })).due, 600);
+  await rejects(q30(C, { team: 2 }), /只開放單護/);
+  const o = await bare(C);
+  assert.deepEqual([(await O(o.id)).team_size, (await slots(o.id)).map(x => x.amount)], [1, [600]]);
+  /* 計時單：只單護＝一位的基本時薪；指定打手照打手時薪 */
+  assert.equal((await q30(C, { plan: 'planC', qty: 2 })).due, 1200, '計時單原本兩位');
+  await as(C.owner, 'update sub_plans set solo_only = true where id = $1', [C.subC]);
+  const h = await q30(C, { plan: 'planC', qty: 2 });
+  assert.deepEqual([h.team_size, h.due], [1, 600]);
+  const rate = (await one('select hourly_rate r from players where id = $1', [C.p1])).r;
+  assert.equal((await q30(C, { plan: 'planC', qty: 2, players: ['p1'] })).due, rate * 2, '指定照打手時薪');
+  /* 特價：只單護的項目也吃特價 */
+  await rpc(C.owner, 'save_flash_sale', C.id, null, C.subB, 500, new Date(Date.now() - 6e4).toISOString(), new Date(Date.now() + 36e5).toISOString());
+  const f = await q30(C);
+  assert.deepEqual([f.team_size, f.due, f.flash.list_unit_price], [1, 500, 600]);
+  /* 關掉就回到雙護 */
+  await as(C.owner, 'update sub_plans set solo_only = false where id = $1', [C.subB]);
+  assert.equal((await q30(C)).team_size, 2);
+});

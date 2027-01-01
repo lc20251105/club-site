@@ -70,7 +70,7 @@ const Store = (() => {
 
   const mapPlan = p => ({ id: p.id, name: p.name, icon: p.icon, intro: p.intro, tags: p.tags, billing: p.billing, on: p.active, sort: p.sort,
     imagePath: p.image_path, image: Files.publicUrl(p.image_path),
-    subs: [...p.sub_plans].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(s => ({ id: s.id, name: s.name, price: s.price, priceDuo: s.price_duo, allowDuo: s.allow_duo, allowSolo: !!s.allow_solo, priceSolo: s.price_solo,
+    subs: [...p.sub_plans].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(s => ({ id: s.id, name: s.name, price: s.price, priceDuo: s.price_duo, allowDuo: s.allow_duo, allowSolo: !!s.allow_solo, soloOnly: !!s.solo_only, priceSolo: s.price_solo,
       desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitCount: s.limit_count, limitPeriod: s.limit_period || 'forever', limitGroup: s.limit_group, newOnly: !!s.new_only, freeDesignate: s.free_designate, rules: s.rules })),
     addons: [...p.addons].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(a => ({ id: a.id, name: a.name, price: a.price })) });
   const mapPlayer = p => ({ id: p.id, name: p.name, cat: p.category, cls: p.class, rating: null, score: null, age: p.age, tags: p.tags, bio: p.bio, roles: p.roles,

@@ -13,9 +13,13 @@ const Orders = (() => {
   const split = (total, n) => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
   /* 預設雙護（本店設定，雙人單功能開著才算）：sub.price 是雙護價（兩位合計），勾了可單護才有 1 位 */
   const duoDefault = () => feat('duo') && !!Store.settings().defaultDuo;
-  const soloOk = (plan, sub) => !!sub.allowSolo && (plan.billing === 'hourly' || sub.priceSolo != null);
+  /* soloOnly＝只能單護：price 就是單護價（計時單＝單護時薪），不出現雙護 */
+  const soloOnly = sub => !!sub.soloOnly;
+  const soloOk = (plan, sub) => soloOnly(sub) || (!!sub.allowSolo && (plan.billing === 'hourly' || sub.priceSolo != null));
+  /* 單護的牌價：只單護看 price；兩種都可時一口價看單護價，計時單看基本時薪 */
+  const soloPrice = (plan, sub) => (soloOnly(sub) || plan.billing === 'hourly' ? sub.price : sub.priceSolo);
   /* 這個子方案能選的人數，第一個是預設（和資料庫 app.quote 同一套規則） */
-  const sizes = (plan, sub) => (duoDefault() ? (soloOk(plan, sub) ? [2, 1] : [2])
+  const sizes = (plan, sub) => (soloOnly(sub) ? [1] : duoDefault() ? (soloOk(plan, sub) ? [2, 1] : [2])
     : feat('duo') && sub.allowDuo && (plan.billing === 'hourly' || sub.priceDuo != null) ? [1, 2] : [1]);
   const canDuo = (plan, sub) => sizes(plan, sub).includes(2);
 
@@ -80,5 +84,5 @@ const Orders = (() => {
   const openSlots = o => o.slots.filter(s => !s.playerId && !s.invite);
   const isBounty = o => feat('hall') && !!o.bounty && o.status === '待確認';
 
-  return { get, split, canDuo, duoDefault, soloOk, sizes, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
+  return { get, split, canDuo, duoDefault, soloOk, soloOnly, soloPrice, sizes, hoursList, toSlot, shiftRange, busy, busyHit, slotState, teamState, clash, onShift, availableFor, todayCount, startsAt, members, holders, slotMembers, involved, openSlots, isBounty, pname };
 })();

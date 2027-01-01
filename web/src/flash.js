@@ -16,7 +16,7 @@ const flashInfo = f => (flashState(f) === 'on'
   ? `${f.remaining != null ? `<b class="flash-left">剩 ${esc(f.remaining)} 單</b>・` : ''}<span class="flash-end">到 ${esc(flashTime(f.endsAt))} 截止</span>`
   : `<span class="flash-end">${esc(flashTime(f.startsAt))} 開始特價</span>`);
 /* 預設雙護又開放單護的子方案：講清楚特價不含單護 */
-const flashDuoOnly = (plan, sub) => (Orders.duoDefault() && Orders.soloOk(plan, sub) ? '<span class="small flash-duo-only">（特價僅限雙護）</span>' : '');
+const flashDuoOnly = (plan, sub) => (Orders.duoDefault() && Orders.soloOk(plan, sub) && !Orders.soloOnly(sub) ? '<span class="small flash-duo-only">（特價僅限雙護）</span>' : '');
 /* 子方案列裡的一行 */
 const flashLine = (plan, sub) => { const f = flashOf(plan, sub); return f ? `<br><span class="flash-line">${flashTag(f.label)} <span class="small">${flashInfo(f)}${f.perCount ? `・${flashPerText(f)}` : ''}</span></span>${flashDuoOnly(plan, sub)}` : ''; };
 const priceHTML = (plan, sub) => (flashOn(plan, sub) ? `<s class="was">${money(sub.price)}</s> <span class="now">${money(priceNow(plan, sub))}</span>` : money(sub.price));

@@ -23,10 +23,11 @@ UI.actions['toggle-plan'] = b => {
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
 /* 限購：次數、期間、同組共用、限新客。規則由資料庫在下單時執行 */
 const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f">次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f">期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label>${inp('limitGroup', '共用額度組名（選填，同名一起算）', s.limitGroup)}<label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
-const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, soloOnly: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
-const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
-const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
+const teamMode = s => (s.soloOnly ? 'solo' : s.allowSolo ? 'both' : 'duo');
+const priceLabel = (duo, hourly, mode) => (mode === 'solo' ? (hourly ? '基本時薪（單護）' : '單護價') : !duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
+const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly, teamMode(s))}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="duoOk"${s.soloOnly ? '' : ' checked'}>可雙護</label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo || s.soloOnly ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly || teamMode(s) !== 'both' ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
   ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 /* 可拖拉的表單列：拖的時候只剩這一行 */
@@ -40,7 +41,7 @@ UI.actions['edit-plan'] = b => {
   const duo = !!Store.settings().defaultDuo, hourlyNow = p.billing === 'hourly';
   const duoHelp = !duo ? '雙護總價和單護價相同時，顧客付的錢不變，由兩位打手平分（除不盡的 1 元給位置 1）；比單護價高就照雙護總價收再平分；留空表示不開放雙人。'
     : !feat('duo') ? '「雙人單」功能目前關閉：每張單都是 1 位打手、收這裡的「價格」，可單護與單護價用不到。重新打開後恢復預設雙護，「價格」就是雙護價。'
-      : '本店預設雙護：「雙護價」是兩位打手合計（平分，除不盡的 1 元給位置 1）。只有勾「可單護」的子方案能只找 1 位，收「單護價」（另外訂的價錢，不是自動對半）。限時特價只換雙護價。';
+      : '本店預設雙護：「雙護價」是兩位打手合計（平分，除不盡的 1 元給位置 1）。只有勾「可單護」的子方案能只找 1 位，收「單護價」（另外訂的價錢，不是自動對半）。限時特價只換雙護價。只勾「可單護」、不勾「可雙護」就是只能單護：上面的價格就是單護價（計時單＝一位的時薪），顧客不會看到雙護。';
   const hourlyHelp = duo && feat('duo') ? '計時單依打手時薪計價：雙護＝兩位時薪相加 × 時數；勾「可單護」就能只找 1 位，不用另外填單護價。' : '';
   UI.modal({
     title: p.id ? '編輯方案' : '新增方案', wide: true,
@@ -64,10 +65,12 @@ UI.actions['edit-plan'] = b => {
       $('#ep-image', m).addEventListener('change', async e => { if (!e.target.files[0]) return; const d = await readPicture(e.target.files[0], 'plan'); if (d) { image = picked = d; showImage(); } });
       $('#ep-imgdel', m).addEventListener('click', () => { image = picked = ''; $('#ep-image', m).value = ''; showImage(); });
       $('#ep-addsub', m).addEventListener('click', () => $('#ep-subs', m).insertAdjacentHTML('beforeend', subRow(BLANK_SUB, duo, $('#ep-billing', m).value === 'hourly')));
+      /* 護航人數或計價方式一變，價格欄的名稱和單護價欄位跟著換 */
+      const syncRows = () => { const hourly = $('#ep-billing', m).value === 'hourly'; $$('[data-row="sub"]', m).forEach(r => { const d = $('[data-f="duoOk"]', r); if (!d) return; const so = $('[data-f="allowSolo"]', r).checked, md = so && !d.checked ? 'solo' : so ? 'both' : 'duo'; $('.price-label', r).textContent = priceLabel(duo, hourly, md); $('.solo-price-field', r).hidden = hourly || md !== 'both'; }); };
+      $('#ep-subs', m).addEventListener('change', e => { if (e.target.matches('[data-f="duoOk"],[data-f="allowSolo"]')) syncRows(); });
       $('#ep-billing', m).addEventListener('change', e => {
         const hourly = e.target.value === 'hourly';
-        if (duo) $$('.price-label', m).forEach(x => { x.textContent = priceLabel(duo, hourly); });
-        $$('.solo-price-field', m).forEach(x => { x.hidden = hourly; });
+        syncRows();
         $('#ep-hourly-help', m).hidden = !(hourly && hourlyHelp);
       });
       $('#ep-addaddon', m).addEventListener('click', () => $('#ep-addons', m).insertAdjacentHTML('beforeend', addonRow({ name: '', price: 100 })));
@@ -77,18 +80,20 @@ UI.actions['edit-plan'] = b => {
         const badLimit = read('[data-row="sub"]').find(s => s.name && s.limitOn && !(Number.isInteger(Number(s.limitCount)) && Number(s.limitCount) >= 1));
         if (badLimit) { $('#ep-err', m).textContent = `「${badLimit.name}」的限購次數要是 1 以上的整數`; return; }
         const billing = $('#ep-billing', m).value;
-        const subs = read('[data-row="sub"]').filter(s => s.name);
+        const subs = read('[data-row="sub"]').filter(s => s.name).map(s => (duo ? { ...s, noTeam: !s.duoOk && !s.allowSolo, allowSolo: s.allowSolo && s.duoOk, soloOnly: s.allowSolo && !s.duoOk } : s));
+        const noTeam = subs.find(s => s.noTeam);
+        if (noTeam) { $('#ep-err', m).textContent = `「${noTeam.name}」的「可雙護」「可單護」至少要勾一個`; return; }
         const addons = read('[data-row="addon"]').filter(a => a.name);
         if (!name || !subs.length) { $('#ep-err', m).textContent = '請填方案名稱，並至少一個子方案'; return; }
         const soloValue = s => { const v = Number(s.priceSolo); return Number.isInteger(v) && v > 0 ? v : null; };
         const noSolo = duo && billing !== 'hourly' && subs.find(s => s.allowSolo && soloValue(s) == null);
-        if (noSolo) { $('#ep-err', m).textContent = `「${noSolo.name}」勾了可單護，請填單護價（大於 0 的整數）`; return; }
+        if (noSolo) { $('#ep-err', m).textContent = `「${noSolo.name}」兩種都勾了，請填單護價（大於 0 的整數）`; return; }
         /* 預設雙護的店只改雙護價與單護欄位；雙護總價原本就跟價格相同（或新子方案）才一起跟著改，之後切回原本模式才不會對不上 */
         const priceFields = s => {
           const price = toMoney(s.price);
           if (!duo) return { price, price_duo: s.priceDuo === '' ? null : toMoney(s.priceDuo), allow_duo: s.allowDuo };
           const old = p.subs.find(x => x.id && x.id === s.id);
-          return { price, allow_solo: s.allowSolo, price_solo: soloValue(s), ...(!old ? { price_duo: price, allow_duo: true } : old.priceDuo === old.price ? { price_duo: price } : {}) };
+          return { price, allow_solo: s.allowSolo, solo_only: s.soloOnly, price_solo: soloValue(s), ...(!old ? { price_duo: price, allow_duo: true } : old.priceDuo === old.price ? { price_duo: price } : {}) };
         };
         const data = { club_id: clubId(), name, icon: $('#ep-icon', m).value, intro: $('#ep-intro', m).value.trim(), tags: splitList($('#ep-tags', m).value), billing, active: $('#ep-on', m).checked };
         const ok = await act(async () => {

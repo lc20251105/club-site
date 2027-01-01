@@ -1,11 +1,12 @@
 /* 方案彈窗與四步驟預約精靈 */
 const subPrice = (plan, sub) => {
   const hourly = plan.billing === 'hourly';
+  if (Orders.soloOnly(sub)) return `<span class="small">單護 </span>${priceHTML(plan, sub)}<span class="small muted">／${hourly ? '小時' : esc(sub.unit)}</span>`;
   if (!Orders.duoDefault()) return `${priceHTML(plan, sub)}<span class="small muted">／${hourly ? '小時起' : esc(sub.unit)}</span>`;
   return `<span class="small">雙護${hourly ? '每位' : ''} </span>${priceHTML(plan, sub)}<span class="small muted">／${hourly ? '小時起' : esc(sub.unit)}</span>${Orders.soloOk(plan, sub) ? `<br><span class="small muted solo-price">${hourly ? '可單護' : `單護 ${money(sub.priceSolo)}`}</span>` : ''}`;
 };
 /* 子方案說明裡的人數那一行 */
-const teamLine = (p, s) => (Orders.duoDefault() ? (Orders.soloOk(p, s) ? '可選雙護（預設）或單護' : '雙護（2 位打手）')
+const teamLine = (p, s) => (Orders.soloOnly(s) ? '單護（1 位打手）' : Orders.duoDefault() ? (Orders.soloOk(p, s) ? '可選雙護（預設）或單護' : '雙護（2 位打手）')
   : Orders.canDuo(p, s) ? `可雙護${p.billing === 'hourly' ? '' : `（兩位共 ${money(duoNow(p, s))}）`}` : '限 1 位打手');
 const qtyStepper = (unit, qty, act) => `<div class="row qty"><b>數量（${esc(unit)}）</b><button class="iconbtn" ${act} data-d="-1" aria-label="減少">－</button><b class="qtyn">${esc(qty)}</b><button class="iconbtn" ${act} data-d="1" aria-label="增加">＋</button></div>`;
 const radioCard = (on, attrs, title, desc, right = '') => `<button type="button" class="pick radio${on ? ' on' : ''}" role="radio" aria-checked="${on}" ${attrs}><span class="mark" aria-hidden="true">✓</span><span class="grow"><b>${title}</b>${desc ? `<br><span class="small muted">${desc}</span>` : ''}</span>${right ? `<span class="right">${right}</span>` : ''}</button>`;
@@ -24,7 +25,7 @@ UI.actions.plan = btn => {
     title: p.name,
     body: `${safeImage(p.image) ? `<img class="plan-banner" src="${p.image}" alt="">` : ''}<p>${esc(p.intro)}</p><h4>選子方案</h4><div class="stack subs" role="radiogroup">${p.subs.map((s, i) => radioCard(i === sel.sub, `data-sub="${i}"${soldOut(s) ? ' disabled' : ''}`, esc(s.name), `${esc(s.desc)}${p.billing === 'hourly' ? '' : `<br><span class="dur">${durText(s.hours, s.hoursMin)}</span>`}<br>${teamLine(p, s)} ${freeTag(s)}${limitLine(s)}${flashLine(p, s)}`, `<b class="price">${subPrice(p, s)}</b>`)).join('')}</div>
       <div id="pm-rules"></div>
-      ${p.billing === 'hourly' ? `<p class="small muted" style="margin-top:10px">${HOURLY_NOTE}。未指定用上面的基本時薪。${Orders.duoDefault() ? '雙護是兩位打手的時薪相加。' : ''}</p>` : ''}
+      ${p.billing === 'hourly' ? `<p class="small muted" style="margin-top:10px">${HOURLY_NOTE}。未指定用上面的基本時薪。${Orders.duoDefault() && !p.subs.every(Orders.soloOnly) ? '雙護是兩位打手的時薪相加。' : ''}</p>` : ''}
       <div id="pm-qty" style="margin-top:14px"></div>${addonChecks(p, [], 'data-addon')}<p class="small" id="pm-flash-used" role="status"></p><p class="err" id="pm-limit" role="status"></p>`,
     foot: `<div class="subtotal">小計 <b class="price" id="pm-total">…</b></div><button class="btn" data-book>預約這個方案</button>`,
     onMount: m => {
@@ -113,12 +114,12 @@ function summaryHTML() {
   return `<aside class="card summary" id="summary"><h3>訂單明細</h3>
     <div class="kv"><span>方案</span><b>${p ? esc(p.name) : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>子方案</span><b>${esc(sb.name)} × ${esc(s.qty)}${esc(sb.unit)}</b></div>` : ''}
-    ${p && Orders.duoDefault() ? `<div class="kv"><span>護航</span><b id="sum-mode">${s.teamSize === 2 ? '雙護（2 位打手）' : '單護（1 位打手）'}</b></div>` : ''}
+    ${p && (Orders.duoDefault() || Orders.soloOnly(sb)) ? `<div class="kv"><span>護航</span><b id="sum-mode">${s.teamSize === 2 ? '雙護（2 位打手）' : '單護（1 位打手）'}</b></div>` : ''}
     ${qt ? qt.amounts.map((a, i) => `<div class="kv"><span>${qt.team_size === 2 ? `位置 ${i + 1}` : '打手'}・${esc(playerName(s.players[i]))}</span><b data-amount="${i}">${money(a - qt.fees[i])}</b></div>${qt.fees[i] ? `<div class="kv fee"><span>指定費（${esc(playerName(s.players[i]))}）</span><b>+${money(qt.fees[i])}</b></div>` : ''}`).join('') : ''}
     ${addonNames.map(a => `<div class="kv"><span>加購：${esc(a.name)}</span><b>${money(a.price)}</b></div>`).join('')}
     ${fl ? `<div class="kv flash-sum" id="sum-flash"><span>${flashTag(fl.label)}</span><b><s class="was">${money(fl.list_total)}</s> ${money(fl.total)}</b></div><p class="small muted" style="margin:2px 0">${fl.remaining != null ? `剩 ${esc(fl.remaining)} 單・` : ''}到 ${esc(flashTime(fl.ends_at))} 截止，以送出預約的時間為準。</p>` : ''}
     ${qt && qt.flash_used_up ? `<p class="small" id="sum-flash-used" style="margin:2px 0">${FLASH_USED}</p>` : ''}
-    ${p && s.teamSize === 1 && Orders.duoDefault() && flashOn(p, sb) ? '<p class="small muted" id="sum-solo-noflash" style="margin:2px 0">限時特價僅限雙護，單護照單護價。</p>' : ''}
+    ${p && s.teamSize === 1 && Orders.duoDefault() && !Orders.soloOnly(sb) && flashOn(p, sb) ? '<p class="small muted" id="sum-solo-noflash" style="margin:2px 0">限時特價僅限雙護，單護照單護價。</p>' : ''}
     <div class="kv"><span>時間</span><b>${s.hour != null ? `${esc(fmtDate(s.date))} ${hourLabel(s.hour)}` : '尚未選擇'}</b></div>
     ${p ? `<div class="kv"><span>時數</span><b id="sum-dur">${durText(Booking.duration(), sb.hoursMin)}</b></div>${Booking.isLong() ? `<p class="small">${LONG_NOTE}。</p>` : ''}` : ''}
     <div class="kv total"><span>應付金額</span><span class="price" id="due">${qt ? money(qt.due) : p ? '計算中…' : money(0)}</span></div>
@@ -144,7 +145,8 @@ function stepPlayer() {
   };
   const chip = (n, label) => `<button class="chip${s.teamSize === n ? ' on' : ''}" role="radio" aria-checked="${s.teamSize === n}" data-act="bteam" data-n="${n}">${label}</button>`;
   const price = v => (hourly ? '' : ` ${money(v * s.qty)}`);
-  const sizes = Orders.duoDefault()
+  const sizes = Orders.soloOnly(sb) ? '<p class="small" id="bk-solo-only">單護：由 1 位打手護航。</p>'
+    : Orders.duoDefault()
     ? (Orders.soloOk(p, sb) ? `<div class="chips" role="radiogroup" aria-label="打手人數">${chip(2, `雙護${price(priceNow(p, sb))}（預設）`)}${chip(1, `單護${price(sb.priceSolo)}`)}</div>`
       : '<p class="small" id="bk-duo-only">雙護：由 2 位打手一起護航，價錢是兩位合計。</p>')
     : `<div class="chips" role="radiogroup" aria-label="打手人數"><button class="chip${s.teamSize === 1 ? ' on' : ''}" data-act="bteam" data-n="1">1 位打手</button>${duo ? `<button class="chip${s.teamSize === 2 ? ' on' : ''}" data-act="bteam" data-n="2">2 位打手（雙護）</button>` : ''}</div>

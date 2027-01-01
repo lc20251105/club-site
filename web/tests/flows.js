@@ -2140,7 +2140,7 @@ test('D1 預設雙護：老闆勾可單護並定單護價→卡片兩個價錢�
     await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
     const row = boss.locator(`[data-row="sub"][data-id="${a.id}"]`);
     const text = await row.textContent();
-    assert(text.includes('雙護價（預設）') && text.includes('單護價') && text.includes('可單護'), '編輯欄位標籤：' + text);
+    assert(text.includes('雙護價（預設）') && text.includes('單護價') && text.includes('可單護') && text.includes('可雙護'), '編輯欄位標籤：' + text);
     eq(await row.locator('[data-f="priceDuo"]').count(), 0, '原本的雙護總價欄位收起');
     await boss.selectOption('#ep-billing', 'hourly');
     eq(await row.locator('[data-f="priceSolo"]').isVisible(), false, '計時單不填單護價');
@@ -2215,6 +2215,58 @@ test('D1 預設雙護：老闆勾可單護並定單護價→卡片兩個價錢�
   } finally {
     await sql('update club_settings set default_duo = false, feat_duo = true where club_id = $1', [lc]);
     await sql('update sub_plans set allow_solo = false, price_solo = null where club_id = $1', [lc]);
+  }
+});
+
+test('D1b 只能單護／只能雙護：老闆用兩個勾選框設定→只單護的項目顧客只看到單護價、小計是一位的錢、直接開一個位置；都不勾不能存', async () => {
+  const lc = club('lc'), money = n => `$${n.toLocaleString('en-US')}`;
+  const pl = await plan('lc', '絕密護航單');
+  const [a, b] = await sql('select id, price from sub_plans where plan_id = $1 order by sort limit 2', [pl.id]);
+  await sql('update flash_sales set active = false where club_id = $1', [lc]);
+  await sql('update club_settings set default_duo = true where club_id = $1', [lc]);
+  try {
+    const boss = await open({ user: 'owner', admin: true, view: 'mobile' });
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
+    const row = boss.locator(`[data-row="sub"][data-id="${a.id}"]`);
+    eq([await row.locator('[data-f="duoOk"]').isChecked(), await row.locator('[data-f="allowSolo"]').isChecked()].join(), 'true,false', '既有項目＝只雙護');
+    await row.locator('[data-f="duoOk"]').uncheck();
+    await boss.click('#ep-save');
+    assert((await boss.textContent('#ep-err')).includes('至少要勾一個'), '都不勾要擋');
+    await row.locator('[data-f="allowSolo"]').check();
+    eq(await row.locator('.price-label').textContent(), '單護價', '價格欄改叫單護價');
+    eq(await row.locator('[data-f="priceSolo"]').isVisible(), false, '只單護不用另填單護價');
+    await noOverflow(boss, '只單護 編輯');
+    await shot(boss, 'solo-only-editor-mobile');
+    await boss.click('#ep-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    const saved = await one('select price, allow_solo, solo_only from sub_plans where id = $1', [a.id]);
+    eq([saved.price, saved.allow_solo, saved.solo_only].join(), [a.price, false, true].join(), '子方案');
+    eq((await one('select solo_only v from sub_plans where id = $1', [b.id])).v, false, '別的子方案不變');
+    /* 再打開：勾選狀態還在 */
+    await reload(boss); await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${pl.id}"]`);
+    eq([await row.locator('[data-f="duoOk"]').isChecked(), await row.locator('[data-f="allowSolo"]').isChecked()].join(), 'false,true', '重開仍是只單護');
+
+    const me = await newCustomer('只單護客');
+    const c = await open({ user: me, view: 'mobile' });
+    await go(c, 'plans');
+    await c.click(`[data-act="plan"][data-id="${pl.id}"]`);
+    const subText = await c.textContent('.modal [data-sub="0"]');
+    assert(subText.includes('單護') && !subText.includes('雙護'), '只單護的子方案不出現雙護：' + subText);
+    assert((await c.textContent('.modal [data-sub="1"]')).includes('雙護'), '另一個仍是雙護');
+    await c.waitForFunction(v => document.querySelector('#pm-total').textContent === v, money(a.price));
+    await noOverflow(c, '只單護 方案彈窗');
+    await shot(c, 'solo-only-plan-mobile');
+    await c.click('.modal [data-book]');
+    await c.waitForSelector('#bk-solo-only');
+    eq(await c.locator('[data-act="bteam"]').count(), 0, '沒有人數可選');
+    eq(await c.locator('.positions .pos').count(), 0, '只有一個位置');
+    await c.waitForFunction(v => document.querySelector('#due').textContent === v, money(a.price));
+    eq(await c.textContent('#sum-mode'), '單護（1 位打手）', '明細');
+  } finally {
+    await sql('update club_settings set default_duo = false, feat_duo = true where club_id = $1', [lc]);
+    await sql('update sub_plans set allow_solo = false, price_solo = null, solo_only = false where club_id = $1', [lc]);
   }
 });
 
