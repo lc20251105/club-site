@@ -17,10 +17,17 @@ const RULE_DEFAULTS = {
   self_cancel_hours: 0, cs_cancel_closed: false, cs_refund: false,
   relay_max: 4, extend_choices: [30, 60, 120], locked_pickable: false, player_can_quit: true, player_sees_contact: true, report_shot_required: true,
   player_min_age: 0, show_player_age: true,
-  acct_players: false, acct_plans: false,
   tip_min: 1, tip_max: 0, tip_choices: [50, 100, 200]
 };
 const rule = k => Store.settings().rules[k];
+/* 權限表：可以勾的頁面，和客服／會計的預設值（要和資料庫 app.perm_pages()／app.page_default() 一樣；資料庫另外再檢查） */
+const PERM_PAGES = ['dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'plans', 'players'];
+const PERM_DEFAULTS = {
+  cs: ['dispatch', 'orders', 'customers', 'hall', 'ratings'],
+  accountant: ['dispatch', 'customers', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings']
+};
+/* perms 只存和預設不同的格子 */
+const permOn = (perms, r, page) => { const v = ((perms || {})[r] || {})[page]; return typeof v === 'boolean' ? v : (PERM_DEFAULTS[r] || []).includes(page); };
 const Store = (() => {
   const PREF = `club.${CFG.clubSlug}.`;
   const POLL_MS = 3500;
@@ -29,7 +36,7 @@ const Store = (() => {
   const setPref = (k, v) => { memPref[k] = v; try { window.localStorage.setItem(PREF + k, v); } catch (e) { /* 沒有 localStorage 就只記在記憶體 */ } };
 
   /* 老闆可調的規則（club_settings.rules，只存改過的鍵）；預設值要和資料庫 app.rule_defaults() 一樣 */
-  const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, tierOn: false, tiers: [], texts: {}, features: {} });
+  const emptySettings = () => ({ rules: { ...RULE_DEFAULTS }, perms: {}, clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, tierOn: false, tiers: [], texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
     flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [], featured: [] });
@@ -153,7 +160,7 @@ const Store = (() => {
       q(mine('featured_items').order('sort').order('created_at').order('id'))
     ]);
     const look = cs.look || {};
-    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
+    Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, perms: cs.perms || {}, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
       payments: pays.map(m => ({ id: m.id, name: m.name, desc: m.description, account: m.account, on: m.active, sort: m.sort })),
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '',
@@ -227,10 +234,16 @@ const Store = (() => {
           next.customers = (await fetchAll(() => mine('customers').order('created_at').order('id'))).map(cmap);
           next.accounts = await rpc('account_list', { p_club: cid });
         }
-        if (money) {
-          next.topups = await fetchAll(() => mine('wallet_topups').eq('status', '已回報').order('created_at').order('id'));
-          const [exp, pps, cp] = await Promise.all([fetchAll(() => mine('expenses').order('spent_on', { ascending: false }).order('id')), fetchAll(() => mine('player_private').order('player_id')), q(mine('club_private').single())]);
+        /* 這個帳號（任一身分）在權限表上有沒有其中一頁：有才去讀那一頁要的資料 */
+        const may = (...pages) => owner || (APP === 'admin' && ['cs', 'accountant'].some(r => roles.includes(r) && pages.some(p => permOn(cs.perms, r, p))));
+        if (may('pending')) next.topups = await fetchAll(() => mine('wallet_topups').eq('status', '已回報').order('created_at').order('id'));
+        if (may('expenses', 'export')) {
+          const exp = await fetchAll(() => mine('expenses').order('spent_on', { ascending: false }).order('id'));
           next.expenses = exp.map(e => ({ id: e.id, date: e.spent_on, item: e.item, amount: e.amount, cat: e.category, note: e.note }));
+        }
+        /* 抽成設定不在權限表裡：照舊只有老闆和會計讀得到 */
+        if (money) {
+          const [pps, cp] = await Promise.all([fetchAll(() => mine('player_private').order('player_id')), q(mine('club_private').single())]);
           pps.forEach(pp => { const p = next.players.find(x => x.id === pp.player_id); if (p) { p.userId = pp.user_id; p.rate = pp.commission_pct == null ? null : Number(pp.commission_pct); } });
           next.settings.rate = Number(cp.commission_pct); next.settings.rateNote = cp.rate_note; next.settings.feeCommissioned = cp.fee_commissioned; next.settings.tierOn = !!cp.tier_on; next.settings.tiers = cp.tiers || [];
         }

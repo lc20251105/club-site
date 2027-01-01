@@ -115,9 +115,11 @@ const Accounts = (() => {
     });
   };
 
-  /* ---------- 薪資設定（老闆、會計） ---------- */
+  /* ---------- 薪資設定（老闆、有「薪資」頁的員工） ---------- */
+  /* 客服拿到「薪資」頁時，自己的和會計的薪水資料庫不收（只有老闆能改），按鈕直接換成說明 */
+  const lockedPay = a => (roleNow() !== 'cs' ? '' : a.roles.includes('accountant') ? '會計的薪水只有老闆可以調整。' : a.user_id === Store.me.userId ? '不能改自己的薪資，請找老闆。' : '');
   function paySettings() {
-    if (!['boss', 'accountant'].includes(roleNow())) return '';
+    if (!allow('payroll')) return '';
     const month = Admin.month;
     const staff = Store.list('accounts').filter(a => a.roles.some(r => r !== 'customer'));
     return `<section style="margin-top:24px" id="paysettings"><h3>固定薪資設定</h3><p class="small muted">金額空白＝沒有固定薪資（打手仍照分潤算）。時薪與按單要填${esc(monthLabel(month))}的時數／單數。</p><div class="grid">${staff.map(a => {
@@ -127,11 +129,11 @@ const Accounts = (() => {
         <div class="form-grid" style="margin-top:8px"><label class="f">計薪方式<select data-pay="type">${options(Object.entries(PAY_TYPES), type)}</select></label>
         <label class="f">金額<input type="number" min="0" step="1" data-pay="amount" value="${pay && pay.amount != null ? esc(pay.amount) : ''}"></label>
         <label class="f">${type === 'monthly' ? '時數／單數' : UNIT_LABEL[type]}<input type="number" min="0" step="0.5" data-pay="units" value="${units ? esc(Number(units.units)) : ''}"></label></div>
-        <button class="btn sm" style="margin-top:10px" data-act="pay-save">儲存</button></article>`;
+        ${lockedPay(a) ? `<p class="small muted" style="margin:10px 0 0">${lockedPay(a)}</p>` : '<button class="btn sm" style="margin-top:10px" data-act="pay-save">儲存</button>'}</article>`;
     }).join('') || '<p class="muted">還沒有員工。</p>'}</div></section>`;
   }
   UI.actions['pay-save'] = b => {
-    if (!['boss', 'accountant'].includes(roleNow())) return;
+    if (!allow('payroll')) return;
     const card = b.closest('[data-user]'), v = k => $(`[data-pay="${k}"]`, card).value;
     const club_id = Store.settings().clubId, user_id = card.dataset.user, month = Admin.month;
     const amount = v('amount') === '' ? null : Math.max(0, Math.round(+v('amount')));

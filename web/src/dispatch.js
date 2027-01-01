@@ -2,7 +2,7 @@
 const Dispatch = {
   assign(id) {
     const o = Orders.get(id);
-    if (!o || !isStaff()) return;
+    if (!o || !canMove()) return;
     const free = Orders.availableFor(o);
     const empty = o.slots.map((s, i) => [s, i]).filter(([s]) => !s.playerId);
     UI.modal({
@@ -24,7 +24,7 @@ const Dispatch = {
   },
   post(id) {
     const o = Orders.get(id);
-    if (!o || !isStaff()) return;
+    if (!o || !canMove()) return;
     const solo = o.teamSize === 2 && Orders.openSlots(o).length === 2;
     UI.modal({
       title: `發到搶單大廳 ${o.no}`,
@@ -55,7 +55,7 @@ PANELS.dispatch = el => {
   el.innerHTML = `<h2>派單台</h2>
   ${Overdue.staffHTML()}
   ${unfilled.length ? `<section id="relay-missing" style="margin-bottom:24px"><h3>接力單比例未填（${unfilled.length}）</h3><div class="grid">${unfilled.map(o => `<article class="card stripe" style="--stripe:var(--danger)" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${o.slots.map((s, i) => (Relay.warning(s) ? `<p class="err">位置 ${i + 1}（${esc(Orders.slotMembers(s).map(Orders.pname).join('→'))}）：${esc(Relay.warning(s))}</p>` : '')).join('')}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('')}</div></section>` : ''}
-  <section id="disputes"><h3>爭議（${disputes.length}）</h3><div class="grid">${disputes.map(o => `<article class="card stripe" style="--stripe:var(--danger)" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="kv"><span>顧客說明</span><b>${esc(o.dispute.reason)}</b></div><div class="row" style="margin-top:12px">${roleNow() === 'accountant' ? '' : act('resolve', o, '裁定爭議')}${det(o)}</div></article>`).join('') || '<p class="muted">目前沒有爭議。</p>'}</div></section>
+  <section id="disputes"><h3>爭議（${disputes.length}）</h3><div class="grid">${disputes.map(o => `<article class="card stripe" style="--stripe:var(--danger)" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="kv"><span>顧客說明</span><b>${esc(o.dispute.reason)}</b></div><div class="row" style="margin-top:12px">${canHandle() ? act('resolve', o, '裁定爭議') : ''}${det(o)}</div></article>`).join('') || '<p class="muted">目前沒有爭議。</p>'}</div></section>
   <section id="openlist" style="margin-top:24px"><h3>待安排（${open.length}）</h3><div class="grid">${open.map(o => {
     const left = Orders.startsAt(o) - nowTpe();
     const urgent = left < 3 * 3600000;
@@ -66,7 +66,7 @@ PANELS.dispatch = el => {
   }).join('') || '<p class="muted">每張單都有人了。</p>'}</div></section>
   ${confirmRequired() || waiting.length ? `<section style="margin-top:24px"><h3>待顧客確認（${waiting.length}）</h3><div class="grid">${waiting.map(o => `<article class="card stripe" data-order="${esc(o.id)}"><div class="row between"><b>${esc(o.no)}</b>${statusBadge(o)}</div>${head(o)}<div class="row" style="margin-top:12px">${det(o)}</div></article>`).join('') || '<p class="muted">沒有。</p>'}</div></section>` : ''}`;
 };
-UI.actions.uninvite = b => { if (isStaff()) act(() => rpc('cancel_invite', { p_order: b.dataset.id, p_slot: +b.dataset.i }), '已取消邀請'); };
+UI.actions.uninvite = b => { if (canMove()) act(() => rpc('cancel_invite', { p_order: b.dataset.id, p_slot: +b.dataset.i }), '已取消邀請'); };
 
 /* ---------- 搶單大廳 ---------- */
 /* 打手的大廳卡片（能不能接、扣抽成後可拿多少）由伺服器給 */

@@ -3541,7 +3541,7 @@ test('M3 老闆更換顧客手機號碼：新號碼＋原密碼登入看得到�
   return no;
 });
 
-test('AC1 會計權限：預設沒有方案／打手分頁→老闆打開兩個開關→會計改方案價錢與打手指定費（資料庫跟著變）；抽成欄位與體驗單勾選框看不到；關回去分頁收起', async () => {
+test('AC1 會計權限：預設沒有方案／打手分頁→老闆在權限表幫會計打勾→會計改方案價錢與打手指定費（資料庫跟著變）；抽成欄位與體驗單勾選框看不到；關回去分頁收起', async () => {
   const lc = club('lc');
   let planId, playerId;
   try {
@@ -3558,13 +3558,13 @@ test('AC1 會計權限：預設沒有方案／打手分頁→老闆打開兩個�
 
     const boss = await open({ user: 'owner', admin: true });
     await tab(boss, 'settings');
-    for (const k of ['acct_players', 'acct_plans']) {
-      eq(await boss.inputValue(`#st-r-${k}`), 'no', `${k} 預設`);
-      await boss.selectOption(`#st-r-${k}`, 'yes');
+    for (const k of ['players', 'plans']) {
+      eq(await boss.isChecked(`#st-perms tr[data-page="${k}"] [data-perm="accountant"]`), false, `${k} 預設`);
+      await boss.check(`#st-perms tr[data-page="${k}"] [data-perm="accountant"]`);
     }
     await saveSettings(boss);
-    const rules = (await one('select rules from club_settings where club_id = $1', [lc])).rules;
-    assert(rules.acct_players === true && rules.acct_plans === true, '規則沒存好 ' + JSON.stringify(rules));
+    const perms = (await one('select perms from club_settings where club_id = $1', [lc])).perms;
+    assert(perms.accountant.players === true && perms.accountant.plans === true, '權限表沒存好 ' + JSON.stringify(perms));
 
     await reload(acc);
     eq((await tabsOf()).join(), [...before, 'plans', 'players'].join(), '只多兩個分頁');
@@ -3612,14 +3612,137 @@ test('AC1 會計權限：預設沒有方案／打手分頁→老闆打開兩個�
     await boss.waitForSelector('[data-row="sub"] [data-f="tierCount"]');
     await closeModals(boss);
 
-    await resetRules();
+    await sql("update club_settings set perms = '{}' where club_id = $1", [lc]);
     await reload(acc);
     eq((await tabsOf()).join(), before.join(), '關回去');
     return '會計改價 $360、指定費 $135；抽成 22% 與體驗單不變';
   } finally {
-    await resetRules();
+    await sql("update club_settings set perms = '{}' where club_id = $1", [club('lc')]);
     await sql("update club_private set tier_on = false, tiers = '[]'");
     if (planId) await sql('delete from plans where id = $1', [planId]);
     if (playerId) await sql('delete from players where id = $1', [playerId]);
   }
+});
+
+/* ---------- AC. 權限表 ---------- */
+const resetPerms = () => sql("update club_settings set perms = '{}' where club_id = $1", [club('lc')]);
+const permsOf = async () => (await one('select perms from club_settings where club_id = $1', [club('lc')])).perms;
+const sideTabs = p => p.$$eval('.side [data-tab]', x => x.map(b => b.dataset.tab));
+const permBox = (r, page) => `#st-perms tr[data-page="${page}"] [data-perm="${r}"]`;
+const apiDenied = async (user, fn, args) => {
+  try { await api(user, fn, args); } catch (e) { return assert(/permission|權限|denied/i.test(e.message), `${user} ${fn} 的錯誤不是權限錯誤：${e.message}`); }
+  assert(false, `${user} 直接呼叫 ${fn} 應該被拒絕`);
+};
+
+test('AC2 權限表：老闆取消客服「顧客」→分頁消失、直接呼叫也被拒；給客服「帳務表」→看得到、打得開、改得了；恢復預設；手機不橫向溢出', async () => {
+  const lc = club('lc');
+  try {
+    await resetPerms();
+    const cs = await open({ user: 'cs', admin: true });
+    const before = await sideTabs(cs);
+    assert(before.includes('customers') && !before.includes('ledger'), '客服預設分頁 ' + before);
+    await api('cs', 'customer_list', { p_club: lc });
+    await apiDenied('cs', 'money_summary', { p_club: lc, p_month: '2026-01' });
+
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    eq(await boss.isChecked(permBox('cs', 'customers')), true, '客服顧客預設打勾');
+    eq(await boss.isChecked(permBox('cs', 'ledger')), false, '客服帳務預設沒勾');
+    eq(await boss.isChecked(permBox('accountant', 'ledger')), true, '會計帳務預設打勾');
+    await boss.uncheck(permBox('cs', 'customers'));
+    await saveSettings(boss);
+    eq(JSON.stringify(await permsOf()), JSON.stringify({ cs: { customers: false } }), '只存和預設不同的格子');
+    await reload(cs);
+    eq((await sideTabs(cs)).join(), before.filter(t => t !== 'customers').join(), '只少了顧客');
+    await apiDenied('cs', 'customer_list', { p_club: lc });
+
+    await tab(boss, 'settings');
+    await boss.check(permBox('cs', 'ledger'));
+    await saveSettings(boss);
+    await reload(cs);
+    assert((await sideTabs(cs)).includes('ledger'), '客服要看到帳務表');
+    await tab(cs, 'ledger');
+    await cs.waitForSelector('#money-views #mv-cash');
+    await api('cs', 'money_summary', { p_club: lc, p_month: '2026-01' });
+    const row = cs.locator('#sheet tbody tr[data-order]').first();
+    if (await row.count()) {
+      const id = await row.getAttribute('data-order');
+      await row.locator('[data-col="note"] input').fill('權限表測試');
+      await row.locator('[data-col="note"] input').press('Tab');
+      await cs.waitForSelector('#toasts .toast:has-text("已儲存")');
+      await idle(cs);
+      eq((await one('select note from order_bills where order_id = $1', [id])).note, '權限表測試', '客服改到帳了');
+    }
+
+    await tab(boss, 'settings');
+    await boss.click('[data-act="perm-reset"]');
+    eq(await boss.isChecked(permBox('cs', 'customers')), true, '恢復預設：顧客');
+    eq(await boss.isChecked(permBox('cs', 'ledger')), false, '恢復預設：帳務');
+    await saveSettings(boss);
+    eq(JSON.stringify(await permsOf()), '{}', '恢復預設後不留覆寫');
+    await reload(cs);
+    eq((await sideTabs(cs)).join(), before.join(), '分頁回到原樣');
+
+    const phone = await open({ user: 'owner', admin: true, view: 'mobile' });
+    await tab(phone, 'settings');
+    for (const width of [320, 360, 390]) {
+      await phone.setViewportSize({ width, height: 800 });
+      await phone.locator('#st-perms').scrollIntoViewIfNeeded();
+      const m = await phone.evaluate(() => { const t = document.querySelector('#st-perms'); return [document.documentElement.scrollWidth, innerWidth, t.scrollWidth, t.clientWidth]; });
+      assert(m[0] <= m[1] + 1 && m[2] <= m[3] + 1, `${width}px 溢出 ${m}`);
+      await shot(phone, `perms-${width}`);
+    }
+    await close(phone);
+    return '取消顧客→分頁與 RPC 都擋；給帳務表→客服可改帳；恢復預設';
+  } finally { await resetPerms(); }
+});
+
+test('AC3 權限表：客服、會計各只開一頁，逐頁打開看都沒有被資料庫拒絕的請求；全部取消的會計看到說明；拿到訂單管理的會計有編輯與裁定按鈕', async () => {
+  const lc = club('lc');
+  const PAGES = ['dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'plans', 'players'];
+  const only = on => Object.fromEntries(PAGES.map(p => [p, on.includes(p)]));
+  const setPerms = p => sql('update club_settings set perms = $2 where club_id = $1', [lc, JSON.stringify(p)]);
+  let n = 0;
+  try {
+    await resetPerms();
+    /* 單跑這一項時可能還沒有任何訂單：先下一張 */
+    if (!(await one('select 1 from orders where club_id = $1 limit 1', [lc]))) {
+      const c = await open({ user: 'c1', view: 'mobile' });
+      await book(c, { day: 2 });
+      await close(c);
+    }
+    for (const [user, key] of [['cs', 'cs'], ['accountant', 'accountant']]) {
+      await resetPerms();
+      const p = await open({ user, admin: true });
+      for (const page of [...PAGES, 'all']) {
+        await setPerms({ [key]: only(page === 'all' ? PAGES : [page]) });
+        await reload(p);
+        const tabs = await sideTabs(p);
+        const fixed = user === 'cs' ? ['accounts', 'mypay'] : [];
+        eq(tabs.slice().sort().join(), [...(page === 'all' ? PAGES : [page]), ...fixed].sort().join(), `${user} 只開 ${page} 的分頁`);
+        for (const t of tabs) {
+          await tab(p, t);
+          n++;
+          /* 分頁上的第一張單、第一位顧客點進去看 */
+          const more = p.locator('#panel [data-act="detail"], #panel tr[data-act="customer"]').first();
+          if (await more.count()) { await more.click(); await p.waitForSelector('.modal'); await settle(p); await closeModals(p); }
+        }
+      }
+      await close(p);
+    }
+
+    await setPerms({ accountant: only([]) });
+    const a = await open({ user: 'accountant', admin: true });
+    assert((await a.textContent('#app')).includes('目前沒有可用的頁面'), '全部取消要有說明');
+    await setPerms({ accountant: { orders: true } });
+    await reload(a);
+    await tab(a, 'orders');
+    await a.waitForSelector('[data-act="new-order"]');
+    await a.locator('[data-act="edit-order"]').first().click();
+    await a.waitForSelector('#eo-status');
+    eq(await a.$('#eo-received'), null, '金額欄位仍只有老闆');
+    await closeModals(a);
+    await close(a);
+    return `走過 ${n} 個分頁`;
+  } finally { await resetPerms(); }
 });

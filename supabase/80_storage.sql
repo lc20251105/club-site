@@ -1,9 +1,9 @@
 -- Supabase Storage（只在真的 Supabase 跑；本機測不到）。migrations 之後執行。
 -- public-images/<club_id>/...                     Logo、封面、背景圖：老闆
--- public-images/<club_id>/plans/...               方案圖：老闆；rules.acct_plans 打開時會計也行
--- public-images/<club_id>/players/<player_id>/... 打手照片：老闆或本人；rules.acct_players 打開時會計也行
--- order-shots/<club_id>/<order_id>/...            結算與付款截圖：該單顧客、該單打手、俱樂部員工
--- order-shots/<club_id>/topups/<customer_id>/...  儲值付款截圖：本人、會計、老闆
+-- public-images/<club_id>/plans/...               方案圖：老闆；權限表有給「方案管理」的人也行
+-- public-images/<club_id>/players/<player_id>/... 打手照片：老闆或本人；權限表有給「打手管理」的人也行
+-- order-shots/<club_id>/<order_id>/...            結算與付款截圖：該單顧客、該單打手、看得到訂單的員工（權限表）
+-- order-shots/<club_id>/topups/<customer_id>/...  儲值付款截圖：本人、老闆、有「待確認收款」的員工（預設是會計）
 -- public-media/<club_id>/music/...                背景音樂：老闆。bucket 與 policy 寫在 migrations/33，不要在這裡重複建
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
   ('public-images', 'public-images', true,  2097152, array['image/jpeg','image/png','image/webp']),
@@ -23,11 +23,11 @@ $$ select app.has_role(app.try_uuid(split_part(p_name,'/',1)), 'owner')
 
 create function app.can_access_shot(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as
 $$ select (split_part(p_name,'/',2) = 'topups'   -- <club_id>/topups/<customer_id>/檔名：儲值付款截圖
-           and (app.has_role(app.try_uuid(split_part(p_name,'/',1)), 'accountant', 'owner')
+           and (app.can(app.try_uuid(split_part(p_name,'/',1)), 'pending')
                 or exists (select 1 from customers c where c.id = app.try_uuid(split_part(p_name,'/',3))
                            and c.club_id = app.try_uuid(split_part(p_name,'/',1)) and app.is_my_customer(c.id))))
   or exists (select 1 from orders o where o.id = app.try_uuid(split_part(p_name,'/',2)) and o.club_id = app.try_uuid(split_part(p_name,'/',1))
-     and (app.is_staff(o.club_id) or app.is_order_customer(o.id)
+     and (app.reads_orders(o.club_id) or app.is_order_customer(o.id)
           or exists (select 1 from order_slots s where s.order_id = o.id and s.player_id = app.my_player_id(o.club_id))
           or exists (select 1 from slot_members m where m.order_id = o.id and m.player_id = app.my_player_id(o.club_id)))) $$;
 

@@ -221,6 +221,10 @@ textarea{min-height:84px;resize:vertical}
 .filters label.f{flex:1 1 140px;max-width:230px}
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--card);max-width:100%}
 table.t{border-collapse:collapse;width:100%;font-size:calc(.9rem * var(--fs-body-scale))}
+/* 權限表：三欄，手機上也不用左右捲；整格都好點 */
+table.perm th,table.perm td{white-space:normal}
+table.perm .tick{width:64px;text-align:center;padding-left:4px;padding-right:4px}
+table.perm .tick label{display:flex;justify-content:center;align-items:center;min-height:44px;cursor:pointer}
 .t th,.t td{padding:8px 11px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .t th{background:var(--bg2);font-weight:800}
 .t td.n,.t th.n{text-align:right;font-variant-numeric:tabular-nums}

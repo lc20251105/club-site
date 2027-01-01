@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～38`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～39`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -30,7 +30,8 @@
 - `35_featured_reorder.sql`：「現在推薦」拖拉排序用的 `reorder_featured(p_club, p_ids)`（老闆限定，一次寫好全部順序）。**要在換上新版前端之前跑**，沒跑的話推薦排序會存不進去（畫面跳錯誤並還原）
 - `36_solo_only.sql`：子方案「只能單護」（`sub_plans.solo_only`）
 - `37_commission_tiers.sql`：抽成級距（`club_private.tier_on`／`tiers`、`sub_plans.tier_count`、RPC `retier`／`tier_status`），規則見「抽成級距」。預設關閉。**要在換上新版前端之前跑**（沒跑的話後台「設定」會存不進去）
-- `38_accountant_manage.sql`：老闆可讓會計管理打手／方案（`rules.acct_players`／`acct_plans`），規則見「會計權限」。預設關閉。**要在換上新版前端之前跑**（沒跑的話後台「設定」打開這兩項會存不進去）。會自己更新已套用的 `app.can_write_public_image`，不用重跑 `80_storage.sql`
+- `39_permissions.sql`：權限表（老闆勾選客服、會計能用哪些後台頁），見「權限表」。
+- `38_accountant_manage.sql`：老闆可讓會計管理打手／方案（39 起改由權限表決定）。**要在換上新版前端之前跑**（沒跑的話後台「設定」打開這兩項會存不進去）。會自己更新已套用的 `app.can_write_public_image`，不用重跑 `80_storage.sql`
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -129,16 +130,20 @@
 - RPC：`retier(p_club, p_month)`（老闆；回傳重算的筆數）、`tier_status(p_club, p_month)`（會計、老闆看全部，打手只看自己；關閉時回空）。
 - 畫面規則與注意事項見 `../web/功能開關清單.md`「抽成級距」。
 
-## 會計權限（`38`，預設關閉）
-- `rules.acct_players`、`rules.acct_plans`（布林，只有該店老闆能改）。判斷一律用 `app.can_manage(俱樂部, 'players'｜'plans')`。
-- `acct_plans`：`plans`／`sub_plans`／`addons`／`featured_items` 直接寫表，`flash_sales` 讀表、`save_flash_sale`／`set_flash_sale_active`／`delete_flash_sale`／`flash_sale_list`（看全部）、`reorder_featured`，圖片 `public-images/<club_id>/plans/`。
-- `acct_players`：`players` 直接寫表、`set_player_categories`、圖片 `public-images/<club_id>/players/`。
-- 打開後仍只有老闆：`player_private`（個人抽成、帳號綁定）、`club_private`、`retier`、`sub_plans.tier_count`（觸發器 `app.guard_tier_count`：其他人新增一律 false、修改維持原值，不報錯）、身分與帳號 RPC、設定與規則、網站文字、外觀。
-- 觸發器 `app.guard_player_delete`：有綁定帳號、個人抽成或發薪紀錄的打手只有老闆能刪。
+## 權限表（`39`）
+- `club_settings.perms`（jsonb，形如 `{"cs":{"ledger":true},"accountant":{"dispatch":false}}`）只放和預設不同的格子；只有該店老闆能改，觸發器 `app.check_perms` 擋不認得的身分、頁面與非布林值。和 `rules` 一樣大家讀得到。
+- 判斷：`app.can(俱樂部,'頁')`、`app.can_any`、`app.require_page`；訂單相關另有 `app.can_orders`、`app.reads_orders`。預設值在 `app.page_default`，前端 `store.js:PERM_DEFAULTS` 要一起改。
+- 預設值＝套用 39 之前的行為。逐條對照與「仍看身分」的地方見 `權限盤點.md`。
+- 39 把原本的 `rules.acct_players`／`acct_plans`（38）搬進 `perms.accountant.players`／`plans`，兩條規則移除。
+- 會計拿到 `plans`：`plans`／`sub_plans`／`addons`／`featured_items`、限時特價、方案圖；拿到 `players`：打手資料、分類、打手照片。抽成欄位、`sub_plans.tier_count`（觸發器 `app.guard_tier_count`）、有綁定帳號／個人抽成／發薪紀錄的打手刪除（`app.guard_player_delete`）仍只有老闆。客服拿到這兩頁也一樣。
+- 永遠只有老闆：身分審核與調整、更換手機號碼、設定、規則、權限表、外觀、網站文字、抽成、刪除訂單、已結單的修改。
+- 加新頁面：`app.perm_pages`、`app.page_default`、`store.js:PERM_PAGES`／`PERM_DEFAULTS`、`admin.js:ROLE_TABS`，再加測試。
 
 ## 身分
 一個帳號在同一家可同時有多個身分（例：打手＋客服）。**停用**（`active=false`）後，這家俱樂部的 RPC 與非公開資料全部拒絕，資料與舊帳保留。
 公開資料（方案、打手、評價、`busy_hours`）任何人都讀得到，包含停用者。
+
+下表的客服、會計兩欄是**預設值**；老闆可以在權限表逐頁調整（見「權限表」）。
 
 | 能做的事 | 顧客 | 打手 | 客服 | 會計 | 老闆 |
 |---|---|---|---|---|---|
@@ -150,7 +155,7 @@
 | 改帳、確認收款與小費、帳務表、營收、薪資設定、支出 | | | | ✓ | ✓ |
 | 看自己的薪資 | | ✓ | ✓ | ✓ | ✓ |
 | 重設密碼、停用帳號 | | | 只限純顧客 | | ✓ |
-| 方案、打手（老闆可在規則裡開給會計，見「會計權限」） | | | | 預設否 | ✓ |
+| 方案、打手（老闆可在權限表開給客服或會計） | | | 預設否 | 預設否 | ✓ |
 | 設定、抽成、審核員工、改身分 | | | | | ✓ |
 | 修改顧客暱稱／遊戲 ID／LINE ID | | | ✓ | | ✓ |
 | 改自己的暱稱／遊戲 ID／LINE ID（右上角選單「修改資料」，只改這家俱樂部） | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -308,7 +313,7 @@
 
 ## 之後套到真的 Supabase
 1. Authentication：開啟 Email 登入、**關閉 Confirm email**，最短密碼設 8。使用者自己「修改密碼」走 Supabase Auth 的 `updateUser`，若開了 Secure password change，登入超過一段時間會要求重新登入。
-2. SQL Editor 依序執行 `migrations/*.sql`（01～38；`38` 要在換上新版前端之前跑；`36`、`37` 同樣要在換上新版前端之前跑；`33`～`35` 依序在換上新版前端之前跑；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
+2. SQL Editor 依序執行 `migrations/*.sql`（01～39；`39_permissions.sql` 要在換上新版前端**之前**跑（沒跑的話後台「設定」會存不進去；已套用過 `80_storage.sql` 的專案，39 會自己更新 `app.can_access_shot`）；`38` 要在換上新版前端之前跑；`36`、`37` 同樣要在換上新版前端之前跑；`33`～`35` 依序在換上新版前端之前跑；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
 3. 執行 `seeds/clubs.sql`（抽成預設 18%）。收款方式要老闆在後台新增，否則顧客無法下單。
 4. 老闆先在網站註冊，再手動設定：
    ```sql

@@ -156,7 +156,7 @@ const Wallet = (() => {
       fetchAll(() => sb.from('wallet_txns').select('*').eq('club_id', clubId()).eq('customer_id', id).order('id', { ascending: false }))]);
     return { c: list.find(r => r.customer_id === id), orders, txns };
   };
-  const canEditCustomer = () => role() === 'boss' || role() === 'cs';
+  const canEditCustomer = () => role() === 'boss' || (role() === 'cs' && allow('customers'));
   /* 只有老闆、只有註冊過帳號的純顧客。對方是不是別家的員工由資料庫擋 */
   const canChangePhone = c => role() === 'boss' && !!c.user_id && !Store.list('accounts').some(a => a.user_id === c.user_id && a.roles.some(r => r !== 'customer'));
   async function detail(id) {
@@ -165,7 +165,7 @@ const Wallet = (() => {
     try { d = await fetchDetail(id); } catch (e) { return UI.toast(errText(e), 'bad'); }
     const { c, orders, txns } = d;
     if (!c) return;
-    const staff = seesMoney();
+    const staff = canWallet();
     UI.modal({
       title: `顧客・${c.nick || '（未命名）'}`, wide: true,
       body: `<div id="cust-detail"><div class="kv"><span>手機</span><b><span id="cd-phone">${esc(c.phone ? fmtPhone(c.phone) : '—')}</span>${canChangePhone(c) ? ' <button class="btn sm soft" data-w="phone">更換手機號碼</button>' : ''}</b></div><div class="kv"><span>遊戲 ID</span><b>${esc(c.game_id || '—')}</b></div>
@@ -199,7 +199,7 @@ const Wallet = (() => {
     }
     if (op === 'edit') return editCustomer(c);
     if (op === 'phone') return changePhone(c);
-    if (!seesMoney()) return;
+    if (!canWallet()) return;
     const num = (i, label, v = '', min = ' min="0"') => `<label class="f">${label}<input type="number" step="1"${min} id="${i}" value="${v}"></label>`;
     const val = (m, i) => Math.round(Number($(`#${i}`, m).value) || 0);
     const run = (m, fn, msg) => act(fn, msg, $('#wf-err', m)).then(ok => ok && reopen(id));

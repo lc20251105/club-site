@@ -3829,10 +3829,12 @@ test('35 現在推薦排序：一次寫好全部順序；只有該店老闆；�
   assert.equal((await one('select sort from featured_items where id = $1', [other])).sort, 5);
 });
 
-/* ================= 38 老闆可讓會計管理打手／方案 ================= */
+/* ================= 38／39 打手管理、方案管理交給會計（原本是兩個規則，39 起改在權限表勾） ================= */
 /* 會計在打手管理、方案管理兩頁會用到的每一種寫入。回傳 [名稱, 執行, 事後應該成立的檢查]。
    直接寫表被 RLS 擋下時：insert 丟權限錯誤，update／delete 只是 0 列，所以一律看回傳列數 */
 const wrote = async p => { const rows = await p; if (!rows.length) throw Object.assign(new Error('沒有權限（0 列）'), { code: '42501' }); return rows; };
+const setPerms = (C, p, by) => as(by || C.owner, 'update club_settings set perms = $2 where club_id = $1 returning 1', [C.id, JSON.stringify(p)]);
+const ACCT_PLANS = { accountant: { plans: true } }, ACCT_PLAYERS = { accountant: { players: true } }, ACCT_BOTH = { accountant: { plans: true, players: true } };
 const later = h => new Date(Date.now() + h * 36e5).toISOString();
 const flashSave38 = (C, uid, id, sub, price) => rpc(uid, 'save_flash_sale', C.id, id, sub, price, later(-1), later(5));
 async function manageFixture(slug) {
@@ -3894,9 +3896,9 @@ const allowAll = async (C, uid, writes, who) => {
   }
 };
 
-test('38a 預設關閉：兩個規則是 false；會計在兩個分頁的每一種寫入都被擋、資料不變；只有老闆能改規則', async () => {
+test('38a 預設關閉：會計沒有這兩頁；每一種寫入都被擋、資料不變；只有老闆能改權限表', async () => {
   const [C] = await manageFixture('r38a');
-  assert.deepEqual(await one("select app.rule_defaults() -> 'acct_players' p, app.rule_defaults() -> 'acct_plans' q"), { p: false, q: false });
+  assert.deepEqual(await one("select app.page_default('accountant', 'players') p, app.page_default('accountant', 'plans') q, app.rule_defaults() ? 'acct_players' r, app.rule_defaults() ? 'acct_plans' t"), { p: false, q: false, r: false, t: false });
   const before = await snapshot(C);
   await denyAll(C, C.acct, planWrites, '會計');
   await denyAll(C, C.acct, playerWrites, '會計');
@@ -3905,14 +3907,15 @@ test('38a 預設關閉：兩個規則是 false；會計在兩個分頁的每一�
   await rpc(C.owner, 'set_flash_sale_active', C.flash, false);
   assert.equal((await as(C.acct, 'select * from flash_sale_list($1)', [C.id])).length, 0, '停用的特價只有老闆看得到');
   assert.equal((await as(C.acct, 'select * from flash_sales where club_id = $1', [C.id])).length, 0);
-  for (const uid of [C.acct, C.cs, C.p1u, C.c1]) assert.equal((await setRules(C, { acct_players: true, acct_plans: true }, uid)).length, 0);
-  for (const bad of [{ acct_plans: 'true' }, { acct_players: 1 }]) await rejects(setRules(C, bad), /規則/, JSON.stringify(bad));
-  assert.deepEqual((await one('select rules from club_settings where club_id = $1', [C.id])).rules, {});
+  for (const uid of [C.acct, C.cs, C.p1u, C.c1]) assert.equal((await setPerms(C, ACCT_BOTH, uid)).length, 0);
+  for (const bad of [{ accountant: { plans: 'true' } }, { accountant: { players: 1 } }]) await rejects(setPerms(C, bad), /權限表/, JSON.stringify(bad));
+  for (const bad of [{ acct_plans: true }, { acct_players: true }]) await rejects(setRules(C, bad), /不認得的規則/, JSON.stringify(bad));
+  assert.deepEqual(await one('select rules, perms from club_settings where club_id = $1', [C.id]), { rules: {}, perms: {} });
 });
 
-test('38b acct_plans 打開：會計可以做方案管理的每一件事；打手仍不行；客服、打手、顧客、別家什麼都沒多', async () => {
+test('38b 權限表給會計「方案管理」：會計可以做方案管理的每一件事；打手仍不行；客服、打手、顧客、別家什麼都沒多', async () => {
   const [C, D] = await manageFixture('r38b');
-  await setRules(C, { acct_plans: true });
+  await setPerms(C, ACCT_PLANS);
   const before = await snapshot(C);
   for (const [who, uid] of [['客服', C.cs], ['打手', C.p1u], ['顧客', C.c1], ['別家老闆', D.owner], ['別家會計', D.acct]]) {
     await denyAll(C, uid, planWrites, who);
@@ -3927,16 +3930,16 @@ test('38b acct_plans 打開：會計可以做方案管理的每一件事；打�
   await allowAll(C, C.acct, planWrites, '會計');
   assert.deepEqual(await one('select price, limit_count from sub_plans where id = $1', [C.sub]), { price: 650, limit_count: 2 });
   /* 停用的會計、被拿掉會計身分、規則關回去：立刻失效 */
-  await setRules(C, {});
+  await setPerms(C, {});
   await rejects(wrote(as(C.acct, 'update plans set sort = 1 where id = $1 returning 1', [C.planB])), DENIED, '關回去');
-  await setRules(C, { acct_plans: true });
+  await setPerms(C, ACCT_PLANS);
   await rpc(C.owner, 'set_member_active', C.id, C.acct, false);
   await rejects(wrote(as(C.acct, 'update plans set sort = 1 where id = $1 returning 1', [C.planB])), DENIED, '停用');
 });
 
-test('38c acct_players 打開：會計可以做打手管理的每一件事；方案仍不行；別家不受影響', async () => {
+test('38c 權限表給會計「打手管理」：會計可以做打手管理的每一件事；方案仍不行；別家不受影響', async () => {
   const [C, D] = await manageFixture('r38c');
-  await setRules(C, { acct_players: true });
+  await setPerms(C, ACCT_PLAYERS);
   await denyAll(C, C.acct, planWrites, '只開打手的會計');
   await denyAll(D, C.acct, playerWrites, '本店會計動別家');
   await denyAll(C, D.acct, playerWrites, '別家會計');
@@ -3952,7 +3955,7 @@ test('38d 兩個都打開，抽成、帳號、身分、設定、刪單退款仍�
   const [C, D] = await manageFixture('r38d');
   const o = await order(C);
   await paidUp(C, o.id);
-  await setRules(C, { acct_players: true, acct_plans: true });
+  await setPerms(C, ACCT_BOTH);
   await as(C.owner, 'update player_private set commission_pct = 20 where player_id = $1', [C.p1]);
   await as(C.owner, 'update sub_plans set tier_count = true where id = $1', [C.sub]);
   const before = await snapshot(C);
@@ -3981,7 +3984,7 @@ test('38d 兩個都打開，抽成、帳號、身分、設定、刪單退款仍�
   await rejects(rpc(C.acct, 'review_application', app1, true, null, C.spare), DENIED, 'review_application');
   await rejects(as(C.acct, "update memberships set roles = '{customer,owner}' where club_id = $1", [C.id]), DENIED, 'memberships');
   /* 設定、規則、文字、外觀、付款方式、儲值方案、名稱 */
-  for (const set of ["rules = '{}'", 'texts = \'{"a":"b"}\'', "look = '{}'", 'feat_flash = false', 'default_duo = true'])
+  for (const set of ["rules = '{}'", "perms = '{}'", 'texts = \'{"a":"b"}\'', "look = '{}'", 'feat_flash = false', 'default_duo = true'])
     await zero(`update club_settings set ${set} where club_id = $1`, [C.id]);
   await rejects(as(C.acct, "update club_settings set player_categories = '{x}' where club_id = $1", [C.id]), DENIED, '分類只能走 set_player_categories');
   await zero("update clubs set name = 'x' where id = $1", [C.id]);
@@ -4000,7 +4003,7 @@ test('38d 兩個都打開，抽成、帳號、身分、設定、刪單退款仍�
 
 test('38e 算體驗單（tier_count）：會計新增一律 false、修改維持原值（含 upsert）；老闆照舊能改', async () => {
   const [C] = await manageFixture('r38e');
-  await setRules(C, { acct_plans: true });
+  await setPerms(C, ACCT_PLANS);
   const tier = async id => (await one('select tier_count v from sub_plans where id = $1', [id])).v;
   const id = (await as(C.acct, 'insert into sub_plans (club_id, plan_id, name, price, hours, tier_count) values ($1,$2,$3,100,1,true) returning id', [C.id, C.planB, '偷勾']))[0].id;
   assert.equal(await tier(id), false);
@@ -4016,7 +4019,7 @@ test('38e 算體驗單（tier_count）：會計新增一律 false、修改維持
   assert.equal(await tier(id), true);
 });
 
-test('38f 圖片空間（80_storage.sql 的判斷，含已上線環境由 38 換掉舊版）：只開放 plans/、players/，Logo 那層仍只有老闆', async () => {
+test('38f 圖片空間（80_storage.sql 的判斷，含已上線環境由 38 換掉舊版，39 起跟權限表）：只開放 plans/、players/，Logo 那層仍只有老闆', async () => {
   const [C, D] = await manageFixture('r38f');
   const st = fs.readFileSync(path.join(__dirname, '../80_storage.sql'), 'utf8');
   const fns = st.slice(st.indexOf('create function app.try_uuid'), st.indexOf('create policy'));
@@ -4032,8 +4035,8 @@ test('38f 圖片空間（80_storage.sql 的判斷，含已上線環境由 38 換
     return out;
   };
   for (const old of [false, true]) {
-    for (const [rules, want] of [[{}, [false, false, false]], [{ acct_plans: true }, [false, true, false]], [{ acct_players: true }, [false, false, true]]]) {
-      await setRules(C, rules);
+    for (const [rules, want] of [[{}, [false, false, false]], [ACCT_PLANS, [false, true, false]], [ACCT_PLAYERS, [false, false, true]]]) {
+      await setPerms(C, rules);
       await db.query('begin');
       try {
         await db.query(fns);
@@ -4045,6 +4048,442 @@ test('38f 圖片空間（80_storage.sql 的判斷，含已上線環境由 38 換
         assert.deepEqual(await check(C.owner), [true, true, true, false, false], '老闆');
         assert.deepEqual(await check(C.cs), [false, false, false, false, false], '客服');
         assert.deepEqual(await check(C.p9u), [false, false, true, false, false], '打手本人照舊');
+      } finally { await db.query('rollback'); }
+    }
+  }
+});
+
+/* ================= 39 權限表 ================= */
+/* 和資料庫 app.page_default 一樣的預設值，故意在這裡另外寫一份：資料庫改了預設，這裡會紅 */
+const PAGES = ['dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'plans', 'players'];
+const DEFAULT39 = { cs: ['dispatch', 'orders', 'customers', 'hall', 'ratings'], accountant: ['dispatch', 'customers', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings'] };
+const onlyPages = on => Object.fromEntries(PAGES.map(p => [p, on.includes(p)]));
+
+let phone39 = 0;
+async function permFixture(slug) {
+  const [C, D] = await rulesPair(slug);
+  D.acct2 = D.acct;
+  const m = C.month = await month();
+  await setRules(C, { cs_refund: true, cs_cancel_closed: true });
+  await as(C.owner, 'update club_private set tier_on = true, tiers = $2 where club_id = $1', [C.id, JSON.stringify([{ min: 0, pct: 18 }, { min: 6, pct: 14 }])]);
+  await player(C, 'p8', '烏魯魯', 250, 0, null);
+  C.c2 = await member(C, 'customer', '顧客乙');
+  /* 更換手機要真的手機格式的帳號（固定資料的流水號超過兩位數後不是 10 碼） */
+  C.c3 = await member(C, 'customer', '顧客丙', null, await user(`0988${String(++phone39).padStart(6, '0')}`));
+  C.both = await member(C, 'cs', '雙重身分');
+  await rpc(C.owner, 'set_member_roles', C.id, C.both, ['customer', 'cs', 'accountant'], null);
+  await as(C.owner, 'update players set age = 25 where id = $1', [C.p1]);
+  const o = C.o = {};
+  const make = async (players = [], extra = {}) => (await order(C, { players, ...extra })).id;
+  const paidRun = async p => { const id = await make([p]); await paidUp(C, id); await rpc(C[p + 'u'], 'start_order', id); return id; };
+  o.open = await make(); o.state = await make(); o.cancel = await make();
+  o.hall = await make(); await rpc(C.owner, 'post_to_hall', o.hall, 0, '', false);
+  o.inv = await make([], { team: 2 }); await rpc(C.owner, 'post_to_hall', o.inv, 0, '', false); await rpc(C.p1u, 'invite_teammate', o.inv, C.p9);
+  o.dispute = await make(['p1']); await toReported(C, o.dispute, 'p1'); await rpc(C.c1, 'raise_dispute', o.dispute, '少打一局', []);
+  o.run = await paidRun('p1');
+  o.relay = await paidRun('p1'); await rpc(C.owner, 'add_relay', o.relay, 0, C.p9, ''); await rpc(C.owner, 'set_contribution', o.relay, 0, C.p9, 1);
+  o.paid = await make(['p1']); await paidUp(C, o.paid);
+  o.done = await make(['p1']); await toReported(C, o.done, 'p1'); await rpc(C.c1, 'confirm_done', o.done);
+  C.tip = await rpc(C.c1, 'add_tip', o.done, [50], C.method, '末五碼');
+  await rpc(C.c1, 'add_ratings', o.done, JSON.stringify([{ player_id: C.p1, skill: 5, voice: 5, emotion: 5, overall: 5, comment: '讚' }]));
+  o.gone = await make(); await rpc(C.owner, 'cancel_order', o.gone); await rpc(C.owner, 'delete_order', o.gone, '測試');
+  o.dead = await make(); await rpc(C.owner, 'cancel_order', o.dead);
+  o.late = await make(['p8']); await paidUp(C, o.late);
+  await su("update orders set starts_at = now() - interval '2 days', ends_at = now() - interval '1 day' where id = $1", [o.late]);
+  await su('insert into slot_overdue (order_id, idx, club_id) values ($1, 0, $2) on conflict do nothing', [o.late, C.id]);
+  await rpc(C.owner, 'create_order', C.id, input(C, { date: await freshDay(), extra: { customer_nick: '來客', customer_phone: '0933000222' } }));
+  const cidOf = async uid => (await one('select id from customers where club_id = $1 and user_id = $2', [C.id, uid])).id;
+  C.cid1 = await cidOf(C.c1); C.cid2 = await cidOf(C.c2);
+  C.walkin = (await one('select id from customers where club_id = $1 and user_id is null', [C.id])).id;
+  C.limited = await newSub(C, '新客限定', { new_only: true });
+  C.newDate = await freshDay();
+  /* 儲值 */
+  const wplan = (await as(C.owner, "insert into wallet_plans (club_id, name, pay_amount) values ($1,'五百',500) returning id", [C.id]))[0].id;
+  await as(C.owner, "insert into wallet_plans (club_id, name, pay_amount, active) values ($1,'停用儲值',100,false)", [C.id]);
+  await rpc(C.owner, 'staff_topup', C.id, C.cid1, null, 500, 0, null, '現金', null);
+  C.top1 = await rpc(C.c1, 'request_topup', C.id, wplan, C.method, '末五碼 1', []);
+  C.top2 = await rpc(C.c1, 'request_topup', C.id, wplan, C.method, '末五碼 2', []);
+  /* 支出、薪資 */
+  await as(C.owner, "insert into expenses (club_id, spent_on, item, amount) values ($1, current_date, '宵夜', 100)", [C.id]);
+  await as(C.owner, "insert into member_pay (club_id, user_id, pay_type, amount) values ($1,$2,'hourly',100)", [C.id, C.p1u]);
+  await as(C.owner, 'insert into pay_entries (club_id, user_id, month, units) values ($1,$2,$3,5)', [C.id, C.p1u, m]);
+  C.adj = await rpc(C.owner, 'add_pay_adjustment', C.id, C.p1, null, m, 10, '獎金');
+  await rpc(C.owner, 'mark_paid', C.id, m, C.p1, null);
+  const applicant = await member(C, 'customer', '應徵');
+  C.app = await rpc(applicant, 'apply_staff', C.id, ['player'], '');
+  /* 停用中的東西 */
+  await as(C.owner, "insert into plans (club_id, name, active) values ($1,'停用方案',false)", [C.id]);
+  C.spare = (await as(C.owner, "insert into players (club_id, name, active) values ($1,'停用打手',false) returning id", [C.id]))[0].id;
+  await as(C.owner, "insert into payment_methods (club_id, name, active) values ($1,'停用付款',false)", [C.id]);
+  C.flash = await rpc(C.owner, 'save_flash_sale', C.id, null, C.subB, 500, new Date(Date.now() - 36e5).toISOString(), new Date(Date.now() + 36e5).toISOString());
+  await rpc(C.owner, 'set_flash_sale_active', C.flash, false);
+  C.feat = [];
+  for (const p of [C.planB, C.planC]) C.feat.push((await as(C.owner, 'insert into featured_items (club_id, plan_id) values ($1,$2) returning id', [C.id, p]))[0].id);
+  await su('update club_settings set feat_ratings = false where club_id = $1', [C.id]);   // 關閉評分後只有員工看得到平均
+  return [C, D];
+}
+
+/* 權限表盤點（supabase/權限盤點.md）的可執行版：每一項是 [名稱, 誰可以, SQL, 參數]。
+   誰可以(w)：w.p(頁)＝任一身分有這頁；w.cs(頁)／w.acct(頁)＝那個身分有這頁；w.isCs／w.isAcct＝只看身分 */
+function permProbes(C) {
+  const o = C.o, m = C.month, never = () => false;
+  const handle = w => w.p('orders') || w.cs('dispatch');
+  const reads = w => w.any('dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'export') || w.cs('ratings');
+  const money = w => w.any('ledger', 'pending', 'export');
+  const staff = w => w.any(...PAGES);
+  const pg = (...a) => w => w.any(...a);
+  const move = pg('dispatch', 'orders', 'hall');
+  const wallet = w => w.p('customers') && w.p('pending');
+  const isCs = w => w.isCs, isAcct = w => w.isAcct;
+  const sel = (name, need, table, where, params) => [name, need, `select 1 from ${table} where ${where} limit 1`, params];
+  const call = (name, need, fn, ...args) => [name, need, `select ${fn}(${args.map((_, i) => '$' + (i + 1)).join(',')})`, args];
+  const rows = (name, need, from, where, ...args) => [name, need, `select 1 from ${from} where ${where} limit 1`, args];
+  const byOrder = id => ['order_id = $1', [id]], club = ['club_id = $1', [C.id]];
+  const quote = { plan_id: C.planB, sub_plan_id: C.limited, qty: 1, team_size: 1, player_ids: [], customer_id: C.cid1 };
+  const manual = input(C, { date: C.newDate, extra: { customer_id: C.cid1 } });
+  return [
+    /* 讀取（RLS） */
+    sel('讀 orders', reads, 'orders', 'id = $1', [o.done]),
+    sel('讀 order_slots', reads, 'order_slots', ...byOrder(o.done)),
+    sel('讀 order_bills', reads, 'order_bills', ...byOrder(o.done)),
+    sel('讀 order_events', reads, 'order_events', ...byOrder(o.done)),
+    sel('讀 bounties', reads, 'bounties', ...byOrder(o.hall)),
+    sel('讀 slot_members', reads, 'slot_members', ...byOrder(o.relay)),
+    sel('讀 slot_member_contribs', reads, 'slot_member_contribs', ...byOrder(o.relay)),
+    sel('讀 顧客', reads, 'customers', 'id = $1', [C.cid2]),
+    sel('讀 LINE 來客', w => reads(w) || w.isCs, 'customers', 'id = $1', [C.walkin]),
+    sel('讀 order_finance', money, 'order_finance', ...byOrder(o.done)),
+    sel('讀 slot_finance', money, 'slot_finance', ...byOrder(o.done)),
+    sel('讀 slot_member_finance', money, 'slot_member_finance', ...byOrder(o.relay)),
+    sel('讀 tips', money, 'tips', ...byOrder(o.done)),
+    sel('讀 expenses', pg('expenses', 'export'), 'expenses', ...club),
+    sel('讀 member_pay', pg('payroll'), 'member_pay', 'user_id = $1', [C.p1u]),
+    sel('讀 pay_entries', pg('payroll'), 'pay_entries', 'user_id = $1', [C.p1u]),
+    sel('讀 pay_adjustments', pg('payroll'), 'pay_adjustments', ...club),
+    sel('讀 payouts', pg('payroll'), 'payouts', 'player_id = $1', [C.p1]),
+    sel('讀 wallets', pg('customers'), 'wallets', 'customer_id = $1', [C.cid1]),
+    sel('讀 wallet_txns', pg('customers'), 'wallet_txns', 'customer_id = $1', [C.cid1]),
+    sel('讀 wallet_topups', pg('customers', 'pending'), 'wallet_topups', 'id = $1', [C.top1]),
+    sel('讀 slot_overdue', handle, 'slot_overdue', ...byOrder(o.late)),
+    sel('讀 逐份評分', w => w.cs('ratings'), 'reviews', ...club),
+    sel('讀 停用方案', staff, 'plans', 'club_id = $1 and not active', [C.id]),
+    sel('讀 停用打手', staff, 'players', 'id = $1', [C.spare]),
+    sel('讀 停用付款方式', staff, 'payment_methods', 'club_id = $1 and not active', [C.id]),
+    sel('讀 停用儲值方案', staff, 'wallet_plans', 'club_id = $1 and not active', [C.id]),
+    sel('讀 打手年齡', staff, 'player_ages', 'player_id = $1', [C.p1]),
+    sel('讀 停用特價', pg('plans'), 'flash_sales', ...club),
+    rows('flash_sale_list 停用特價', pg('plans'), 'flash_sale_list($1)', 'not active', C.id),
+    rows('rating_summary（功能關閉）', pg('ratings'), 'rating_summary($1)', 'true', C.id),
+    /* 刻意仍照身分 */
+    sel('讀 club_private（抽成）', isAcct, 'club_private', ...club),
+    sel('讀 player_private（抽成）', isAcct, 'player_private', 'player_id = $1', [C.p1]),
+    sel('讀 order_deletions', isAcct, 'order_deletions', ...club),
+    rows('tier_status 看別人', isAcct, 'tier_status($1,$2)', 'player_id = $3', C.id, m, C.p1),
+    /* 只有老闆 */
+    sel('讀 contribution_log', never, 'contribution_log', ...club),
+    sel('讀 account_audit', never, 'account_audit', ...club),
+    sel('讀 staff_applications', never, 'staff_applications', 'id = $1', [C.app]),
+    sel('讀 別人的 memberships', never, 'memberships', 'user_id = $1', [C.c2]),
+    /* 派單 */
+    call('assign_slot', move, 'assign_slot', o.open, 0, C.p9),
+    call('cancel_invite', move, 'cancel_invite', o.inv, 1),
+    call('post_to_hall', move, 'post_to_hall', o.open, 0, '', false),
+    call('recall_from_hall', move, 'recall_from_hall', o.hall),
+    /* 處理訂單 */
+    call('set_order_status', handle, 'set_order_status', o.run, '已排定'),
+    call('cancel_order', handle, 'cancel_order', o.cancel),
+    call('cancel_order 已結單', handle, 'cancel_order', o.done),
+    call('resolve_dispute', handle, 'resolve_dispute', o.dispute, '完成', '已確認'),
+    call('add_relay', handle, 'add_relay', o.run, 0, C.p9, ''),
+    call('remove_relay', handle, 'remove_relay', o.relay, 0),
+    call('set_contribution', handle, 'set_contribution', o.relay, 0, C.p9, 2),
+    rows('overdue_list', handle, 'overdue_list($1)', 'true', C.id),
+    call('unlock_overdue', handle, 'unlock_overdue', o.late, 0, 60),
+    call('refund_preview', handle, 'refund_preview', o.paid),
+    call('refund_and_cancel', handle, 'refund_and_cancel', o.paid, ''),
+    call('create_order 代客', pg('orders'), 'create_order', C.id, manual),
+    ['quote_order 查顧客的限購', pg('orders'), "select 1 where quote_order($1,$2)->'limit'->>'available' = 'false'", [C.id, quote]],
+    rows('order_contact', reads, 'order_contact($1)', 'phone is not null', o.open),
+    /* 顧客頁 */
+    rows('customer_list', pg('customers'), 'customer_list($1)', 'true', C.id),
+    rows('customer_orders', pg('customers'), 'customer_orders($1,$2)', 'true', C.id, C.cid1),
+    call('update_customer', w => w.cs('customers'), 'update_customer', C.cid2, '改名', '', ''),
+    call('staff_topup', wallet, 'staff_topup', C.id, C.cid1, null, 100, 0, null, '', null),
+    call('wallet_adjust', wallet, 'wallet_adjust', C.id, C.cid1, 10, 0, '測試'),
+    call('wallet_cash_refund', wallet, 'wallet_cash_refund', C.id, C.cid1, 10, false, '測試'),
+    call('wallet_set_expiry', wallet, 'wallet_set_expiry', C.id, C.cid1, null, '測試'),
+    /* 收款與帳務 */
+    call('confirm_topup', pg('pending'), 'confirm_topup', C.top1),
+    call('reject_topup', pg('pending'), 'reject_topup', C.top2, '查無款項'),
+    call('confirm_payment', pg('pending'), 'confirm_payment', o.state),
+    call('confirm_tip', pg('pending'), 'confirm_tip', C.tip),
+    call('update_order_finance', pg('ledger'), 'update_order_finance', o.state, { note: 'x' }),
+    rows('ledger', pg('ledger', 'export'), "ledger($1,'2000-01-01','2100-01-01')", 'true', C.id),
+    rows('cash_rows', pg('ledger', 'export'), 'cash_rows($1,$2)', 'true', C.id, m),
+    call('money_summary', pg('ledger'), 'money_summary', C.id, m),
+    call('revenue_summary', pg('ledger'), 'revenue_summary', C.id, m),
+    sel('改 expenses', pg('expenses'), 'expenses', ...club).map((x, i) => (i === 2 ? "update expenses set note = 'x' where club_id = $1 returning 1" : x)),
+    ['新增 expenses', pg('expenses'), "insert into expenses (club_id, spent_on, item, amount) values ($1, current_date, 'x', 1) returning 1", [C.id]],
+    ['刪 expenses', pg('expenses'), 'delete from expenses where club_id = $1 returning 1', [C.id]],
+    /* 薪資 */
+    rows('payroll 看別人', pg('payroll', 'export'), 'payroll($1,$2)', 'user_id = $3', C.id, m, C.p1u),
+    rows('payroll_detail', pg('payroll'), 'payroll_detail($1,$2,$3)', 'true', C.id, m, C.p1),
+    call('mark_paid', pg('payroll'), 'mark_paid', C.id, m, C.p9, null),
+    call('add_pay_adjustment', pg('payroll'), 'add_pay_adjustment', C.id, C.p9, null, m, 5, '測試'),
+    call('void_pay_adjustment', pg('payroll'), 'void_pay_adjustment', C.adj),
+    rows('pay_adjustments_list', pg('payroll'), 'pay_adjustments_list($1,$2)', 'true', C.id, m),
+    ['新增 member_pay', pg('payroll'), "insert into member_pay (club_id, user_id, pay_type, amount) values ($1,$2,'monthly',1) returning 1", [C.id, C.p9u]],
+    ['改 member_pay', pg('payroll'), 'update member_pay set amount = 2 where user_id = $1 returning 1', [C.p1u]],
+    ['新增 pay_entries', pg('payroll'), 'insert into pay_entries (club_id, user_id, month, units) values ($1,$2,$3,1) returning 1', [C.id, C.p9u, m]],
+    rows('account_list 員工列', pg('payroll'), 'account_list($1)', 'user_id = $2', C.id, C.p1u),
+    rows('account_list 顧客列（帳號管理）', isCs, 'account_list($1)', 'user_id = $2', C.id, C.c2),
+    /* 客服固定的帳號管理 */
+    call('reset_password 顧客', isCs, 'reset_password', C.id, C.c2, 'newpassword1'),
+    call('set_member_active 顧客', isCs, 'set_member_active', C.id, C.c2, false),
+    call('link_walkin', isCs, 'link_walkin', C.id, C.walkin, C.c2),
+    /* 方案、打手 */
+    ['改方案', pg('plans'), 'update plans set sort = 7 where id = $1 returning 1', [C.planB]],
+    ['改打手', pg('players'), 'update players set bio = $2 where id = $1 returning 1', [C.p9, 'x']],
+    call('set_player_categories', pg('players'), 'set_player_categories', C.id, ['甲'], '{}'),
+    call('reorder_featured', pg('plans'), 'reorder_featured', C.id, [C.feat[1], C.feat[0]]),
+    call('save_flash_sale', pg('plans'), 'save_flash_sale', C.id, C.flash, C.subB, 400, new Date(Date.now() - 36e5).toISOString(), new Date(Date.now() + 36e5).toISOString()),
+    call('set_flash_sale_active', pg('plans'), 'set_flash_sale_active', C.flash, true),
+    call('delete_flash_sale', pg('plans'), 'delete_flash_sale', C.flash),
+    /* 只有老闆，表裡全勾也一樣 */
+    call('set_member_roles', never, 'set_member_roles', C.id, C.c2, ['customer', 'cs'], null),
+    call('review_application', never, 'review_application', C.app, false, null, null),
+    call('delete_order', never, 'delete_order', o.dead, ''),
+    call('retier', never, 'retier', C.id, m),
+    call('改結單的單（狀態）', never, 'set_order_status', o.done, '進行中'),
+    call('改結單的單（打手）', never, 'assign_slot', o.done, 0, C.p9),
+    call('change_account_phone', never, 'change_account_phone', C.id, C.c3, `0977${C.c3.replace(/\D/g, '').slice(0, 6).padEnd(6, '1')}`),
+    call('reset_password 員工', never, 'reset_password', C.id, C.p9u, 'newpassword1'),
+    call('set_member_active 員工', never, 'set_member_active', C.id, C.p9u, false),
+    ['改抽成', never, 'update club_private set commission_pct = 1 where club_id = $1 returning 1', [C.id]],
+    ['改個人抽成', never, 'update player_private set commission_pct = 1 where player_id = $1 returning 1', [C.p1]],
+    ['改規則', never, "update club_settings set rules = '{}' where club_id = $1 returning 1", [C.id]],
+    ['改網站文字', never, "update club_settings set texts = '{}' where club_id = $1 returning 1", [C.id]],
+    ['改外觀', never, "update club_settings set look = '{}' where club_id = $1 returning 1", [C.id]],
+    ['改功能開關', never, 'update club_settings set feat_flash = false where club_id = $1 returning 1', [C.id]],
+    ['改俱樂部名稱', never, "update clubs set name = 'x' where id = $1 returning 1", [C.id]],
+    ['改付款方式', never, "update payment_methods set account = 'x' where club_id = $1 returning 1", [C.id]],
+    ['新增儲值方案', never, "insert into wallet_plans (club_id, name, pay_amount) values ($1,'x',100) returning 1", [C.id]]
+  ];
+}
+/* 39 才有的東西（升級前後對照時跳過） */
+const probes39 = C => [
+  ['改權限表', () => false, "update club_settings set perms = '{}' where club_id = $1 returning 1", [C.id]],
+  ['直接叫改帳本體', null, 'select app.update_order_finance_core($1, $2)', [C.o.state, { note: 'x' }]],
+  ['直接叫薪資本體', null, 'select app.payroll_rows($1, $2, true)', [C.id, C.month]]
+];
+/* 一項一個交易、一律 rollback，跑完資料不變 */
+async function outcomes(uid, probes) {
+  const out = {};
+  for (const [name, , sql, params] of probes) {
+    await begin(db, uid);
+    try { out[name] = (await db.query(sql, params)).rowCount ? 'ok' : 'deny'; }
+    catch (e) { out[name] = e.code === '42501' ? 'deny' : 'err ' + e.message; }
+    await db.query('rollback');
+  }
+  return out;
+}
+/* roles：這個人的身分；perms：權限表的覆寫。回傳每一項應該是 ok 還是 deny */
+function expected(probes, roles, perms = {}) {
+  const has = (r, p) => roles.includes(r) && ((perms[r] || {})[p] ?? DEFAULT39[r].includes(p));
+  const owner = roles.includes('owner');
+  const w = { cs: p => owner || has('cs', p), acct: p => owner || has('accountant', p), isCs: owner || roles.includes('cs'), isAcct: owner || roles.includes('accountant') };
+  w.p = p => owner || has('cs', p) || has('accountant', p);
+  w.any = (...ps) => ps.some(w.p);
+  return Object.fromEntries(probes.map(([name, need]) => [name, need && (owner || need(w)) ? 'ok' : 'deny']));
+}
+const diff39 = (got, want) => Object.keys(want).filter(k => got[k] !== want[k]).map(k => `${k}：應該 ${want[k]}，實際 ${got[k]}`);
+const check39 = async (uid, probes, roles, perms, label) => assert.deepEqual(diff39(await outcomes(uid, probes), expected(probes, roles, perms)), [], label);
+const people39 = (C, D) => ({ owner: C.owner, cs: C.cs, acct: C.acct, both: C.both, 打手: C.p9u, 顧客甲: C.c1, 顧客乙: C.c2, 訪客: null, 別家老闆: D.owner, 別家客服: D.cs, 別家會計: D.acct });
+
+/* 套到 38 為止建好資料、記下每個人每一項的結果，再套 39，比對一模一樣 */
+async function upgrade39(name, rules, wantPerms) {
+  await su(`create database ${name}`);
+  const main = db, c = new Client({ user: 'postgres', database: name });
+  await c.connect();
+  db = c;
+  try {
+    const root = path.join(__dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+    await c.query(read('local/00_local_shim.sql').replace(/^create role .*$/gm, ''));
+    const files = fs.readdirSync(path.join(root, 'migrations')).sort();
+    for (const f of files.filter(f => f < '39')) await c.query(read('migrations/' + f));
+    const [C, D] = await permFixture('up39');
+    await setRules(C, { cs_refund: true, cs_cancel_closed: true, ...rules });
+    const probes = permProbes(C), before = {};
+    for (const [who, uid] of Object.entries(people39(C, D))) before[who] = await outcomes(uid, probes);
+    const dRules = (await one('select rules from club_settings where club_id = $1', [D.id])).rules;
+    for (const f of files.filter(f => f >= '39')) await c.query(read('migrations/' + f));
+    for (const [who, uid] of Object.entries(people39(C, D))) assert.deepEqual(diff39(await outcomes(uid, probes), before[who]), [], `${name}：${who} 升級前後不同`);
+    assert.deepEqual(await one('select rules, perms from club_settings where club_id = $1', [C.id]), { rules: { cs_refund: true, cs_cancel_closed: true }, perms: wantPerms });
+    assert.deepEqual(await one('select rules, perms from club_settings where club_id = $1', [D.id]), { rules: dRules, perms: {} });
+    return before;
+  } finally { db = main; await c.end(); }
+}
+
+test('39a 升級前後：預設權限下每個身分的每一項讀寫結果完全相同', async () => {
+  const before = await upgrade39('mig39a', {}, {});
+  /* 探測項目本身要有意義：老闆全部做得到，會計和客服各有做得到、做不到的 */
+  assert.deepEqual(Object.entries(before.owner).filter(([, v]) => v !== 'ok'), []);
+  for (const who of ['cs', 'acct']) assert.ok(Object.values(before[who]).includes('ok') && Object.values(before[who]).includes('deny'), who);
+});
+
+test('39b 升級帶過舊規則：原本讓會計管方案／打手的店，套用後權限表自動打勾、行為不變', async () => {
+  await upgrade39('mig39b', { acct_plans: true, acct_players: true }, ACCT_BOTH);
+  await upgrade39('mig39c', { acct_plans: true, acct_players: false }, ACCT_PLANS);
+});
+
+test('39c 預設值對照盤點：客服、會計、兩者兼任的每一項允許／拒絕；老闆全部可以', async () => {
+  const [C, D] = await permFixture('r39c');
+  const probes = [...permProbes(C), ...probes39(C)];
+  await check39(C.cs, probes, ['cs'], {}, '客服');
+  await check39(C.acct, probes, ['accountant'], {}, '會計');
+  await check39(C.both, probes, ['cs', 'accountant'], {}, '兼任');
+  /* 老闆：除了只給函式內部用的兩個本體，全部可以；權限表全部取消勾選也一樣 */
+  await setPerms(C, { cs: onlyPages([]), accountant: onlyPages([]) });
+  const got = await outcomes(C.owner, probes);
+  assert.deepEqual(Object.keys(got).filter(k => got[k] !== 'ok').sort(), ['直接叫改帳本體', '直接叫薪資本體']);
+  for (const uid of [D.owner, D.cs, D.acct, null]) await check39(uid, probes, [], {}, '別家／訪客');
+});
+
+test('39d 勾選與取消：每一頁單獨打開、單獨關掉、全開、全關，客服與會計的每一項都跟著權限表走', async () => {
+  const [C] = await permFixture('r39d');
+  const probes = [...permProbes(C), ...probes39(C)];
+  for (const [role, uid] of [['cs', C.cs], ['accountant', C.acct]]) {
+    const variants = [['全開', onlyPages(PAGES)], ['全關', onlyPages([])],
+      ...PAGES.map(p => [`只改 ${p}`, { [p]: !DEFAULT39[role].includes(p) }]), ...PAGES.map(p => [`只開 ${p}`, onlyPages([p])])];
+    for (const [label, v] of variants) {
+      await setPerms(C, { [role]: v });
+      await check39(uid, probes, [role], { [role]: v }, `${role} ${label}`);
+    }
+  }
+});
+
+test('39e 一人兼客服與會計：拿兩邊的聯集；只改其中一邊不影響另一邊', async () => {
+  const [C] = await permFixture('r39e');
+  const probes = permProbes(C);
+  for (const [label, perms] of [
+    ['兩邊全關', { cs: onlyPages([]), accountant: onlyPages([]) }],
+    ['客服全關', { cs: onlyPages([]) }], ['會計全關', { accountant: onlyPages([]) }],
+    ['客服只剩待收款、會計只剩顧客', { cs: onlyPages(['pending']), accountant: onlyPages(['customers']) }],
+    ['客服只剩派單台、會計只剩訂單', { cs: onlyPages(['dispatch']), accountant: onlyPages(['orders']) }]
+  ]) {
+    await setPerms(C, perms);
+    await check39(C.both, probes, ['cs', 'accountant'], perms, label);
+  }
+});
+
+test('39f 全部打勾：打手、顧客、訪客、別家一點都沒多；停用的員工什麼都沒有', async () => {
+  const [C, D] = await permFixture('r39f');
+  const probes = permProbes(C), all = { cs: onlyPages(PAGES), accountant: onlyPages(PAGES) };
+  const outsiders = [C.p9u, C.c1, C.c2, null, D.cs, D.acct];
+  const before = [];
+  for (const uid of outsiders) before.push(await outcomes(uid, probes));
+  await setPerms(C, all);
+  await setPerms(D, all);
+  for (const [i, uid] of outsiders.entries()) assert.deepEqual(diff39(await outcomes(uid, probes), before[i]), [], `第 ${i} 位`);
+  for (const uid of [null, D.cs, D.acct]) await check39(uid, probes, [], {}, '訪客／別家');
+  /* 停用（含客服停用不了的員工由老闆停用） */
+  for (const uid of [C.cs, C.acct, C.both]) await rpc(C.owner, 'set_member_active', C.id, uid, false);
+  const gone = await outcomes(C.c2, probes);
+  for (const uid of [C.cs, C.acct, C.both]) {
+    const got = await outcomes(uid, probes);
+    assert.deepEqual(Object.keys(got).filter(k => got[k] === 'ok' && gone[k] !== 'ok'), [], '停用後只剩一般外人看得到的');
+  }
+});
+
+test('39g 權限表只有該店老闆能寫；格式不對一律拒絕', async () => {
+  const [C, D] = await rulesPair('r39g');
+  const all = { cs: onlyPages(PAGES) };
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner, D.cs]) assert.equal((await setPerms(C, all, uid)).length, 0);
+  await rejects(as(null, "update club_settings set perms = '{}' where club_id = $1", [C.id]), DENIED, 'anon');
+  for (const bad of [[], 'x', 1, { boss: {} }, { owner: { orders: false } }, { player: { orders: true } }, { cs: [] }, { cs: true }, { cs: { settings: true } },
+    { cs: { accounts: true } }, { accountant: { look: true } }, { cs: { orders: 'true' } }, { cs: { orders: null } }, { cs: { orders: 1 } }])
+    await rejects(setPerms(C, bad), /權限表/, JSON.stringify(bad));
+  await rejects(as(C.owner, 'update club_settings set perms = null where club_id = $1', [C.id]), /權限表|null/);
+  for (const ok of [{}, { cs: {} }, { cs: { ledger: true }, accountant: { payroll: false } }]) assert.equal((await setPerms(C, ok)).length, 1);
+  assert.deepEqual((await one('select perms from club_settings where club_id = $1', [D.id])).perms, {});
+});
+
+test('39h 拿到別頁權限後做得到整套事情；原本的防護照樣管到他：自己接的單、退款規則、自己與會計的薪水、綁定打手', async () => {
+  const [C] = await permFixture('r39h');
+  await setPerms(C, { accountant: { orders: true }, cs: { ledger: true, pending: true, payroll: true, players: true, plans: true } });
+  /* 會計拿到訂單管理：代客下單 → 指派 → 改狀態 → 取消，時間軸署名是會計 */
+  const o = await rpc(C.acct, 'create_order', C.id, input(C, { date: await freshDay(), extra: { customer_id: C.cid1 } }));
+  await rpc(C.acct, 'assign_slot', o.id, 0, C.p9);
+  await rpc(C.acct, 'set_order_status', o.id, '進行中');
+  await rpc(C.acct, 'cancel_order', o.id);
+  const ev = await su('select actor, text from order_events where order_id = $1 order by id', [o.id]);
+  assert.ok(ev.some(e => e.text === '訂單狀態改為「已取消」' && e.actor === '會計'), JSON.stringify(ev));
+  /* 客服拿到待確認收款與帳務：確認收款、改帳；營收摘要和老闆看到的一樣（不需要薪資頁） */
+  const x = await order(C);
+  await rpc(C.cs, 'confirm_payment', x.id);
+  await rpc(C.cs, 'update_order_finance', x.id, { note: '客服改的' });
+  await setPerms(C, { cs: { ledger: true } });
+  assert.deepEqual(await rpc(C.cs, 'revenue_summary', C.id, C.month), await rpc(C.owner, 'revenue_summary', C.id, C.month));
+  assert.deepEqual((await as(C.cs, 'select user_id from payroll($1,$2)', [C.id, C.month])).filter(r => r.user_id !== C.cs), [], '沒有薪資頁仍看不到別人的薪水');
+  await setPerms(C, { accountant: { orders: true }, cs: { ledger: true, pending: true, payroll: true, players: true, plans: true } });
+  /* 薪水：不能改自己的，也不能改會計的 */
+  const set = (uid, user) => as(uid, "insert into member_pay (club_id, user_id, pay_type, amount) values ($1,$2,'monthly',99999)", [C.id, user]);
+  await rejects(set(C.cs, C.cs), /不能改自己的薪資/);
+  await rejects(as(C.cs, 'insert into pay_entries (club_id, user_id, month, units) values ($1,$2,$3,99)', [C.id, C.cs, C.month]), /不能改自己的薪資/);
+  await rejects(rpc(C.cs, 'add_pay_adjustment', C.id, null, C.cs, C.month, 100, 'x'), /不能替自己/);
+  await rejects(rpc(C.cs, 'mark_paid', C.id, C.month, null, C.cs), /不能改自己的薪資|找不到/);
+  await rejects(set(C.cs, C.acct), /會計的薪水只有老闆/);
+  await set(C.cs, C.p9u);
+  assert.equal((await as(C.cs, 'select * from account_list($1) where user_id = $2', [C.id, C.p1u]))[0].phone, null, '薪資頁看得到員工名單，看不到員工電話');
+  /* 打手、方案頁：綁定帳號的打手不能刪、算體驗單不能勾 */
+  await rejects(as(C.cs, 'delete from players where id = $1', [C.p1]), /只有老闆能刪除/);
+  const sub = (await as(C.cs, 'insert into sub_plans (club_id, plan_id, name, price, hours, tier_count) values ($1,$2,$3,100,1,true) returning id, tier_count', [C.id, C.planB, '偷勾']))[0];
+  assert.equal(sub.tier_count, false);
+  /* 自己接的單：會計兼打手，拿到訂單管理也不能裁定／改狀態／接力自己的單 */
+  await rpc(C.owner, 'set_member_roles', C.id, C.p1u, ['customer', 'player', 'accountant'], null);
+  for (const [fn, args] of [['resolve_dispute', [C.o.dispute, '完成', 'x']], ['set_order_status', [C.o.dispute, '進行中']], ['add_relay', [C.o.dispute, 0, C.p9, '']]])
+    await rejects(rpc(C.p1u, fn, ...args), /你有接這張單/, fn);
+  /* 退款與結單取消照舊看規則 */
+  await setRules(C, {});
+  await rejects(rpc(C.acct, 'refund_and_cancel', C.o.paid, ''), DENIED, '沒開 cs_refund');
+  await rejects(rpc(C.acct, 'cancel_order', C.o.done), DENIED, '沒開 cs_cancel_closed');
+  await setRules(C, { cs_refund: true });
+  await rpc(C.acct, 'refund_and_cancel', C.o.paid, '');
+  assert.equal((await one('select status from orders where id = $1', [C.o.paid])).status, '已取消');
+});
+
+test('39i 截圖空間（80_storage.sql，含已上線環境由 39 換掉舊版）：儲值截圖跟「待確認收款」，訂單截圖跟看得到訂單的人', async () => {
+  const [C, D] = await rulesPair('r39i');
+  const o = await order(C);
+  const st = fs.readFileSync(path.join(__dirname, '../80_storage.sql'), 'utf8');
+  const fns = st.slice(st.indexOf('create function app.try_uuid'), st.indexOf('create policy'));
+  const m39 = fs.readFileSync(path.join(__dirname, '../migrations/39_permissions.sql'), 'utf8');
+  const upgrade = m39.slice(m39.indexOf('do $$'));
+  const names = [`${C.id}/${o.id}/a.jpg`, `${C.id}/topups/${o.id}/a.jpg`];
+  const check = async uid => {
+    await db.query('set local role authenticated');
+    await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: uid })]);
+    const out = [];
+    for (const n of names) out.push((await db.query('select app.can_access_shot($1) ok', [n])).rows[0].ok === true);
+    await db.query('reset role');
+    return out;
+  };
+  for (const old of [false, true]) {
+    for (const [perms, cs, acct] of [[{}, [true, false], [true, true]],
+      [{ cs: { pending: true }, accountant: onlyPages(['expenses']) }, [true, true], [false, false]]]) {
+      await setPerms(C, perms);
+      await db.query('begin');
+      try {
+        await db.query(fns);
+        if (old) {
+          await db.query("create or replace function app.can_access_shot(p_name text) returns boolean language sql stable security definer as 'select false'");
+          await db.query(upgrade);
+        }
+        assert.deepEqual(await check(C.cs), cs, `客服 ${JSON.stringify(perms)} ${old}`);
+        assert.deepEqual(await check(C.acct), acct, `會計 ${JSON.stringify(perms)} ${old}`);
+        assert.deepEqual(await check(C.owner), [true, true], '老闆');
+        assert.deepEqual(await check(D.owner), [false, false], '別家');
+        assert.deepEqual(await check(C.p1u), [false, false], '沒接這張單的打手');
       } finally { await db.query('rollback'); }
     }
   }

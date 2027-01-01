@@ -6,21 +6,29 @@ const TABS = {
 };
 const ROLE_TABS = {
   boss: ['overview', 'dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'accounts', 'plans', 'players', 'look', 'texts', 'settings'],
-  cs: ['dispatch', 'orders', 'customers', 'hall', 'ratings', 'accounts', 'mypay'],
-  accountant: ['dispatch', 'customers', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings'],
+  /* 客服、會計：列出所有可能出現的頁，實際看得到哪些由權限表決定（PERM_PAGES 以外的固定） */
+  cs: ['dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'plans', 'players', 'accounts', 'mypay'],
+  accountant: ['dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'expenses', 'payroll', 'export', 'ratings', 'plans', 'players'],
   player: ['board', 'hall', 'mine', 'profile']
 };
 const Admin = { tab: '', month: curMonth(), sortKey: 'date', sortDir: 1, payFilter: '全部', filt: { status: '全部', date: '', player: '全部', q: '' } };
 
 const role = () => (UI.session() || {}).role;
 /* 關掉的功能，分頁跟著收起來 */
-/* 老闆在「設定→會計權限」打開的分頁，會計才看得到（資料庫另外再檢查） */
-const extraTabs = r => (r === 'accountant' ? [...(rule('acct_plans') ? ['plans'] : []), ...(rule('acct_players') ? ['players'] : [])] : []);
-const roleTabs = r => [...(ROLE_TABS[r] || []), ...extraTabs(r)].filter(t => t !== 'hall' || feat('hall'));
+/* 老闆在「設定→權限表」決定客服、會計看得到哪些分頁（資料庫另外再檢查） */
+const permTab = (r, t) => (r !== 'cs' && r !== 'accountant') || !PERM_PAGES.includes(t) || permOn(Store.settings().perms, r, t);
+const roleTabs = r => (ROLE_TABS[r] || []).filter(t => permTab(r, t) && (t !== 'hall' || feat('hall')));
 const can = tab => roleTabs(role()).includes(tab);
 const sumBy = (arr, k) => sumOf(arr, k);
 const options = (arr, sel) => arr.map(x => { const [v, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(t)}</option>`; }).join('');
-const monthList = () => [...new Set([curMonth(), ...Store.list('orders').map(o => o.createdAt.slice(0, 7)), ...Store.list('expenses').map(e => e.date.slice(0, 7))])].sort().reverse();
+/* 讀不到訂單的身分（例如只剩薪資頁）沒辦法從訂單推出有哪些月份，改列最近 12 個月 */
+const recentMonths = () => {
+  const r = (UI.session() || {}).role;
+  if ((r !== 'cs' && r !== 'accountant') || allow('dispatch', 'orders', 'customers', 'hall', 'ledger', 'pending', 'export') || (r === 'cs' && allow('ratings'))) return [];
+  const [y, m] = curMonth().split('-').map(Number);
+  return Array.from({ length: 12 }, (_, i) => { const n = y * 12 + m - 1 - i; return `${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, '0')}`; });
+};
+const monthList = () => [...new Set([curMonth(), ...recentMonths(), ...Store.list('orders').map(o => o.createdAt.slice(0, 7)), ...Store.list('expenses').map(e => e.date.slice(0, 7))])].sort().reverse();
 const monthLabel = m => `${m.slice(0, 4)} 年 ${+m.slice(5)} 月`;
 const monthPicker = () => `<label class="f">月份<select data-change="month" id="month">${options(monthList().map(m => [m, monthLabel(m)]), Admin.month)}</select></label>`;
 const stat = (lab, val, ic, tint, id = '') => `<div class="card stat"><span class="ic" style="--tint:${tint};color:#2b2a24">${icon(ic)}</span><span class="lab">${lab}</span><span class="num"${id ? ` id="${id}"` : ''}>${val}</span></div>`;
@@ -42,6 +50,7 @@ UI.pages.admin = el => {
   const s = UI.session();
   if (!s) return box('沒有後台權限', UI.staffRoles().includes('player') ? '你的打手資料還沒設定好，請找老闆。' : '這個帳號沒有員工身分。要當員工請到前台右上角「申請成為員工」，老闆核准後才能進來。', `<div class="row" style="justify-content:center">${back}<button class="btn danger" data-act="logout">登出</button></div>`);
   const tabs = roleTabs(s.role);
+  if (!tabs.length) return box('目前沒有可用的頁面', `老闆沒有開放任何後台頁面給「${esc(UI.roleName[s.role])}」。需要的話請找老闆到「設定→權限表」打勾。`, `<div class="row" style="justify-content:center">${back}<button class="btn danger" data-act="logout">登出</button></div>`);
   if (!tabs.includes(Admin.tab)) Admin.tab = tabs[0];
   const pending = s.role === 'boss' ? Store.list('applications').filter(a => a.status === 'pending').length : 0;
   /* 關閉「客人匯款回報」後沒有回報通知，在分頁上標出待確認筆數 */
@@ -155,9 +164,9 @@ function playerOptions(o, i) {
   return `<option value=""${cur ? '' : ' selected'}>未指派（客服安排中）</option>${Store.list('players').filter(p => p.on || p.id === cur).map(p =>
     `<option value="${esc(p.id)}"${p.id === cur ? ' selected' : Overdue.optionAttr(p.id)}>${esc(`${p.name}${Orders.clash(o, p.id) ? '（撞期）' : Orders.onShift(o, p.id) ? '' : '（非班表時段）'}${Overdue.optionText(p.id)}`)}</option>`).join('')}`;
 }
-/* 老闆可改全部；客服只能改打手與狀態（金額與備註由會計／老闆處理） */
+/* 老闆可改全部；其他能處理訂單的員工只能改打手與狀態（金額與備註在帳務表改，或找老闆） */
 Admin.edit = id => {
-  if (role() !== 'boss' && role() !== 'cs') return;
+  if (!canHandle()) return;
   const o = Orders.get(id), boss = role() === 'boss', lock = boss ? '' : ' disabled';
   UI.closeAll();
   UI.modal({
@@ -227,7 +236,7 @@ const refundBtn = o => (OrderUI.canRefund(o) ? `<button class="btn sm danger" da
 const toMoney = v => Math.max(0, Math.round(Number(v) || 0));
 
 UI.actions['new-order'] = () => {
-  if (role() !== 'boss' && role() !== 'cs') return;
+  if (!allow('orders')) return;
   const plans = activePlans();
   if (!plans.length) return UI.toast('請先上架至少一個方案', 'bad');
   const subs = [];
@@ -448,6 +457,7 @@ const staffAccounts = () => Store.list('accounts').filter(a => a.roles.some(r =>
 /* 名單外的員工：沒有固定薪資、不是打手、這個月也還沒有加扣紀錄 */
 const offPayroll = rows => staffAccounts().filter(a => !rows.some(r => r.user_id === a.user_id || (a.player_id && r.player_id === a.player_id)));
 const payState = r => (r.paid && r.remain < 0 ? `<span class="badge warn">多發 ${money(-r.remain)}</span>` : r.total <= 0 && !r.paid ? '<span class="muted">—</span>' : r.remain <= 0 ? '<span class="badge ok">已發放</span>'
+  : role() === 'cs' && (r.user_id === Store.me.userId || Store.list('accounts').some(a => a.user_id === r.user_id && a.roles.includes('accountant'))) ? '<span class="muted small">請老闆發放</span>'
   : `<button class="btn sm cream" data-act="payout" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">標記已發放</button>`);
 /* 員工看自己的加薪／扣薪（作廢的不列） */
 function myAdjustments(month) {
@@ -623,5 +633,7 @@ async function backup() {
   download(`備份_${CFG.clubSlug}_${ymd(nowTpe())}.json`, new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
 }
 UI.actions.backup = () => { if (role() === 'boss') backup().catch(e => UI.toast(errText(e), 'bad')); };
-UI.actions.csv = b => { if (can('export') || can('payroll')) exportCSV(b.dataset.kind); };
-UI.actions['csv-copy'] = async b => { if (can('export')) { try { csvModal(await csvData(b.dataset.kind)); } catch (e) { UI.toast(errText(e), 'bad'); } } };
+/* 帳務表、薪資頁上的匯出鈕跟著那一頁；其他種類要有「匯出」頁 */
+const csvOk = kind => can('export') || (kind === 'ledger' && can('ledger')) || (kind === 'payroll' && can('payroll'));
+UI.actions.csv = b => { if (csvOk(b.dataset.kind)) exportCSV(b.dataset.kind); };
+UI.actions['csv-copy'] = async b => { if (csvOk(b.dataset.kind)) { try { csvModal(await csvData(b.dataset.kind)); } catch (e) { UI.toast(errText(e), 'bad'); } } };

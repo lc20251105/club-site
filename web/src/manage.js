@@ -156,9 +156,11 @@ UI.actions['edit-cats'] = () => {
 PANELS.players = el => {
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">打手管理</h2><button class="btn" data-act="edit-player" data-id="">＋ 新增打手</button></div>
   <div class="card" id="pcats" style="margin-bottom:14px"><div class="row between"><div style="min-width:0"><h3 style="margin:0">打手分類</h3><div class="row" style="margin-top:8px">${playerCats().map(c => `<span class="tag">${esc(c)}</span>`).join('')}</div></div><button class="btn sm soft" data-act="edit-cats">編輯分類</button></div><p class="muted small" style="margin:8px 0 0">前台「打手名冊」的篩選鈕會照這裡的名稱和順序顯示。</p></div>
-  <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}${role() === 'boss' ? `・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%` : ''}</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
+  <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}${role() === 'boss' ? `・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%` : ''}</div><div class="small muted">${seesBinding() ? `${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・` : ''}時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
   <div class="row" style="margin-top:12px"><button class="btn sm" data-act="edit-player" data-id="${esc(p.id)}">編輯</button><button class="btn sm soft" data-act="toggle-player" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button></div></div>`).join('')}</div>`;
 };
+/* 帳號綁定的資料只有老闆和會計身分讀得到，其他人不顯示（免得誤寫成「尚未綁定」） */
+const seesBinding = () => ['owner', 'accountant'].some(r => (Store.me || { roles: [] }).roles.includes(r));
 UI.actions['toggle-player'] = b => {
   if (!can('players')) return;
   const p = Store.get('players', b.dataset.id);
@@ -344,9 +346,6 @@ const RULE_FIELDS = [
     ['tip_min', '小費下限（整筆）', 'int', '', 1, 1000000],
     ['tip_max', '小費上限（整筆）', 'int', '0＝不限。', 0, 2000000],
     ['tip_choices', '小費快選金額', 'list', '用逗號分開，最多 6 個。', 1, 1000000]]],
-  ['會計權限', [
-    ['acct_players', '會計可以管理打手', 'bool', '是：會計多「打手管理」分頁。抽成、帳號與權限仍只有老闆能改。'],
-    ['acct_plans', '會計可以管理方案', 'bool', '是：會計多「方案管理」分頁。抽成、帳號與權限仍只有老闆能改。']]],
   ['名稱與用語', [['order_prefix', '訂單編號開頭', 'text', '最多 4 個英文或數字，只影響之後的新訂單。']]]
 ];
 const RULE_NOTES = {
@@ -382,6 +381,34 @@ function readRules() {
   return out;
 }
 
+/* 權限表：列＝頁面，欄＝客服／會計。跟其他設定一起按「儲存設定」 */
+const PERM_ROLES = [['cs', '客服'], ['accountant', '會計']];
+const PERM_HINTS = {
+  dispatch: '指派打手、發到大廳；客服另含裁定爭議與逾時', orders: '代客下單、改訂單、取消、裁定爭議、接力', customers: '顧客名單與消費紀錄',
+  pending: '含「顧客」頁的代客儲值、退現金、調整餘額（兩頁都要勾）', export: '匯出的檔案含全部人的薪資與帳務', payroll: '看全部人的薪資、發薪、加扣',
+  ledger: '帳務表、改實收與加給、營收數字', ratings: '客服看得到逐份評分內容，會計只看平均'
+};
+function permTable() {
+  const perms = Store.settings().perms;
+  return `<h3 style="margin-top:20px">權限表</h3><p class="small muted">勾起來的頁面，那個身分才看得到、用得到。老闆永遠有全部權限；帳號管理、設定、外觀、網站文字、抽成只有老闆能動；改了之後對方重新整理就生效。</p>
+    <div class="table-wrap" id="st-perms"><table class="t perm"><thead><tr><th>頁面</th>${PERM_ROLES.map(([, t]) => `<th class="tick">${t}</th>`).join('')}</tr></thead><tbody>${PERM_PAGES.map(p => `<tr data-page="${p}"><td><b>${TABS[p][0]}</b>${PERM_HINTS[p] ? `<div class="small muted">${PERM_HINTS[p]}</div>` : ''}</td>${PERM_ROLES.map(([r, t]) => `<td class="tick"><label><input type="checkbox" data-perm="${r}" aria-label="${t}：${TABS[p][0]}"${permOn(perms, r, p) ? ' checked' : ''}></label></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <button type="button" class="btn sm ghost" data-act="perm-reset" style="margin-top:8px">恢復預設</button>`;
+}
+UI.actions['perm-reset'] = () => {
+  $$('#st-perms [data-perm]').forEach(x => { x.checked = PERM_DEFAULTS[x.dataset.perm].includes(x.closest('tr').dataset.page); });
+  UI.dirty = true;
+  UI.toast('已勾回預設值，按「儲存設定」才會生效');
+};
+/* 只回傳和預設不同的格子 */
+function readPerms() {
+  const out = {};
+  $$('#st-perms [data-perm]').forEach(x => {
+    const r = x.dataset.perm, page = x.closest('tr').dataset.page;
+    if (x.checked !== PERM_DEFAULTS[r].includes(page)) (out[r] = out[r] || {})[page] = x.checked;
+  });
+  return out;
+}
+
 PANELS.settings = el => {
   const s = Store.settings();
   el.innerHTML = `<h2>設定</h2><div class="card"><div class="form-grid">
@@ -406,6 +433,7 @@ PANELS.settings = el => {
     ${FEATURES.map(([k, label, help]) => `<label class="f">${label}<select id="st-f-${k}">${options([['yes', '開啟'], ['no', '關閉']], feat(k) ? 'yes' : 'no')}</select><span class="small muted">${help}</span></label>`).join('')}
     <label class="f">預設雙護<select id="st-duodef">${options([['yes', '開啟（預設 2 位，勾「可單護」的項目才能 1 位）'], ['no', '關閉（預設 1 位，開放雙護的項目才能選 2 位）']], s.defaultDuo ? 'yes' : 'no')}</select><span class="small muted">開啟時，子方案的價格是兩位合計的雙護價。切換會改變價格的意思，切換後請檢查方案價錢。</span><span class="small muted" id="st-duodef-off" hidden>「雙人單」關閉時用不到：每張單都是 1 位打手。</span></label></div>
     ${ruleSections()}
+    ${permTable()}
     <h3 style="margin-top:20px">付款方式</h3><p class="small muted">銀行轉帳、LINE Pay 等，填「怎麼付」的說明與帳號。沒有任何啟用中的付款方式時，顧客無法下單。</p><div class="rows-edit" id="st-pays">${s.payments.map(payRow).join('')}</div><button class="btn sm ghost" data-act="add-pay" style="margin-top:8px">＋ 付款方式</button>
     <p class="err" id="st-err" role="alert"></p><div style="margin-top:18px"><button class="btn" data-act="save-settings">儲存設定</button></div></div>
     ${Wallet.settingsCard()}`;
@@ -474,7 +502,7 @@ UI.actions['save-settings'] = () => {
   if (lineUrl && !buildLineHref('', lineUrl)) return UI.toast('官方 LINE 連結請填 https://line.me/ 或 https://lin.ee/ 開頭，最多 200 字', 'bad');
   const rules = readRules();
   if (!rules) return;
-  const settings = { rules, line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
+  const settings = { rules, perms: readPerms(), line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
   FEATURES.forEach(([k]) => { settings['feat_' + k] = $(`#st-f-${k}`).value === 'yes'; });
   const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes', tier_on: $('#st-tier').value === 'yes' };
   /* 關閉時不送級距：原本存的保留著 */

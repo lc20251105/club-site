@@ -1,6 +1,6 @@
 /* 逾時沒回報結單。誰逾時、誰被鎖一律由資料庫在查詢當下判斷，這裡只顯示。 */
 const Overdue = (() => {
-  const staff = () => ['boss', 'cs'].includes(roleNow());
+  const staff = () => canHandle();
   const minutesSince = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000));
   const durText = m => (m >= 1440 ? `${Math.floor(m / 1440)} 天 ${Math.floor(m % 1440 / 60)} 小時` : m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分鐘` : `${m} 分鐘`);
   const clock = iso => fmtStamp(tpeStamp(iso));

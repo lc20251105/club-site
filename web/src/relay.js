@@ -26,7 +26,7 @@ const Relay = (() => {
     const r = roleNow();
     if (r === 'boss') return true;
     if (o.status === '已結單') return false;
-    return r === 'cs' || (r === 'player' && m.playerId === meId());
+    return canHandle() || (r === 'player' && m.playerId === meId());
   };
   const paidNotes = new Map();   // orderId -> 這次修改後要提醒的已發薪打手
 
@@ -38,7 +38,7 @@ const Relay = (() => {
   }
 
   function slotHTML(o, slot, idx) {
-    const r = roleNow(), manage = r === 'boss' || r === 'cs';
+    const r = roleNow(), manage = canHandle();
     const addable = feat('relay') && manage && slot.playerId && OPEN.includes(o.status) && slot.relay.length < rule('relay_max');
     if (!slot.relay.length) {
       return addable ? `<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-op="relay-add" data-slot="${idx}">加入接手打手${o.teamSize === 2 ? `（位置 ${idx + 1}）` : ''}</button></div>` : '';
@@ -104,7 +104,7 @@ const Relay = (() => {
 
   function add(id, idx) {
     const o = Orders.get(id);
-    if (!o || !['boss', 'cs'].includes(roleNow())) return;
+    if (!o || !canHandle()) return;
     const free = activePlayers().filter(p => !Orders.involved(o, p.id));
     UI.modal({
       title: `加入接手打手 ${o.no}`,

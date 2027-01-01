@@ -6,7 +6,15 @@ const Notices = {
 const roleNow = () => (UI.session() || {}).role;
 const meId = () => (UI.session() || {}).id;
 const isStaff = () => ['boss', 'cs', 'accountant'].includes(roleNow());
-const seesMoney = () => ['boss', 'accountant'].includes(roleNow());
+/* 目前畫面的身分在權限表上有沒有其中一頁（老闆一律有）。按鈕顯示用；能不能做由資料庫決定 */
+const allow = (...pages) => { const r = roleNow(); return r === 'boss' || ((r === 'cs' || r === 'accountant') && pages.some(p => permOn(Store.settings().perms, r, p))); };
+/* 處理訂單（編輯、裁定、接力、逾時、退款）：有「訂單管理」，或客服身分有「派單台」 */
+const canHandle = () => allow('orders') || (roleNow() === 'cs' && allow('dispatch'));
+/* 指派、發到大廳、收回、取消邀請 */
+const canMove = () => allow('dispatch', 'orders', 'hall');
+const seesMoney = () => allow('ledger', 'pending', 'export');
+/* 顧客頁的代客儲值、退現金、調整餘額、延長期限：要同時有「顧客」和「待確認收款」 */
+const canWallet = () => allow('customers') && allow('pending');
 function canView(o) {
   const r = roleNow();
   if (!o || !r) return false;
@@ -68,8 +76,8 @@ const OrderUI = {
       if (mine && mine.holder && (o.status === '進行中' || (late && o.status === '已排定'))) acts.push(btn('done', TH('btn.reportDone'), 'cream'));
       if (rule('player_can_quit') && mine && mine.holder && !mine.relayed && !late && ['待確認', '已排定'].includes(o.status)) acts.push(btn('quit', '退單', 'danger'));
     } else {
-      if (o.status === '待確認' && o.slots.some(s => !s.playerId)) acts.push(btn('assign', '直接指派'), ...(!feat('hall') ? [] : [o.bounty ? btn('withdraw', '收回懸賞', 'danger') : btn('bounty', '發到搶單大廳', 'cream')]));
-      if (r !== 'accountant') {
+      if (canMove() && o.status === '待確認' && o.slots.some(s => !s.playerId)) acts.push(btn('assign', '直接指派'), ...(!feat('hall') ? [] : [o.bounty ? btn('withdraw', '收回懸賞', 'danger') : btn('bounty', '發到搶單大廳', 'cream')]));
+      if (canHandle()) {
         if (o.status === '有爭議') acts.push(btn('resolve', '裁定爭議'));
         acts.push(btn('edit', '編輯訂單', 'soft'));
       }
@@ -131,11 +139,12 @@ const OrderUI = {
         after();
       }
     } else {
+      if (['assign', 'bounty', 'withdraw'].includes(op) && !canMove()) return;
       if (op === 'assign') return Dispatch.assign(id);
       if (op === 'bounty') return Dispatch.post(id);
       if (op === 'withdraw') { if (await act(() => rpc('recall_from_hall', { p_order: id }), '已收回懸賞')) after(id); return; }
       if (op === 'refund') return OrderUI.refund(id);
-      if (r === 'accountant') return;
+      if (!canHandle()) return;
       if (op === 'edit') return Admin.edit(id);
       if (op === 'resolve') return OrderUI.resolve(id);
       if (op === 'delete') return OrderUI.remove(id);
@@ -157,8 +166,8 @@ const OrderUI = {
     });
   },
 
-  /* 只是決定要不要顯示按鈕；誰能退由資料庫決定（老闆；老闆打開 cs_refund 後客服也行） */
-  canRefund: o => OrderUI.refundable(o) && (roleNow() === 'boss' || (roleNow() === 'cs' && rule('cs_refund') && (o.status !== '已結單' || rule('cs_cancel_closed')))),
+  /* 只是決定要不要顯示按鈕；誰能退由資料庫決定（老闆；老闆打開 cs_refund 後，能處理訂單的員工也行） */
+  canRefund: o => OrderUI.refundable(o) && (roleNow() === 'boss' || (canHandle() && rule('cs_refund') && (o.status !== '已結單' || rule('cs_cancel_closed')))),
   refundable: o => o.status !== '已取消' && (['已回報', '已收款'].includes(o.payStatus) || o.received > 0 || (o.wallet && !o.walletRefunded)),
   async refund(id) {
     const o = Orders.get(id);
