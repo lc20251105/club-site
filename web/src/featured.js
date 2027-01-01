@@ -73,7 +73,7 @@ const Featured = (() => {
     const list = cards(), full = list.length >= FEATURED_MAX;
     return `<div class="card" id="featured-admin" style="margin-bottom:14px"><div class="row between"><h3 style="margin:0">現在推薦</h3><span class="small muted" id="featured-status" role="status">${STATUS[status] || ''}</span></div>
     <p class="small muted" style="margin:6px 0">首頁最上面推的單，照這裡的順序顯示，最多 ${FEATURED_MAX} 項。按住 ⠿ 拖拉排序，改完自動儲存。</p>
-    ${feat('featured') ? '' : '<p class="small" id="featured-paused"><span class="badge warn">暫停中</span> 「現在推薦」功能已關閉：首頁不顯示。到「設定」打開就恢復。</p>'}
+    ${feat('featured') ? '' : `<p class="small" id="featured-paused"><span class="badge warn">暫停中</span> 「現在推薦」功能已關閉：首頁不顯示。${role() === 'boss' ? '' : '請老闆'}到「設定」打開就恢復。</p>`}
     <div class="feat-list" id="feat-list">${list.map(cardHTML).join('')}</div>
     ${list.length ? '' : '<p class="muted small" id="feat-empty" style="margin:0 0 8px">還沒有推薦項目，首頁不會出現這一區。</p>'}
     ${feat('featured') ? `<button type="button" class="btn ghost block" id="ft-new" data-act="ft-new"${full ? ' disabled' : ''}>＋ 新增推薦</button>${full ? `<p class="small muted center" style="margin:6px 0 0">已經有 ${FEATURED_MAX} 項，移除一項才能再加。</p>` : ''}` : ''}</div>`;

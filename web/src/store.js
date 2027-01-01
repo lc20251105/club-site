@@ -17,6 +17,7 @@ const RULE_DEFAULTS = {
   self_cancel_hours: 0, cs_cancel_closed: false, cs_refund: false,
   relay_max: 4, extend_choices: [30, 60, 120], locked_pickable: false, player_can_quit: true, player_sees_contact: true, report_shot_required: true,
   player_min_age: 0, show_player_age: true,
+  acct_players: false, acct_plans: false,
   tip_min: 1, tip_max: 0, tip_choices: [50, 100, 200]
 };
 const rule = k => Store.settings().rules[k];

@@ -14,7 +14,9 @@ const Admin = { tab: '', month: curMonth(), sortKey: 'date', sortDir: 1, payFilt
 
 const role = () => (UI.session() || {}).role;
 /* 關掉的功能，分頁跟著收起來 */
-const roleTabs = r => (ROLE_TABS[r] || []).filter(t => t !== 'hall' || feat('hall'));
+/* 老闆在「設定→會計權限」打開的分頁，會計才看得到（資料庫另外再檢查） */
+const extraTabs = r => (r === 'accountant' ? [...(rule('acct_plans') ? ['plans'] : []), ...(rule('acct_players') ? ['players'] : [])] : []);
+const roleTabs = r => [...(ROLE_TABS[r] || []), ...extraTabs(r)].filter(t => t !== 'hall' || feat('hall'));
 const can = tab => roleTabs(role()).includes(tab);
 const sumBy = (arr, k) => sumOf(arr, k);
 const options = (arr, sel) => arr.map(x => { const [v, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(t)}</option>`; }).join('');

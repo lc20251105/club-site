@@ -3540,3 +3540,86 @@ test('M3 老闆更換顧客手機號碼：新號碼＋原密碼登入看得到�
   assert((await g.textContent('#app')).includes(no), '看不到舊訂單 ' + no);
   return no;
 });
+
+test('AC1 會計權限：預設沒有方案／打手分頁→老闆打開兩個開關→會計改方案價錢與打手指定費（資料庫跟著變）；抽成欄位與體驗單勾選框看不到；關回去分頁收起', async () => {
+  const lc = club('lc');
+  let planId, playerId;
+  try {
+    planId = (await one("insert into plans (club_id, name, sort) values ($1, '會計測試方案', 90) returning id", [lc])).id;
+    const subId = (await one("insert into sub_plans (club_id, plan_id, name, price, hours, tier_count) values ($1,$2,'會計測試項目', 300, 1, true) returning id", [lc, planId])).id;
+    playerId = (await one("insert into players (club_id, name, designate_fee) values ($1, '會計測試手', 100) returning id", [lc])).id;
+    await sql('update player_private set commission_pct = 22 where player_id = $1', [playerId]);
+    await sql('update club_private set tier_on = true where club_id = $1', [lc]);
+
+    const acc = await open({ user: 'accountant', admin: true });
+    const tabsOf = () => acc.$$eval('.side [data-tab]', x => x.map(b => b.dataset.tab));
+    const before = await tabsOf();
+    assert(!before.includes('plans') && !before.includes('players'), '預設不該有分頁：' + before);
+
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    for (const k of ['acct_players', 'acct_plans']) {
+      eq(await boss.inputValue(`#st-r-${k}`), 'no', `${k} 預設`);
+      await boss.selectOption(`#st-r-${k}`, 'yes');
+    }
+    await saveSettings(boss);
+    const rules = (await one('select rules from club_settings where club_id = $1', [lc])).rules;
+    assert(rules.acct_players === true && rules.acct_plans === true, '規則沒存好 ' + JSON.stringify(rules));
+
+    await reload(acc);
+    eq((await tabsOf()).join(), [...before, 'plans', 'players'].join(), '只多兩個分頁');
+
+    /* 方案：改價錢、換圖片 */
+    await tab(acc, 'plans');
+    await acc.click(`[data-act="edit-plan"][data-id="${planId}"]`);
+    await acc.waitForSelector('[data-row="sub"]');
+    eq(await acc.$('[data-row="sub"] [data-f="tierCount"]'), null, '體驗單勾選框');
+    await acc.fill('[data-row="sub"] [data-f="price"]', '360');
+    await upload(acc, '#ep-image');
+    await acc.waitForSelector('#ep-imgprev img');
+    await acc.click('#ep-save');
+    await acc.waitForSelector('.modal', { state: 'detached' });
+    await idle(acc);
+    const sub = await one('select price, tier_count from sub_plans where id = $1', [subId]);
+    eq([sub.price, sub.tier_count].join(), '360,true', '價錢改了、體驗單維持');
+    const image = (await one('select image_path from plans where id = $1', [planId])).image_path;
+    assert(image.startsWith(`${lc}/plans/`), '方案圖路徑 ' + image);
+
+    /* 打手：改指定費、換照片 */
+    await tab(acc, 'players');
+    assert(!(await acc.textContent(`#panel [data-player="${playerId}"]`)).includes('抽成'), '卡片不顯示抽成');
+    await acc.click(`[data-act="edit-player"][data-id="${playerId}"]`);
+    await acc.waitForSelector('#pp-fee');
+    eq(await acc.$('#pp-rate'), null, '抽成欄位');
+    await acc.fill('#pp-fee', '135');
+    await upload(acc, '#ph-file');
+    await acc.waitForSelector('#ph-prev img');
+    await acc.click('#pp-save');
+    await acc.waitForSelector('.modal', { state: 'detached' });
+    await idle(acc);
+    const pl = await one('select p.designate_fee, p.photo_path, pp.commission_pct::float pct from players p join player_private pp on pp.player_id = p.id where p.id = $1', [playerId]);
+    eq([pl.designate_fee, pl.pct].join(), '135,22', '指定費改了、個人抽成維持');
+    assert(pl.photo_path.startsWith(`${lc}/players/${playerId}/`), '照片路徑 ' + pl.photo_path);
+
+    /* 老闆照舊看得到抽成與體驗單 */
+    await reload(boss);
+    await tab(boss, 'players');
+    await boss.click(`[data-act="edit-player"][data-id="${playerId}"]`);
+    eq(await boss.inputValue('#pp-rate'), '22', '老闆的抽成欄位');
+    await closeModals(boss);
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${planId}"]`);
+    await boss.waitForSelector('[data-row="sub"] [data-f="tierCount"]');
+    await closeModals(boss);
+
+    await resetRules();
+    await reload(acc);
+    eq((await tabsOf()).join(), before.join(), '關回去');
+    return '會計改價 $360、指定費 $135；抽成 22% 與體驗單不變';
+  } finally {
+    await resetRules();
+    await sql("update club_private set tier_on = false, tiers = '[]'");
+    if (planId) await sql('delete from plans where id = $1', [planId]);
+    if (playerId) await sql('delete from players where id = $1', [playerId]);
+  }
+});

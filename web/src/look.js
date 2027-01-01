@@ -122,7 +122,7 @@ const Look = (() => {
   }
   const setPlanImage = (id, path) => q(sb.from('plans').update({ image_path: path }).eq('id', id));
   /* 選檔 → 縮圖 → 上傳到公開空間，回傳路徑 */
-  const uploadPublic = data => Files.upload('public-images', Store.settings().clubId, data);
+  const uploadPublic = (data, dir = '') => Files.upload('public-images', [Store.settings().clubId, dir].filter(Boolean).join('/'), data);
   return { DEFAULT, SIZES, sizeKey, HERO, heroKey, scales, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
 })();
 

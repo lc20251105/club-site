@@ -3829,6 +3829,227 @@ test('35 現在推薦排序：一次寫好全部順序；只有該店老闆；�
   assert.equal((await one('select sort from featured_items where id = $1', [other])).sort, 5);
 });
 
+/* ================= 38 老闆可讓會計管理打手／方案 ================= */
+/* 會計在打手管理、方案管理兩頁會用到的每一種寫入。回傳 [名稱, 執行, 事後應該成立的檢查]。
+   直接寫表被 RLS 擋下時：insert 丟權限錯誤，update／delete 只是 0 列，所以一律看回傳列數 */
+const wrote = async p => { const rows = await p; if (!rows.length) throw Object.assign(new Error('沒有權限（0 列）'), { code: '42501' }); return rows; };
+const later = h => new Date(Date.now() + h * 36e5).toISOString();
+const flashSave38 = (C, uid, id, sub, price) => rpc(uid, 'save_flash_sale', C.id, id, sub, price, later(-1), later(5));
+async function manageFixture(slug) {
+  const [C, D] = await rulesPair(slug);
+  for (const X of [C, D]) {
+    X.sub = await newSub(X, '待改');
+    X.flash = await flashSave38(X, X.owner, null, X.subB, 500);
+    X.f1 = (await as(X.owner, 'insert into featured_items (club_id, plan_id, sort) values ($1,$2,1) returning id', [X.id, X.planB]))[0].id;
+    X.f2 = (await as(X.owner, 'insert into featured_items (club_id, plan_id, sort) values ($1,$2,2) returning id', [X.id, X.planC]))[0].id;
+    X.spare = (await as(X.owner, "insert into players (club_id, name) values ($1,'備用打手') returning id", [X.id]))[0].id;
+  }
+  return [C, D];
+}
+const planWrites = (C, uid) => {
+  const made = {};
+  const w = (sql, p) => wrote(as(uid, sql + ' returning *', p));
+  return [
+    ['新增方案', async () => { made.plan = (await w('insert into plans (club_id, name) values ($1,$2)', [C.id, '會計方案']))[0].id; }],
+    ['改方案（含下架、排序、圖片）', () => w("update plans set name = 'B 改名', active = true, sort = 5, image_path = $2 where id = $1", [C.planB, `${C.id}/plans/a.jpg`])],
+    ['新增子方案', async () => { made.sub = (await w('insert into sub_plans (club_id, plan_id, name, price, hours) values ($1,$2,$3,700,1)', [C.id, C.planB, '會計子方案']))[0].id; }],
+    ['改子方案（價錢、單護、限購）', () => w('update sub_plans set price = 650, allow_solo = true, price_solo = 400, solo_only = false, limit_count = 2, limit_period = $2, new_only = true, limit_group = $3, free_designate = true, sort = 9 where id = $1', [C.sub, 'week', '組'])],
+    ['新增加購', async () => { made.addon = (await w('insert into addons (club_id, plan_id, name, price) values ($1,$2,$3,30)', [C.id, C.planB, '會計加購']))[0].id; }],
+    ['改加購', () => w('update addons set price = 60 where id = $1', [C.addon])],
+    ['刪加購', () => w('delete from addons where id = $1', [made.addon || C.addon])],
+    ['刪子方案', () => w('delete from sub_plans where id = $1', [made.sub || C.sub])],
+    ['刪方案', () => w('delete from plans where id = $1', [made.plan || C.planC])],
+    ['改特價', () => flashSave38(C, uid, C.flash, C.subB, 450)],
+    ['停用特價', () => rpc(uid, 'set_flash_sale_active', C.flash, false)],
+    ['刪特價', () => rpc(uid, 'delete_flash_sale', C.flash)],
+    ['新增特價', () => flashSave38(C, uid, null, C.sub, 100)],
+    ['新增推薦', async () => { made.feat = (await w('insert into featured_items (club_id, plan_id, sub_plan_id, sort) values ($1,$2,$3,3)', [C.id, C.planB, C.subB]))[0].id; }],
+    ['改推薦', () => w("update featured_items set note = '主打' where id = $1", [C.f1])],
+    ['刪推薦', () => w('delete from featured_items where id = $1', [made.feat || C.f2])],
+    ['推薦排序', async () => rpc(uid, 'reorder_featured', C.id, (await su('select id from featured_items where club_id = $1 order by sort desc', [C.id])).map(x => x.id))]
+  ];
+};
+const playerWrites = (C, uid) => {
+  const made = {};
+  const w = (sql, p) => wrote(as(uid, sql + ' returning *', p));
+  return [
+    ['新增打手', async () => { made.p = (await w("insert into players (club_id, name, hourly_rate, designate_fee, shifts) values ($1,'會計新增',320,80,$2)", [C.id, ALL_WEEK]))[0].id; }],
+    ['改打手（時薪、指定費、年齡、班表、照片、上下架）', () => w("update players set name = '改名', hourly_rate = 777, designate_fee = 88, age = 25, shifts = '{}', tags = '{a}', roles = '{b}', bio = 'x', photo_path = $2, active = false where id = $1", [C.p9, `${C.id}/players/${C.p9}/a.jpg`])],
+    ['刪打手', () => w('delete from players where id = $1', [made.p || C.spare])],
+    ['打手分類', () => rpc(uid, 'set_player_categories', C.id, ['甲', '乙'], '{}')]
+  ];
+};
+const snapshot = async C => {
+  const out = [];
+  for (const t of ['plans', 'sub_plans', 'addons', 'players', 'player_private', 'flash_sales', 'featured_items', 'club_settings', 'club_private', 'memberships'])
+    out.push(await su(`select * from ${t} where club_id = $1 order by 1, 2`, [C.id]));
+  return JSON.stringify(out);
+};
+const denyAll = async (C, uid, writes, who) => {
+  for (const [name, run] of writes(C, uid)) await rejects(run(), DENIED, `${who}：${name}`);
+};
+const allowAll = async (C, uid, writes, who) => {
+  for (const [name, run] of writes(C, uid)) {
+    try { await run(); } catch (e) { assert.fail(`${who}：${name} 應該可以，卻失敗 ${e.code} ${e.message}`); }
+  }
+};
+
+test('38a 預設關閉：兩個規則是 false；會計在兩個分頁的每一種寫入都被擋、資料不變；只有老闆能改規則', async () => {
+  const [C] = await manageFixture('r38a');
+  assert.deepEqual(await one("select app.rule_defaults() -> 'acct_players' p, app.rule_defaults() -> 'acct_plans' q"), { p: false, q: false });
+  const before = await snapshot(C);
+  await denyAll(C, C.acct, planWrites, '會計');
+  await denyAll(C, C.acct, playerWrites, '會計');
+  assert.equal(await snapshot(C), before);
+  assert.equal((await as(C.acct, 'select * from flash_sale_list($1)', [C.id])).length, 1, '進行中的特價本來就看得到');
+  await rpc(C.owner, 'set_flash_sale_active', C.flash, false);
+  assert.equal((await as(C.acct, 'select * from flash_sale_list($1)', [C.id])).length, 0, '停用的特價只有老闆看得到');
+  assert.equal((await as(C.acct, 'select * from flash_sales where club_id = $1', [C.id])).length, 0);
+  for (const uid of [C.acct, C.cs, C.p1u, C.c1]) assert.equal((await setRules(C, { acct_players: true, acct_plans: true }, uid)).length, 0);
+  for (const bad of [{ acct_plans: 'true' }, { acct_players: 1 }]) await rejects(setRules(C, bad), /規則/, JSON.stringify(bad));
+  assert.deepEqual((await one('select rules from club_settings where club_id = $1', [C.id])).rules, {});
+});
+
+test('38b acct_plans 打開：會計可以做方案管理的每一件事；打手仍不行；客服、打手、顧客、別家什麼都沒多', async () => {
+  const [C, D] = await manageFixture('r38b');
+  await setRules(C, { acct_plans: true });
+  const before = await snapshot(C);
+  for (const [who, uid] of [['客服', C.cs], ['打手', C.p1u], ['顧客', C.c1], ['別家老闆', D.owner], ['別家會計', D.acct]]) {
+    await denyAll(C, uid, planWrites, who);
+    await denyAll(C, uid, playerWrites, who);
+  }
+  await denyAll(C, C.acct, playerWrites, '只開方案的會計');
+  await denyAll(D, C.acct, planWrites, '本店會計動別家');
+  assert.equal(await snapshot(C), before);
+  await rpc(C.owner, 'set_flash_sale_active', C.flash, false);
+  assert.equal((await as(C.acct, 'select * from flash_sale_list($1)', [C.id])).length, 1, '會計看得到停用的特價');
+  assert.equal((await as(C.acct, 'select * from flash_sales where club_id = $1', [C.id])).length, 1);
+  await allowAll(C, C.acct, planWrites, '會計');
+  assert.deepEqual(await one('select price, limit_count from sub_plans where id = $1', [C.sub]), { price: 650, limit_count: 2 });
+  /* 停用的會計、被拿掉會計身分、規則關回去：立刻失效 */
+  await setRules(C, {});
+  await rejects(wrote(as(C.acct, 'update plans set sort = 1 where id = $1 returning 1', [C.planB])), DENIED, '關回去');
+  await setRules(C, { acct_plans: true });
+  await rpc(C.owner, 'set_member_active', C.id, C.acct, false);
+  await rejects(wrote(as(C.acct, 'update plans set sort = 1 where id = $1 returning 1', [C.planB])), DENIED, '停用');
+});
+
+test('38c acct_players 打開：會計可以做打手管理的每一件事；方案仍不行；別家不受影響', async () => {
+  const [C, D] = await manageFixture('r38c');
+  await setRules(C, { acct_players: true });
+  await denyAll(C, C.acct, planWrites, '只開打手的會計');
+  await denyAll(D, C.acct, playerWrites, '本店會計動別家');
+  await denyAll(C, D.acct, playerWrites, '別家會計');
+  for (const uid of [C.cs, C.p1u, C.c1]) await denyAll(C, uid, playerWrites, '非會計');
+  await rejects(wrote(as(C.acct, 'update players set club_id = $2 where id = $1 returning 1', [C.spare, D.id])), DENIED, '不能搬到別家');
+  await allowAll(C, C.acct, playerWrites, '會計');
+  assert.deepEqual(await one('select hourly_rate h, designate_fee f, active from players where id = $1', [C.p9]), { h: 777, f: 88, active: false });
+  assert.equal((await one('select age from player_ages where player_id = $1', [C.p9])).age, 25);
+  assert.deepEqual((await one('select player_categories c from club_settings where club_id = $1', [C.id])).c, ['甲', '乙']);
+});
+
+test('38d 兩個都打開，抽成、帳號、身分、設定、刪單退款仍只有老闆', async () => {
+  const [C, D] = await manageFixture('r38d');
+  const o = await order(C);
+  await paidUp(C, o.id);
+  await setRules(C, { acct_players: true, acct_plans: true });
+  await as(C.owner, 'update player_private set commission_pct = 20 where player_id = $1', [C.p1]);
+  await as(C.owner, 'update sub_plans set tier_count = true where id = $1', [C.sub]);
+  const before = await snapshot(C);
+  const zero = async (sql, p) => assert.equal((await as(C.acct, sql + ' returning 1', p)).length, 0, sql);
+  /* 抽成 */
+  await zero('update player_private set commission_pct = 1 where player_id = $1', [C.p1]);
+  await zero('update player_private set commission_pct = 1 where club_id = $1', [C.id]);
+  await zero('update club_private set commission_pct = 1, tier_on = true, fee_commissioned = false where club_id = $1', [C.id]);
+  await rejects(rpc(C.acct, 'retier', C.id, await month()), DENIED, 'retier');
+  /* 帳號綁定：沒有欄位權限，連寫都不行 */
+  await rejects(as(C.acct, 'update player_private set user_id = $2 where player_id = $1', [C.spare, C.acct]), DENIED, '綁帳號');
+  await rejects(as(C.acct, 'insert into player_private (player_id, club_id, user_id) values ($1,$2,$3)', [C.spare, C.id, C.acct]), DENIED);
+  await rejects(as(C.acct, 'delete from player_private where player_id = $1', [C.p1]), DENIED);
+  /* 有綁帳號／個人抽成／發薪紀錄的打手不能刪（刪了會連帶刪掉那些） */
+  await rejects(as(C.acct, 'delete from players where id = $1', [C.p1]), /只有老闆能刪除/);
+  await as(C.owner, 'update player_private set commission_pct = 20 where player_id = $1', [C.spare]);
+  await rejects(as(C.acct, 'delete from players where id = $1', [C.spare]), /只有老闆能刪除/);
+  await as(C.owner, 'update player_private set commission_pct = null where player_id = $1', [C.spare]);
+  /* 身分、帳號、密碼、手機 */
+  await rejects(rpc(C.acct, 'set_member_roles', C.id, C.acct, ['customer', 'owner'], null), DENIED, 'set_member_roles');
+  await rejects(rpc(C.acct, 'set_member_active', C.id, C.c1, false), DENIED, 'set_member_active');
+  await rejects(rpc(C.acct, 'reset_password', C.id, C.c1, 'newpassword1'), DENIED, 'reset_password');
+  await rejects(rpc(C.acct, 'change_account_phone', C.id, C.c1, '0955000111'), DENIED, 'change_account_phone');
+  const applicant = await member(C, 'customer', '應徵');
+  const app1 = await rpc(applicant, 'apply_staff', C.id, ['player'], '');
+  await rejects(rpc(C.acct, 'review_application', app1, true, null, C.spare), DENIED, 'review_application');
+  await rejects(as(C.acct, "update memberships set roles = '{customer,owner}' where club_id = $1", [C.id]), DENIED, 'memberships');
+  /* 設定、規則、文字、外觀、付款方式、儲值方案、名稱 */
+  for (const set of ["rules = '{}'", 'texts = \'{"a":"b"}\'', "look = '{}'", 'feat_flash = false', 'default_duo = true'])
+    await zero(`update club_settings set ${set} where club_id = $1`, [C.id]);
+  await rejects(as(C.acct, "update club_settings set player_categories = '{x}' where club_id = $1", [C.id]), DENIED, '分類只能走 set_player_categories');
+  await zero("update clubs set name = 'x' where id = $1", [C.id]);
+  await zero("update payment_methods set account = 'x' where club_id = $1", [C.id]);
+  await rejects(as(C.acct, "insert into wallet_plans (club_id, name, pay_amount) values ($1,'x',100)", [C.id]), DENIED);
+  /* 刪單、退款 */
+  await rejects(rpc(C.acct, 'refund_and_cancel', o.id, ''), DENIED, 'refund');
+  await rejects(rpc(C.acct, 'cancel_order', o.id), DENIED, 'cancel');
+  await rejects(rpc(C.acct, 'delete_order', o.id, '測試'), DENIED, 'delete_order');
+  const now = JSON.parse(await snapshot(C)), was = JSON.parse(before);
+  for (const i of [4, 7, 8]) assert.deepEqual(now[i], was[i], 'player_private／club_settings／club_private 不變');
+  assert.equal((await one('select commission_pct::float v from player_private where player_id = $1', [C.p1])).v, 20);
+  assert.equal((await one('select count(*)::int n from memberships where club_id = $1 and \'owner\' = any(roles)', [C.id])).n, 1);
+  assert.equal((await one('select count(*)::int n from players where club_id = $1', [D.id])).n, 3);
+});
+
+test('38e 算體驗單（tier_count）：會計新增一律 false、修改維持原值（含 upsert）；老闆照舊能改', async () => {
+  const [C] = await manageFixture('r38e');
+  await setRules(C, { acct_plans: true });
+  const tier = async id => (await one('select tier_count v from sub_plans where id = $1', [id])).v;
+  const id = (await as(C.acct, 'insert into sub_plans (club_id, plan_id, name, price, hours, tier_count) values ($1,$2,$3,100,1,true) returning id', [C.id, C.planB, '偷勾']))[0].id;
+  assert.equal(await tier(id), false);
+  await as(C.acct, 'update sub_plans set tier_count = true, price = 111 where id = $1', [id]);
+  assert.equal(await tier(id), false);
+  assert.equal((await one('select price from sub_plans where id = $1', [id])).price, 111, '其他欄位照改');
+  await as(C.owner, 'update sub_plans set tier_count = true where id = $1', [C.sub]);
+  await as(C.acct, 'update sub_plans set tier_count = false where id = $1', [C.sub]);
+  assert.equal(await tier(C.sub), true);
+  await as(C.acct, 'insert into sub_plans (id, club_id, plan_id, name, price, hours) values ($1,$2,$3,$4,200,1) on conflict (id) do update set price = excluded.price, tier_count = excluded.tier_count', [C.sub, C.id, C.planB, '待改']);
+  assert.equal(await tier(C.sub), true, 'upsert');
+  await as(C.owner, 'update sub_plans set tier_count = true where id = $1', [id]);
+  assert.equal(await tier(id), true);
+});
+
+test('38f 圖片空間（80_storage.sql 的判斷，含已上線環境由 38 換掉舊版）：只開放 plans/、players/，Logo 那層仍只有老闆', async () => {
+  const [C, D] = await manageFixture('r38f');
+  const st = fs.readFileSync(path.join(__dirname, '../80_storage.sql'), 'utf8');
+  const fns = st.slice(st.indexOf('create function app.try_uuid'), st.indexOf('create policy'));
+  const m38 = fs.readFileSync(path.join(__dirname, '../migrations/38_accountant_manage.sql'), 'utf8');
+  const upgrade = m38.slice(m38.indexOf('do $$'));
+  const names = [`${C.id}/logo.jpg`, `${C.id}/plans/a.jpg`, `${C.id}/players/${C.p9}/a.jpg`, `${D.id}/plans/a.jpg`, `${D.id}/players/${D.p9}/a.jpg`];
+  const check = async (uid) => {
+    await db.query('set local role authenticated');
+    await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: uid })]);
+    const out = [];
+    for (const n of names) out.push((await db.query('select app.can_write_public_image($1) ok', [n])).rows[0].ok === true);
+    await db.query('reset role');
+    return out;
+  };
+  for (const old of [false, true]) {
+    for (const [rules, want] of [[{}, [false, false, false]], [{ acct_plans: true }, [false, true, false]], [{ acct_players: true }, [false, false, true]]]) {
+      await setRules(C, rules);
+      await db.query('begin');
+      try {
+        await db.query(fns);
+        if (old) {
+          await db.query("create or replace function app.can_write_public_image(p_name text) returns boolean language sql stable security definer as 'select false'");
+          await db.query(upgrade);
+        }
+        assert.deepEqual(await check(C.acct), [...want, false, false], `會計 ${JSON.stringify(rules)} ${old}`);
+        assert.deepEqual(await check(C.owner), [true, true, true, false, false], '老闆');
+        assert.deepEqual(await check(C.cs), [false, false, false, false, false], '客服');
+        assert.deepEqual(await check(C.p9u), [false, false, true, false, false], '打手本人照舊');
+      } finally { await db.query('rollback'); }
+    }
+  }
+});
+
 (async () => {
   db = await conn();
   let pass = 0, fail = 0, skip = 0;

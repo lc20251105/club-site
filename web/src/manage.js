@@ -29,7 +29,7 @@ const teamMode = s => (s.soloOnly ? 'solo' : s.allowSolo ? 'both' : 'duo');
 const priceLabel = (duo, hourly, mode) => (mode === 'solo' ? (hourly ? '基本時薪（單護）' : '單護價') : !duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
 const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly, teamMode(s))}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="duoOk"${s.soloOnly ? '' : ' checked'}>可雙護</label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo || s.soloOnly ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly || teamMode(s) !== 'both' ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
-  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label>${Store.settings().tierOn ? `<label class="check"><input type="checkbox" data-f="tierCount"${s.tierCount ? ' checked' : ''}>算體驗單（抽成級距用）</label>` : ''}<label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label>${Store.settings().tierOn && role() === 'boss' ? `<label class="check"><input type="checkbox" data-f="tierCount"${s.tierCount ? ' checked' : ''}>算體驗單（抽成級距用）</label>` : ''}<label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 /* 可拖拉的表單列：拖的時候只剩這一行 */
 const rowHead = name => `<div class="sort-head full">${sortHandle(name)}<b class="sort-title"></b><span class="grow"></span><button type="button" class="btn sm soft" data-sort-move="-1" aria-label="上移">↑</button><button type="button" class="btn sm soft" data-sort-move="1" aria-label="下移">↓</button></div>`;
 const rowTitle = row => ($('[data-f="name"]', row).value.trim() || '（未命名）');
@@ -100,7 +100,7 @@ UI.actions['edit-plan'] = b => {
         const data = { club_id: clubId(), name, icon: $('#ep-icon', m).value, intro: $('#ep-intro', m).value.trim(), tags: splitList($('#ep-tags', m).value), billing, active: $('#ep-on', m).checked };
         const ok = await act(async () => {
           let id = p.id;
-          if (picked) data.image_path = await Look.uploadPublic(picked);
+          if (picked) data.image_path = await Look.uploadPublic(picked, 'plans');
           else if (!image) data.image_path = '';
           if (id) await mustChange(sb.from('plans').update(data).eq('id', id));
           else id = (await q(sb.from('plans').insert({ ...data, sort: Math.max(0, ...Store.list('plans').map(x => x.sort)) + 1 }).select('id').single())).id;
@@ -156,7 +156,7 @@ UI.actions['edit-cats'] = () => {
 PANELS.players = el => {
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">打手管理</h2><button class="btn" data-act="edit-player" data-id="">＋ 新增打手</button></div>
   <div class="card" id="pcats" style="margin-bottom:14px"><div class="row between"><div style="min-width:0"><h3 style="margin:0">打手分類</h3><div class="row" style="margin-top:8px">${playerCats().map(c => `<span class="tag">${esc(c)}</span>`).join('')}</div></div><button class="btn sm soft" data-act="edit-cats">編輯分類</button></div><p class="muted small" style="margin:8px 0 0">前台「打手名冊」的篩選鈕會照這裡的名稱和順序顯示。</p></div>
-  <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
+  <div class="grid players">${Store.list('players').map(p => `<div class="card" data-player="${esc(p.id)}"><div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}<div class="small muted">${esc(p.cat)}・${esc(p.cls)}${role() === 'boss' ? `・抽成 ${p.rate == null ? `預設 ${esc(Store.settings().rate)}` : esc(p.rate)}%` : ''}</div><div class="small muted">${p.userId ? '已綁定帳號' : '尚未綁定帳號'}・時薪 ${money(p.hourlyRate)}・指定費 +${money(p.designateFee)}</div></div></div>
   <div class="row" style="margin-top:12px"><button class="btn sm" data-act="edit-player" data-id="${esc(p.id)}">編輯</button><button class="btn sm soft" data-act="toggle-player" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button></div></div>`).join('')}</div>`;
 };
 UI.actions['toggle-player'] = b => {
@@ -192,6 +192,7 @@ const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-
 
 UI.actions['edit-player'] = b => {
   if (!can('players')) return;
+  const boss = role() === 'boss';   // 個人抽成只有老闆能改
   const old = Store.get('players', b.dataset.id);
   const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: null, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
   UI.modal({
@@ -203,7 +204,7 @@ UI.actions['edit-player'] = b => {
       <label class="f">年齡（選填）<input type="number" id="pp-age" min="${rule('player_min_age')}" max="99" step="1" value="${p.age == null ? '' : esc(p.age)}">${rule('show_player_age') ? '' : '<span class="small muted">目前設定為不公開年齡，顧客看不到。</span>'}</label>
       <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>
       <label class="f">指定費（一般方案被指定時加收）<input type="number" id="pp-fee" min="0" step="10" value="${esc(p.designateFee)}"></label>
-      <label class="f">個人抽成 %（空白 = 預設）<input type="number" id="pp-rate" min="0" max="100" value="${p.rate == null ? '' : esc(p.rate)}"></label>
+      ${boss ? `<label class="f">個人抽成 %（空白 = 預設）<input type="number" id="pp-rate" min="0" max="100" value="${p.rate == null ? '' : esc(p.rate)}"></label>` : ''}
       <label class="f">標籤（逗號分隔）<input id="pp-tags" value="${esc(p.tags.join('，'))}"></label>
       <label class="f">擅長角色（逗號分隔）<input id="pp-roles" value="${esc(p.roles.join('，'))}"></label>
       <label class="f full">自介<textarea id="pp-bio" maxlength="300">${esc(p.bio)}</textarea></label>
@@ -222,11 +223,12 @@ UI.actions['edit-player'] = b => {
         const age = v('age') === '' && !$('#pp-age', m).validity.badInput ? null : Number(v('age') || NaN), minAge = rule('player_min_age');
         if (age != null && !(Number.isInteger(age) && age >= 0 && age <= 99)) { $('#pp-err', m).textContent = '年齡請填 0–99 的整數'; return; }
         if (age != null && age < minAge) { $('#pp-err', m).textContent = `打手需年滿 ${minAge} 歲`; return; }
-        const rate = v('rate') === '' ? null : Math.min(100, Math.max(0, +v('rate') || 0));
+        const rate = !boss || v('rate') === '' ? null : Math.min(100, Math.max(0, +v('rate') || 0));
         const data = { name, hourly_rate: toMoney(v('hourly')), designate_fee: toMoney(v('fee')), category: v('cat'), class: v('cls'), age, tags: splitList(v('tags')), roles: splitList(v('roles')), bio: v('bio'), shifts: readShifts(m), active: $('#pp-on', m).checked, look: { ...p.look, bg: v('bg'), gear: v('gear'), hair: v('hair') } };
         const ok = await act(async () => {
           const id = old ? old.id : (await q(sb.from('players').insert({ ...data, club_id: clubId() }).select('id').single())).id;
           await mustChange(sb.from('players').update({ ...data, photo_path: await photoPathFor(p, id) }).eq('id', id));
+          if (!boss) return;
           await q(sb.from('player_private').update({ commission_pct: rate }).eq('player_id', id));
           /* 抽成級距開著、個人抽成有改：本月重新套用（拿掉個人抽成的人改照級距） */
           if (old && Store.settings().tierOn && old.rate !== rate) await rpc('retier', { p_club: clubId(), p_month: curMonth() });
@@ -342,6 +344,9 @@ const RULE_FIELDS = [
     ['tip_min', '小費下限（整筆）', 'int', '', 1, 1000000],
     ['tip_max', '小費上限（整筆）', 'int', '0＝不限。', 0, 2000000],
     ['tip_choices', '小費快選金額', 'list', '用逗號分開，最多 6 個。', 1, 1000000]]],
+  ['會計權限', [
+    ['acct_players', '會計可以管理打手', 'bool', '是：會計多「打手管理」分頁。抽成、帳號與權限仍只有老闆能改。'],
+    ['acct_plans', '會計可以管理方案', 'bool', '是：會計多「方案管理」分頁。抽成、帳號與權限仍只有老闆能改。']]],
   ['名稱與用語', [['order_prefix', '訂單編號開頭', 'text', '最多 4 個英文或數字，只影響之後的新訂單。']]]
 ];
 const RULE_NOTES = {

@@ -1,6 +1,7 @@
 -- Supabase Storage（只在真的 Supabase 跑；本機測不到）。migrations 之後執行。
--- public-images/<club_id>/...                     Logo、封面、方案圖：老闆
--- public-images/<club_id>/players/<player_id>/... 打手照片：老闆或本人
+-- public-images/<club_id>/...                     Logo、封面、背景圖：老闆
+-- public-images/<club_id>/plans/...               方案圖：老闆；rules.acct_plans 打開時會計也行
+-- public-images/<club_id>/players/<player_id>/... 打手照片：老闆或本人；rules.acct_players 打開時會計也行
 -- order-shots/<club_id>/<order_id>/...            結算與付款截圖：該單顧客、該單打手、俱樂部員工
 -- order-shots/<club_id>/topups/<customer_id>/...  儲值付款截圖：本人、會計、老闆
 -- public-media/<club_id>/music/...                背景音樂：老闆。bucket 與 policy 寫在 migrations/33，不要在這裡重複建
@@ -14,8 +15,11 @@ $$ begin return t::uuid; exception when others then return null; end $$;
 
 create function app.can_write_public_image(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as
 $$ select app.has_role(app.try_uuid(split_part(p_name,'/',1)), 'owner')
+       or (split_part(p_name,'/',2) = 'plans' and split_part(p_name,'/',3) <> ''
+           and app.can_manage(app.try_uuid(split_part(p_name,'/',1)), 'plans'))
        or (split_part(p_name,'/',2) = 'players'
-           and app.my_player_id(app.try_uuid(split_part(p_name,'/',1))) = app.try_uuid(split_part(p_name,'/',3))) $$;
+           and (app.can_manage(app.try_uuid(split_part(p_name,'/',1)), 'players')
+                or app.my_player_id(app.try_uuid(split_part(p_name,'/',1))) = app.try_uuid(split_part(p_name,'/',3)))) $$;
 
 create function app.can_access_shot(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as
 $$ select (split_part(p_name,'/',2) = 'topups'   -- <club_id>/topups/<customer_id>/檔名：儲值付款截圖
