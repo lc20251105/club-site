@@ -3222,6 +3222,143 @@ test('V7 字體最大／最小：320～1440 各主要畫面（含後台）沒有
   return `${n} 個畫面`;
 });
 
+/* ---------- TR. 抽成級距（依體驗單量） ---------- */
+/* 自己的打手、方案、顧客：這個月沒有發薪紀錄，也不受前面情境影響 */
+async function tierFixture() {
+  const lc = club('lc'), who = await newCustomer('級距打手'), buyer = await newCustomer('級距客');
+  const player = await api('owner', 'set_member_roles', { p_club: lc, p_user: T.data.users[who].id, p_roles: ['customer', 'player'], p_player_id: null });
+  await sql("update players set name = '級距測試手', active = true, designate_fee = 0, shifts = $2 where id = $1",
+    [player, JSON.stringify(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, { s: '12:00', e: '04:00' }])))]);
+  const planName = `級距測試單${who}`;   // 每次不同名：book() 用名稱找方案
+  const pl = (await one("insert into plans (club_id, name, billing, sort) values ($1, $2, 'flat', 999) returning id", [lc, planName])).id;
+  await sql("insert into sub_plans (club_id, plan_id, name, price, hours, sort) values ($1, $2, '體驗', 500, 1, 1)", [lc, pl]);
+  return { lc, who, buyer, player, pl, planName };
+}
+async function tierCleanup(f) {
+  await sql("update club_private set tier_on = false, tiers = '[]'");
+  await sql('update sub_plans set tier_count = false');
+  if (!f) return;
+  await sql('update plans set active = false where id = $1', [f.pl]);
+  await sql('update players set active = false where id = $1', [f.player]);
+}
+const noTierUI = async (p, where) => {
+  eq(await p.locator('.tier-line, #pb-tier, [data-act="retier"], [data-f="tierCount"]').count(), 0, `${where}：不該有抽成級距畫面`);
+  assert(!/體驗單 \d+ 單|本月抽成|算體驗單/.test(await p.innerText('body')), `${where}：不該有抽成級距文字`);
+};
+
+test('TR1 抽成級距：老闆開啟並設級距、勾體驗單→結單後整月重算→薪資頁與打手看到單數與抽成→發薪後鎖定', async () => {
+  let f;
+  try {
+    f = await tierFixture();
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    await boss.selectOption('#st-tier', 'yes');
+    const rows = boss.locator('#st-tiers [data-row="tier"]');
+    for (const [i, [min, pct]] of [[1, 14], [2, 10]].entries()) {
+      await boss.click('[data-act="add-tier"]');
+      await rows.nth(i).locator('[data-f="min"]').fill(String(min));
+      await rows.nth(i).locator('[data-f="pct"]').fill(String(pct));
+    }
+    await rows.nth(1).locator('[data-f="min"]').fill('1');
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('#toasts .toast:has-text("不能重複")');
+    eq((await one('select tier_on from club_private where club_id = $1', [f.lc])).tier_on, false, '不合法時不儲存');
+    await rows.nth(1).locator('[data-f="min"]').fill('2');
+    await boss.click('[data-act="save-settings"]');
+    await boss.waitForSelector('#toasts .toast:has-text("設定已儲存")');
+    await settle(boss);
+    const cp = await one('select tier_on, tiers from club_private where club_id = $1', [f.lc]);
+    assert(cp.tier_on && JSON.stringify(cp.tiers.map(x => [x.min, x.pct])) === '[[1,14],[2,10]]', '級距沒存好 ' + JSON.stringify(cp));
+
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${f.pl}"]`);
+    await boss.check('[data-row="sub"] [data-f="tierCount"]');
+    await boss.click('#ep-save');
+    await boss.waitForSelector('.modal', { state: 'detached' });
+    eq((await one('select tier_count from sub_plans where plan_id = $1', [f.pl])).tier_count, true, '子方案沒勾到');
+
+    const c = await open({ user: f.buyer });
+    const closeOne = async day => {
+      const no = await book(c, { planName: f.planName, players: [f.player], day });
+      const o = await orderByNo('lc', no);
+      await payFor(f.buyer, o.id);
+      await api('cs', 'set_order_status', { p_order: o.id, p_status: '已結單' });
+      return o.id;
+    };
+    const rateOf = async id => { const s = (await slotsOf(id))[0]; return [Number(s.commission_pct), s.club_cut, s.player_share]; };
+    const a = await closeOne(2);
+    eq(JSON.stringify(await rateOf(a)), '[14,70,430]', '1 單 14%');
+
+    const acc = await open({ user: 'accountant', admin: true });
+    await tab(acc, 'payroll');
+    const line = `#payroll-table tr[data-player="${f.player}"] .tier-line`;
+    await acc.waitForSelector(line);
+    eq(await acc.textContent(line), '體驗單 1 單・本月抽成 14%・再 1 單降到 10%', '薪資頁');
+    assert(!(await acc.$('[data-act="retier"]')), '會計沒有重新套用按鈕');
+
+    const b = await closeOne(3);
+    for (const id of [a, b]) eq(JSON.stringify(await rateOf(id)), '[10,50,450]', '2 單後兩張都是 10%');
+    await reload(boss);
+    await tab(boss, 'payroll');
+    await boss.waitForSelector(`${line}:has-text("體驗單 2 單・本月抽成 10%")`);
+    eq(await boss.textContent(`#payroll-table tr[data-player="${f.player}"] td[data-col="share"]`), '$900', '分潤');
+    await sql('update club_private set tiers = $2 where club_id = $1', [f.lc, JSON.stringify([{ min: 2, pct: 5 }])]);
+    await boss.click('[data-act="retier"]');
+    await boss.click('.modal button:has-text("重新套用")');
+    await boss.waitForSelector(`${line}:has-text("本月抽成 5%")`);
+    eq(JSON.stringify(await rateOf(a)), '[5,25,475]', '重新套用後');
+
+    const p = await open({ user: f.who, admin: true, view: 'mobile' });
+    await p.waitForSelector('#pb-tier');
+    assert((await p.textContent('#pb-tier')).includes('體驗單 2 單・本月抽成 5%'), '打手看不到自己的級距');
+    await shot(p, 'tier-player-mobile', true);
+
+    await api('accountant', 'mark_paid', { p_club: f.lc, p_month: ymdTpe().slice(0, 7), p_player: f.player });
+    await reload(boss);
+    await tab(boss, 'payroll');
+    await boss.waitForSelector(`${line}:has-text("已發薪，不再重算")`);
+    await shot(boss, 'tier-payroll', true);
+    await tab(boss, 'settings');
+    await shot(boss, 'tier-settings', true);
+    return '14% → 10%（整月追溯）→ 重新套用 5% → 發薪後鎖定';
+  } finally { await tierCleanup(f); }
+});
+
+test('TR2 抽成級距關閉：設定只剩開關，方案、薪資、打手、顧客畫面都沒有級距內容', async () => {
+  let f;
+  try {
+    f = await tierFixture();
+    const boss = await open({ user: 'owner', admin: true });
+    await tab(boss, 'settings');
+    eq(await boss.inputValue('#st-tier'), 'no', '預設關閉');
+    assert(!(await boss.isVisible('#st-tierbox')), '關閉時不顯示級距列');
+    await tab(boss, 'plans');
+    await boss.click(`[data-act="edit-plan"][data-id="${f.pl}"]`);
+    await boss.waitForSelector('[data-row="sub"]');
+    await noTierUI(boss, '方案編輯');
+    await closeModals(boss);
+    const c = await open({ user: f.buyer, view: 'mobile' });
+    const no = await book(c, { planName: f.planName, players: [f.player], day: 4 });
+    const o = await orderByNo('lc', no);
+    await payFor(f.buyer, o.id);
+    await api('cs', 'set_order_status', { p_order: o.id, p_status: '已結單' });
+    eq(Number((await slotsOf(o.id))[0].commission_pct), Number((await one('select commission_pct v from club_private where club_id = $1', [f.lc])).v), '照原本抽成');
+    await reload(boss);
+    await tab(boss, 'payroll');
+    await boss.waitForSelector(`#payroll-table tr[data-player="${f.player}"]`);
+    await noTierUI(boss, '薪資頁');
+    const p = await open({ user: f.who, admin: true, view: 'mobile' });
+    await p.waitForSelector('#pb-count');
+    await settle(p);
+    await noTierUI(p, '打手首頁');
+    await reload(c);
+    await go(c, 'me');
+    await noTierUI(c, '顧客我的訂單');
+    await go(c, 'plans');
+    await noTierUI(c, '顧客方案');
+  } finally { await tierCleanup(f); }
+});
+
 module.exports = tests;
 
 

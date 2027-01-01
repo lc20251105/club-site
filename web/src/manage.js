@@ -23,13 +23,13 @@ UI.actions['toggle-plan'] = b => {
 const inp = (f, label, val, cls = '', type = 'text') => `<label class="f ${cls}">${label}<input data-f="${f}" type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(val)}"></label>`;
 /* 限購：次數、期間、同組共用、限新客。規則由資料庫在下單時執行 */
 const limitFields = s => `<div class="full row limit-box"><label class="check"><input type="checkbox" data-f="limitOn"${s.limitCount ? ' checked' : ''}>每個帳號限購</label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>次數<input data-f="limitCount" type="number" min="1" step="1" value="${esc(s.limitCount || 1)}"></label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>期間<select data-f="limitPeriod">${options(PERIODS, s.limitPeriod || 'forever')}</select></label><label class="f limit-more"${s.limitCount ? '' : ' hidden'}>共用額度組名（選填，要一起算的項目填一模一樣的名字）<input data-f="limitGroup" type="text" value="${esc(s.limitGroup)}"></label><label class="check"><input type="checkbox" data-f="newOnly"${s.newOnly ? ' checked' : ''}>限首次下單的新客</label></div>`;
-const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, soloOnly: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
+const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, soloOnly: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, tierCount: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const teamMode = s => (s.soloOnly ? 'solo' : s.allowSolo ? 'both' : 'duo');
 const priceLabel = (duo, hourly, mode) => (mode === 'solo' ? (hourly ? '基本時薪（單護）' : '單護價') : !duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
 const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly, teamMode(s))}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="duoOk"${s.soloOnly ? '' : ' checked'}>可雙護</label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo || s.soloOnly ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly || teamMode(s) !== 'both' ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
-  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+  ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label>${Store.settings().tierOn ? `<label class="check"><input type="checkbox" data-f="tierCount"${s.tierCount ? ' checked' : ''}>算體驗單（抽成級距用）</label>` : ''}<label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
 /* 可拖拉的表單列：拖的時候只剩這一行 */
 const rowHead = name => `<div class="sort-head full">${sortHandle(name)}<b class="sort-title"></b><span class="grow"></span><button type="button" class="btn sm soft" data-sort-move="-1" aria-label="上移">↑</button><button type="button" class="btn sm soft" data-sort-move="1" aria-label="下移">↓</button></div>`;
 const rowTitle = row => ($('[data-f="name"]', row).value.trim() || '（未命名）');
@@ -116,7 +116,7 @@ UI.actions['edit-plan'] = b => {
             if (gone.length) await q(sb.from(tableName).delete().in('id', gone));
           };
           await sync('sub_plans', p.subs, subs, s => ({ name: s.name, ...priceFields(s), description: s.desc,
-            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_count: s.limitOn ? Number(s.limitCount) : null, limit_period: s.limitPeriod, new_only: s.newOnly, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules }));
+            unit: billing === 'hourly' ? '小時' : s.unit, hours: billing === 'hourly' ? 1 : Math.max(0.5, Math.ceil((Number(s.hours) || 1) * 2) / 2), hours_is_minimum: billing !== 'hourly' && s.hoursMin, limit_count: s.limitOn ? Number(s.limitCount) : null, limit_period: s.limitPeriod, new_only: s.newOnly, limit_group: s.limitGroup, free_designate: s.freeDesignate, rules: s.rules, ...('tierCount' in s ? { tier_count: s.tierCount } : {}) }));
           await sync('addons', p.addons, addons, a => ({ name: a.name, price: toMoney(a.price) }));
         }, '方案已儲存', $('#ep-err', m));
         if (ok) close();
@@ -228,6 +228,8 @@ UI.actions['edit-player'] = b => {
           const id = old ? old.id : (await q(sb.from('players').insert({ ...data, club_id: clubId() }).select('id').single())).id;
           await mustChange(sb.from('players').update({ ...data, photo_path: await photoPathFor(p, id) }).eq('id', id));
           await q(sb.from('player_private').update({ commission_pct: rate }).eq('player_id', id));
+          /* 抽成級距開著、個人抽成有改：本月重新套用（拿掉個人抽成的人改照級距） */
+          if (old && Store.settings().tierOn && old.rate !== rate) await rpc('retier', { p_club: clubId(), p_month: curMonth() });
         }, '打手資料已儲存', $('#pp-err', m));
         if (ok) close();
       });
@@ -241,12 +243,14 @@ const myOrders = () => Store.list('orders').filter(o => Orders.members(o).includ
 PANELS.board = el => {
   const list = payrollQuery(curMonth());
   const p = Store.get('players', myId());
+  const tier = tierLine(tierQuery(curMonth()), myId(), curMonth());
   const r = (list || []).find(x => x.player_id === myId()) || { remain: 0, cut: 0, tip: 0, order_count: 0, total: 0, paid: 0, fixed_pay: 0, share: 0, adjust: 0 };
   el.innerHTML = `<div class="phead" style="margin-bottom:16px"><div class="ava">${avatarSVG(p)}</div><div><h2 style="margin:0">嗨，${esc(p.name)}</h2><div class="muted">${monthLabel(curMonth())}・今天也平安撤離</div></div></div>
   ${Overdue.playerHTML()}
   ${p.on ? '' : '<p class="small" id="unlisted"><span class="badge warn">尚未上架</span> 老闆上架後才能接單。</p>'}
   ${!list ? loading : `<div class="stats">${stat('月底尚可領', money(Math.max(0, r.remain)), 'wallet', '#ffe7a3', 'pb-remain')}${stat('已扣抽成', money(r.cut), 'tag', '#f6b7a8', 'pb-cut')}${stat('加給（不抽成）', money(r.tip), 'gift', '#bfdccf', 'pb-tip')}${stat('已結單訂單數', r.order_count, 'check', '#cfe0f5', 'pb-count')}</div>
   <div class="card"><p style="margin:0">分潤 <b id="pb-share">${money(r.share)}</b>＋固定薪資 <b id="pb-fixed">${money(r.fixed_pay)}</b>＋加扣 <b id="pb-adjust">${signedMoney(r.adjust)}</b>＝本月應發合計 <b id="pb-total">${money(r.total)}</b>，已發放 <b>${money(r.paid)}</b>。</p></div>`}
+  ${tier ? `<div class="card" id="pb-tier" style="margin-top:18px"><h3>抽成級距</h3>${tier}</div>` : ''}
   ${myAdjustments(null)}
   ${feat('ratings') ? `<div class="card" id="pb-score" style="margin-top:18px"><h3>我的評分</h3>${p.score ? `<p class="small muted">${p.score.count} 份評分的平均</p>${scoreRows(p.score)}` : '<p class="muted">還沒有人評分。</p>'}</div>` : ''}`;
 };
@@ -304,7 +308,9 @@ const FEATURES = [
   ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。'],
   ['featured', '現在推薦', '關閉：首頁不顯示推薦區，方案管理不能加入推薦；清單保留，重新打開就恢復。']
 ];
-const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}" data-sort-item>${rowHead(m.name)}${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
+const TIER_MAX = 8;
+const tierRow = t => `<div class="rowbox" data-row="tier"><label class="f">體驗單達（單）<input data-f="min" type="number" min="0" step="1" inputmode="numeric" value="${esc(t.min)}"></label><label class="f">→ 抽成 %<input data-f="pct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="${esc(t.pct)}"></label><button type="button" class="btn sm danger" data-act="del-tier">刪除</button></div>`;
+const payRow = m =>`<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}" data-sort-item>${rowHead(m.name)}${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 /* ---------- 可調規則（club_settings.rules）：範圍由資料庫再檢查一次 ---------- */
 const NOTIFY_ROLES = [['cs', '客服'], ['accountant', '會計'], ['owner', '老闆']];
 /* [鍵, 標題, 型別, 說明, 最小, 最大] */
@@ -385,6 +391,9 @@ PANELS.settings = el => {
     <label class="f">自動完成時數<input type="number" id="st-auto" min="1" max="168" step="1" value="${esc(s.autoHours)}"><span class="small muted">打手回報打完後，顧客超過這麼多小時沒動作就自動結單（1–168）。</span><span class="small muted" id="st-auto-off" hidden>「結單要顧客確認」關閉時用不到這個時數（關閉前就在待顧客確認的單仍照原本時數）。</span></label>
     <label class="f">逾時寬限（分鐘）<input type="number" id="st-grace" min="0" max="600" step="1" value="${esc(s.graceMin)}"><span class="small muted">超過預計結束時間這麼久還沒回報，打手會列入逾時並暫停接單（0–600）。</span></label>
     <label class="f">營業開始<select id="st-open">${options(HOURS, s.open)}</select></label><label class="f">營業結束（可跨日）<select id="st-close">${options(HOURS, s.close)}</select></label></div>
+    <h3 style="margin-top:20px">抽成級距</h3><p class="small muted">看每位打手自己當月已結單的體驗單數；達到門檻後當月所有單都用那個 %；沒達到任何門檻用原本的抽成；打手有個人抽成設定時以個人設定為準；已發薪的月份不重算。</p>
+    <div class="form-grid"><label class="f">抽成級距（依體驗單量）<select id="st-tier">${options([['no', '關閉'], ['yes', '開啟']], s.tierOn ? 'yes' : 'no')}</select><span class="small muted">「體驗單」是方案編輯裡勾了「算體驗單」的子方案（開啟並儲存後才看得到勾選框）；只算勾選之後成立的訂單。關掉開關不會把已經套用的抽成改回去。</span></label></div>
+    <div id="st-tierbox"><div class="rows-edit" id="st-tiers">${s.tiers.map(tierRow).join('')}</div><button type="button" class="btn sm ghost" data-act="add-tier" style="margin-top:8px">＋ 級距</button></div>
     <h3 style="margin-top:20px">功能開關</h3><p class="small muted">每家俱樂部各自設定，改完按最下面的「儲存設定」。關掉的功能，顧客和員工都看不到也不能用；已經成立的訂單與帳不會變。</p>
     <div class="form-grid" id="st-features">
     <label class="f">客人匯款回報<select id="st-report">${options([['yes', '開啟（客人可在網站按「我已匯款」）'], ['no', '關閉（客人只把明細傳官方 LINE）']], s.reportOn ? 'yes' : 'no')}</select><span class="small muted">關閉後，訂單、儲值、小費都不再讓客人回報匯款，由會計收到明細後直接確認收款（儲值用代客儲值）。</span></label>
@@ -410,6 +419,9 @@ PANELS.settings = el => {
   };
   $('#st-f-duo', el).addEventListener('change', duoState);
   duoState();
+  const tierState = () => { $('#st-tierbox', el).hidden = $('#st-tier', el).value !== 'yes'; };
+  $('#st-tier', el).addEventListener('change', tierState);
+  tierState();
   /* 邊打邊顯示實際會開的連結，讓老闆點開確認 */
   const lineTest = () => {
     const href = buildLineHref($('#st-line', el).value, $('#st-lineurl', el).value.trim(), '測試訊息');
@@ -418,7 +430,27 @@ PANELS.settings = el => {
   ['#st-line', '#st-lineurl'].forEach(x => $(x, el).addEventListener('input', lineTest));
   lineTest();
 };
-UI.actions['add-pay'] = () => { $('#st-pays').insertAdjacentHTML('beforeend', payRow({ name: '', desc: '', account: '', on: true })); UI.dirty = true; };
+UI.actions['add-tier'] = () => {
+  if ($$('#st-tiers .rowbox').length >= TIER_MAX) return UI.toast(`抽成級距最多 ${TIER_MAX} 列`, 'bad');
+  $('#st-tiers').insertAdjacentHTML('beforeend', tierRow({ min: '', pct: '' }));
+  UI.dirty = true;
+};
+UI.actions['del-tier'] = b => { b.closest('.rowbox').remove(); UI.dirty = true; };
+/* 讀畫面上的級距；有錯就提示並回 null */
+function readTiers() {
+  const bad = text => { UI.toast(text, 'bad'); return null; };
+  const out = [];
+  for (const r of $$('#st-tiers .rowbox')) {
+    const a = $('[data-f="min"]', r).value, b = $('[data-f="pct"]', r).value, min = Number(a), pct = Number(b);
+    if (a === '' || !(Number.isInteger(min) && min >= 0 && min <= 100000)) return bad('抽成級距的體驗單數請填 0 以上的整數');
+    if (b === '' || !(pct >= 0 && pct <= 100) || Number(pct.toFixed(2)) !== pct) return bad('抽成級距的抽成請填 0–100（最多 2 位小數）');
+    if (out.some(x => x.min === min)) return bad('抽成級距的體驗單數不能重複');
+    out.push({ min, pct });
+  }
+  if (out.length > TIER_MAX) return bad(`抽成級距最多 ${TIER_MAX} 列`);
+  return out.sort((x, y) => x.min - y.min);
+}
+UI.actions['add-pay'] =() => { $('#st-pays').insertAdjacentHTML('beforeend', payRow({ name: '', desc: '', account: '', on: true })); UI.dirty = true; };
 UI.actions['del-pay'] = b => { b.closest('.rowbox').remove(); UI.dirty = true; };
 UI.actions['save-settings'] = () => {
   if (!can('settings')) return;
@@ -439,7 +471,9 @@ UI.actions['save-settings'] = () => {
   if (!rules) return;
   const settings = { rules, line_id: $('#st-line').value.trim(), line_url: lineUrl, tagline: $('#st-tag').value.trim(), open_time: $('#st-open').value, close_time: $('#st-close').value, long_order_hours: long, auto_complete_hours: auto, overdue_grace_minutes: grace, payment_report_enabled: $('#st-report').value === 'yes', customer_confirm_required: $('#st-confirm').value === 'yes', default_duo: $('#st-duodef').value === 'yes' };
   FEATURES.forEach(([k]) => { settings['feat_' + k] = $(`#st-f-${k}`).value === 'yes'; });
-  const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes' };
+  const priv = { commission_pct: Math.round(rate), rate_note: $('#st-note').value.trim(), fee_commissioned: $('#st-feecut').value === 'yes', tier_on: $('#st-tier').value === 'yes' };
+  /* 關閉時不送級距：原本存的保留著 */
+  if (priv.tier_on) { priv.tiers = readTiers(); if (!priv.tiers) return; }
   const old = Store.settings().payments, cid = clubId();
   UI.dirty = false;
   act(async () => {
@@ -452,5 +486,6 @@ UI.actions['save-settings'] = () => {
       else await q(sb.from('payment_methods').insert({ ...row, club_id: cid, sort: k + 1 }));
     }
     if (gone.length) await q(sb.from('payment_methods').delete().in('id', gone));
+    if (priv.tier_on) await rpc('retier', { p_club: cid, p_month: curMonth() });
   }, '設定已儲存', $('#st-err'));
 };

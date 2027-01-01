@@ -28,7 +28,7 @@ const Store = (() => {
   const setPref = (k, v) => { memPref[k] = v; try { window.localStorage.setItem(PREF + k, v); } catch (e) { /* 沒有 localStorage 就只記在記憶體 */ } };
 
   /* 老闆可調的規則（club_settings.rules，只存改過的鍵）；預設值要和資料庫 app.rule_defaults() 一樣 */
-  const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
+  const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, tierOn: false, tiers: [], texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
     flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [], featured: [] });
@@ -71,7 +71,7 @@ const Store = (() => {
   const mapPlan = p => ({ id: p.id, name: p.name, icon: p.icon, intro: p.intro, tags: p.tags, billing: p.billing, on: p.active, sort: p.sort,
     imagePath: p.image_path, image: Files.publicUrl(p.image_path),
     subs: [...p.sub_plans].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(s => ({ id: s.id, name: s.name, price: s.price, priceDuo: s.price_duo, allowDuo: s.allow_duo, allowSolo: !!s.allow_solo, soloOnly: !!s.solo_only, priceSolo: s.price_solo,
-      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitCount: s.limit_count, limitPeriod: s.limit_period || 'forever', limitGroup: s.limit_group, newOnly: !!s.new_only, freeDesignate: s.free_designate, rules: s.rules })),
+      desc: s.description, unit: s.unit, hours: Number(s.hours), hoursMin: s.hours_is_minimum, limitCount: s.limit_count, limitPeriod: s.limit_period || 'forever', limitGroup: s.limit_group, newOnly: !!s.new_only, freeDesignate: s.free_designate, tierCount: !!s.tier_count, rules: s.rules })),
     addons: [...p.addons].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(a => ({ id: a.id, name: a.name, price: a.price })) });
   const mapPlayer = p => ({ id: p.id, name: p.name, cat: p.category, cls: p.class, rating: null, score: null, age: p.age, tags: p.tags, bio: p.bio, roles: p.roles,
     hourlyRate: p.hourly_rate, designateFee: p.designate_fee, shifts: p.shifts || {}, look: p.look || {}, photoPath: p.photo_path, photo: Files.publicUrl(p.photo_path), on: p.active, rate: null, userId: null });
@@ -231,7 +231,7 @@ const Store = (() => {
           const [exp, pps, cp] = await Promise.all([fetchAll(() => mine('expenses').order('spent_on', { ascending: false }).order('id')), fetchAll(() => mine('player_private').order('player_id')), q(mine('club_private').single())]);
           next.expenses = exp.map(e => ({ id: e.id, date: e.spent_on, item: e.item, amount: e.amount, cat: e.category, note: e.note }));
           pps.forEach(pp => { const p = next.players.find(x => x.id === pp.player_id); if (p) { p.userId = pp.user_id; p.rate = pp.commission_pct == null ? null : Number(pp.commission_pct); } });
-          next.settings.rate = Number(cp.commission_pct); next.settings.rateNote = cp.rate_note; next.settings.feeCommissioned = cp.fee_commissioned;
+          next.settings.rate = Number(cp.commission_pct); next.settings.rateNote = cp.rate_note; next.settings.feeCommissioned = cp.fee_commissioned; next.settings.tierOn = !!cp.tier_on; next.settings.tiers = cp.tiers || [];
         }
         if (owner) {
           const [apps2, self, audit] = await Promise.all([q(mine('staff_applications').order('created_at', { ascending: false }).limit(200)), q(mine('self_assign_log').order('id', { ascending: false }).limit(100)), q(mine('account_audit').order('id', { ascending: false }).limit(100))]);

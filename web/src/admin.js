@@ -27,6 +27,10 @@ const monthOrders = m => Store.list('orders').filter(o => o.createdAt.startsWith
 const clubId = () => Store.settings().clubId;
 const payrollQuery = month => Store.query(`payroll:${month}`, () => rpc('payroll', { p_club: clubId(), p_month: month }));
 const loading = '<p class="muted loading">載入中……</p>';
+/* 抽成級距：功能關閉時 tier_status 回空，畫面就什麼都不顯示 */
+const tierQuery = month => Store.query(`tier:${month}`, () => rpc('tier_status', { p_club: clubId(), p_month: month }));
+const tierText = (t, month) => `體驗單 ${t.trial_count} 單・${t.pct == null ? '本月抽成依各單' : `本月抽成 ${Number(t.pct)}%`}${t.source === 'personal' ? '（個人設定）' : ''}${month === curMonth() && t.next_min != null ? `・再 ${t.next_min - t.trial_count} 單降到 ${Number(t.next_pct)}%` : ''}${t.locked ? '・已發薪，不再重算' : ''}`;
+const tierLine = (list, playerId, month) => { const t = playerId && (list || []).find(x => x.player_id === playerId); return t ? `<div class="small muted tier-line">${esc(tierText(t, month))}</div>` : ''; };
 const unpaidOf = o => (o.status === '已取消' || o.payStatus === '已退款' ? 0 : Math.max(0, o.due - o.received));
 
 UI.pages.admin = el => {
@@ -512,21 +516,28 @@ UI.actions['adjust-other'] = () => {
   });
 };
 PANELS.payroll = el => {
-  const rows = payrollQuery(Admin.month);
-  el.innerHTML = `<div class="row between"><h2 style="margin:0">薪資</h2><button class="btn sm" data-act="csv" data-kind="payroll">匯出 CSV</button></div>
+  const rows = payrollQuery(Admin.month), tierOn = Store.settings().tierOn, tiers = tierOn ? tierQuery(Admin.month) : null;
+  el.innerHTML = `<div class="row between"><h2 style="margin:0">薪資</h2><div class="row">${tierOn && role() === 'boss' ? '<button class="btn sm soft" data-act="retier">重新套用本月級距</button>' : ''}<button class="btn sm" data-act="csv" data-kind="payroll">匯出 CSV</button></div></div>
   <div class="filters" style="margin-top:12px" data-nodirty>${monthPicker()}</div><p class="small muted">分潤依「結單月份」計算（實收 − 抽成 + 加給）；固定薪資依下面的設定；合計 = 分潤 + 固定薪資 + 加扣（加薪為正、扣薪為負）。</p>
-  ${!rows ? loading : `<div id="payroll-table">${table(['姓名', ...PAYROLL_HEADS, '狀態'], rows.map(r => `<tr data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}<td><div class="row">${payState(r)}<button class="btn sm soft" data-act="adjust" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">加薪／扣薪</button></div></td></tr>`))}</div>
+  ${!rows ? loading : `<div id="payroll-table">${table(['姓名', ...PAYROLL_HEADS, '狀態'], rows.map(r => `<tr data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}"><td><b>${esc(r.name)}</b>${tierLine(tiers, r.player_id, Admin.month)}</td>${payrollCells(r)}<td><div class="row">${payState(r)}<button class="btn sm soft" data-act="adjust" data-player="${esc(r.player_id || '')}" data-user="${esc(r.user_id || '')}">加薪／扣薪</button></div></td></tr>`))}</div>
   ${offPayroll(rows).length ? '<p style="margin-top:12px"><button class="btn sm soft" data-act="adjust-other">替名單外的員工加薪／扣薪</button></p>' : ''}
   <p style="margin-top:12px">本月應發合計 <b class="price">${money(sumBy(rows, 'total'))}</b>　尚未發放 <b class="price">${money(sumOf(rows, r => Math.max(0, r.remain)))}</b></p>`}
   ${Accounts.paySettings()}`;
 };
 PANELS.mypay = el => {
   const rows = payrollQuery(Admin.month), mine = (rows || []).filter(r => r.user_id === Store.me.userId);
+  const tiers = Store.me.playerId ? tierQuery(Admin.month) : null;
   const set = Store.list('memberPay').find(x => x.user_id === Store.me.userId);
   el.innerHTML = `<h2>我的薪資</h2><div class="filters" data-nodirty>${monthPicker()}</div>
   <p class="small muted">${set && set.amount != null ? `目前設定：${Accounts.PAY_TYPES[set.pay_type]} ${money(set.amount)}` : '俱樂部還沒有設定你的固定薪資。'}</p>
-  ${!rows ? loading : table(['姓名', ...PAYROLL_HEADS], mine.map(r => `<tr data-user="${esc(r.user_id)}"><td><b>${esc(r.name)}</b></td>${payrollCells(r)}</tr>`), '這個月沒有薪資資料')}
+  ${!rows ? loading : table(['姓名', ...PAYROLL_HEADS], mine.map(r => `<tr data-user="${esc(r.user_id)}"><td><b>${esc(r.name)}</b>${tierLine(tiers, r.player_id, Admin.month)}</td>${payrollCells(r)}</tr>`), '這個月沒有薪資資料')}
   ${myAdjustments(Admin.month)}`;
+};
+UI.actions.retier = async () => {
+  if (!can('payroll') || role() !== 'boss') return;
+  const month = Admin.month;
+  if (!await UI.ask({ title: '重新套用本月級距', text: `照目前的級距重算 ${monthLabel(month)} 已結單訂單的抽成？已發薪的打手不會變。`, ok: '重新套用' })) return;
+  act(() => rpc('retier', { p_club: clubId(), p_month: month }), '已重新套用級距');
 };
 UI.actions.payout = async b => {
   if (!can('payroll')) return;

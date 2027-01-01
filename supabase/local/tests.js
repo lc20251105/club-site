@@ -2956,7 +2956,7 @@ test('30a 升級既有資料：菜單價原封不動成為雙護價、單護未�
       const out = {};
       for (const [t, order] of [['orders', 'id'], ['order_bills', 'order_id'], ['order_slots', 'order_id, idx'], ['order_finance', 'order_id'], ['slot_finance', 'order_id, idx']]) out[t] = (await c.query(`select * from ${t} order by ${order}`)).rows;
       out.subs = (await c.query('select id, price, price_duo, allow_duo from sub_plans order by id')).rows;
-      out.orders.forEach(o => { delete o.quota_sub; delete o.quota_group; });   // 33 新增的欄位（回填限購用），舊欄位不能變
+      out.orders.forEach(o => { delete o.quota_sub; delete o.quota_group; delete o.tier_count; });   // 33（回填限購用）、37（體驗單旗標）新增的欄位，舊欄位不能變
       return out;
     };
     const before = await snap();
@@ -3464,7 +3464,7 @@ test('33a 升級既有資料：首單體驗＝每帳號 1 次、每月限一單�
     const orders = await snap();
     for (const f of files.filter(f => f >= '33')) await c.query(read('migrations/' + f));
     assert.deepEqual(await table(), before, '升級後行為相同');
-    assert.deepEqual((await snap()).map(({ quota_sub, quota_group, ...rest }) => rest), orders);
+    assert.deepEqual((await snap()).map(({ quota_sub, quota_group, tier_count, ...rest }) => rest), orders);   // tier_count＝37 新增
     const cfg = async it => (await c.query('select limit_kind, limit_count, limit_period, limit_group, new_only from sub_plans where id = $1', [it.id])).rows[0];
     const row = (count, period, group = '') => ({ limit_kind: 'none', limit_count: count, limit_period: period, limit_group: group, new_only: false });
     assert.deepEqual(await cfg(first), row(1, 'forever'));
@@ -3876,4 +3876,252 @@ test('36 只能單護：不帶人數就是 1 位、收牌價；要 2 位被擋�
   /* 關掉就回到雙護 */
   await as(C.owner, 'update sub_plans set solo_only = false where id = $1', [C.subB]);
   assert.equal((await q30(C)).team_size, 2);
+});
+
+/* ================= 37 抽成級距（依當月體驗單量） ================= */
+const TIERS = [{ min: 0, pct: 18 }, { min: 6, pct: 14 }, { min: 20, pct: 10 }, { min: 30, pct: 8 }];
+const SMALL = [{ min: 2, pct: 14 }, { min: 3, pct: 10 }];
+const round37 = x => Math.floor(x + 0.5);
+const setTier = (C, on, tiers, by) => as(by || C.owner, 'update club_private set tier_on = $2, tiers = $3 where club_id = $1 returning 1', [C.id, on, JSON.stringify(tiers)]);
+async function tierClub(slug, tiers = SMALL, on = true) {
+  const C = await newClub(slug);
+  C.trial = await newSub(C, '體驗單', { price: 199, tier_count: true });
+  await setTier(C, on, tiers);
+  await as(C.owner, 'update players set designate_fee = 0 where club_id = $1', [C.id]);   // 讓金額就是子方案價
+  return C;
+}
+/* 下單（指定打手）→ 會計確認收款 → 客服結單。o.trial＝用體驗單子方案（$199），否則 $600 */
+async function closed(C, o = {}) {
+  const r = await order(C, { players: ['p1'], ...o, extra: { ...(o.trial ? { sub_plan_id: C.trial } : {}), ...(o.extra || {}) } });
+  await rpc(C.acct, 'confirm_payment', r.id);
+  await rpc(C.cs, 'set_order_status', r.id, '已結單');
+  return r.id;
+}
+const rateOf = async (id, idx = 0) => { const x = (await slots(id))[idx]; return [x.pct, x.club_cut, x.player_share]; };
+const expectRate = (price, pct) => [pct, round37(price * pct / 100), price - round37(price * pct / 100)];
+const status37 = async (C, by, m) => (await as(by || C.owner, 'select * from tier_status($1, $2)', [C.id, m || await month()]));
+const rowOf = async (C, key, m) => (await status37(C, C.owner, m)).find(r => r.player_id === C[key]);
+const brief = r => [r.trial_count, Number(r.pct), r.source, r.next_min, r.next_pct == null ? null : Number(r.next_pct), r.locked];
+/* 驗收 4：某打手某月 sum(club_cut) = Σ round((got − fee_exempt) × pct)，薪資表的抽成、分潤也一致 */
+async function checkCut(C, key, pct) {
+  const m = await month();
+  const rows = await su(`select r.got, r.fee_exempt, r.pct::float pct, r.club_cut from (
+      select s.order_id, f.got, f.fee_exempt, f.commission_pct pct, f.club_cut from order_slots s join slot_finance f using (order_id, idx)
+        where s.player_id = $1 and not exists (select 1 from slot_members x where x.order_id = s.order_id and x.idx = s.idx)
+      union all select x.order_id, f.got, f.fee_exempt, f.commission_pct, f.club_cut from slot_members x join slot_member_finance f using (order_id, idx, seq) where x.player_id = $1) r
+    join orders o on o.id = r.order_id where o.status = '已結單' and to_char(o.closed_at at time zone 'Asia/Taipei', 'YYYY-MM') = $2`, [C[key], m]);
+  if (pct != null) assert.ok(rows.every(r => r.pct === pct), `${key} 每一列都是 ${pct}%：${rows.map(r => r.pct)}`);
+  const want = rows.reduce((n, r) => n + round37((r.got - r.fee_exempt) * r.pct / 100), 0);
+  assert.equal(rows.reduce((n, r) => n + r.club_cut, 0), want);
+  const pay = (await as(C.owner, 'select * from payroll($1, $2)', [C.id, m])).find(r => r.player_id === C[key]);
+  assert.equal(pay.cut, want, '薪資表的已扣抽成');
+  return { rows, want, pay };
+}
+
+test('37a 抽成級距關閉（預設）：金額與沒有這個功能完全相同；打開後要重新套用才會動舊單', async () => {
+  const fresh = (await one("insert into clubs (slug, name) values ('tier-default', 'x') returning id")).id;
+  assert.deepEqual(await one('select tier_on, tiers from club_private where club_id = $1', [fresh]), { tier_on: false, tiers: [] });
+  const C = await tierClub('tier-off', [{ min: 0, pct: 5 }], false);
+  const ids = [await closed(C, { trial: true }), await closed(C, { trial: true }), await closed(C)];
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 18));
+  assert.deepEqual(await rateOf(ids[2]), expectRate(600, 18));
+  assert.equal((await one('select tier_count v from orders where id = $1', [ids[0]])).v, true, '下單時凍結');
+  assert.equal((await one('select tier_count v from orders where id = $1', [ids[2]])).v, false);
+  assert.deepEqual(await status37(C), []);
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 0);
+  await setTier(C, true, [{ min: 0, pct: 5 }]);
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 18), '打開開關本身不改舊單');
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 3);
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 5));
+  assert.deepEqual(await rateOf(ids[2]), expectRate(600, 5));
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 0, '重跑沒有東西要改');
+  await setTier(C, false, [{ min: 0, pct: 5 }]);
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 5), '關掉不回復');
+  const after = await closed(C, { trial: true });
+  assert.deepEqual(await rateOf(after), expectRate(199, 18), '關閉後新結的單照原本抽成');
+});
+
+test('37b 門檻邊界 5/6、19/20、29/30：同月先前的單追溯重算；非體驗單套級距但不計數', async () => {
+  const C = await tierClub('tier-bounds', TIERS);
+  const other = await closed(C);   // 非體驗單
+  assert.deepEqual(await rateOf(other), expectRate(600, 18));
+  const ids = [];
+  const want = n => (n >= 30 ? 8 : n >= 20 ? 10 : n >= 6 ? 14 : 18);
+  for (let n = 1; n <= 30; n++) {
+    ids.push(await closed(C, { trial: true }));
+    if (![1, 5, 6, 19, 20, 29, 30].includes(n)) continue;
+    const pct = want(n);
+    for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, pct), `${n} 單時體驗單 ${pct}%`);
+    assert.deepEqual(await rateOf(other), expectRate(600, pct), `${n} 單時非體驗單 ${pct}%`);
+    const o = await O(other);
+    assert.deepEqual([o.cut, o.share], [round37(600 * pct / 100), 600 - round37(600 * pct / 100)]);
+    const next = n >= 30 ? [null, null] : n >= 20 ? [30, 8] : n >= 6 ? [20, 10] : [6, 14];
+    assert.deepEqual(brief(await rowOf(C, 'p1')), [n, pct, 'tier', ...next, false], `${n} 單的狀態`);
+    const r = await checkCut(C, 'p1', pct);
+    assert.equal(r.want, n * round37(199 * pct / 100) + round37(600 * pct / 100));
+    assert.equal(r.pay.share, n * 199 + 600 - r.want);
+  }
+  assert.deepEqual(brief(await rowOf(C, 'p9')), [0, 18, 'tier', 6, 14, false]);
+  /* 沒有符合任何級距＝俱樂部原本的抽成 */
+  await setTier(C, true, [{ min: 99, pct: 1 }]);
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 31);
+  await checkCut(C, 'p1', 18);
+  assert.deepEqual(brief(await rowOf(C, 'p1')), [30, 18, 'base', 99, 1, false]);
+});
+
+test('37c 雙人單兩位各算 1 單（數量不加乘）；接力的每位參與者都算；小費、加給不抽成', async () => {
+  const C = await tierClub('tier-duo');
+  await player(C, 'p2', '第三位', 300, 0, null);
+  const first = await closed(C);                                   // p1 的非體驗單
+  const duo = await closed(C, { trial: true, team: 2, players: ['p1', 'p9'], qty: 3, extra: { sub_plan_id: await newSub(C, '雙人體驗', { price: 301, price_duo: 301, allow_duo: true, tier_count: true }) } });
+  for (const k of ['p1', 'p9']) assert.equal((await rowOf(C, k)).trial_count, 1, k);
+  /* 接力：p1 開頭、p2 接手，兩人都算 */
+  const r = await order(C, { players: ['p1'], extra: { sub_plan_id: C.trial } });
+  await rpc(C.acct, 'confirm_payment', r.id);
+  await rpc(C.cs, 'add_relay', r.id, 0, C.p2, '');
+  await rpc(C.cs, 'set_order_status', r.id, '已結單');
+  assert.deepEqual(await Promise.all(['p1', 'p2', 'p9'].map(async k => (await rowOf(C, k)).trial_count)), [2, 1, 1]);
+  const members = async () => su('select x.player_id, f.commission_pct::float pct, f.got, f.club_cut, f.player_share from slot_members x join slot_member_finance f using (order_id, idx, seq) where x.order_id = $1 order by x.seq', [r.id]);
+  let m = await members();
+  assert.deepEqual(m.map(x => x.pct), [14, 18], '各人自己的級距');
+  assert.deepEqual(m.map(x => x.club_cut), [round37(m[0].got * 0.14), round37(m[1].got * 0.18)]);
+  assert.equal((await slots(r.id))[0].pct, 18, '位置的抽成＝目前拿著位置的人');
+  assert.equal((await slots(r.id))[0].club_cut, m[0].club_cut + m[1].club_cut);
+  assert.deepEqual(await rateOf(first), expectRate(600, 14));
+  /* 第三張體驗單：p1 升到 10%，p2 的列不動 */
+  await closed(C, { trial: true });
+  m = await members();
+  assert.deepEqual(m.map(x => x.pct), [10, 18]);
+  assert.deepEqual(await rateOf(first), expectRate(600, 10));
+  assert.equal((await rowOf(C, 'p9')).trial_count, 1);
+  assert.equal((await slots(duo))[1].pct, 18, '另一位打手的位置照自己的');
+  assert.equal((await slots(duo))[0].pct, 10);
+  /* 小費、手動加給整筆給打手 */
+  await rpc(C.c1, 'add_tip', first, [100], C.method, 'x');
+  await rpc(C.acct, 'confirm_tip', (await one('select id from tips where order_id = $1', [first])).id);
+  await rpc(C.acct, 'update_order_finance', first, JSON.stringify({ extra_total: 150 }));
+  const s = (await slots(first))[0];
+  assert.deepEqual([s.club_cut, s.player_share, s.tip_share + s.extra], [60, 540 + s.tip_share + s.extra, 150]);
+  assert.ok(s.tip_share + s.extra > 0);
+  for (const k of ['p1', 'p2', 'p9']) await checkCut(C, k);
+});
+
+test('37d 取消、退款並取消、改回進行中、老闆改派已結單的單：單數跟著變並重算', async () => {
+  const C = await tierClub('tier-cancel');
+  const plain = await closed(C);
+  const t = [await closed(C, { trial: true }), await closed(C, { trial: true }), await closed(C, { trial: true })];
+  assert.deepEqual(await rateOf(plain), expectRate(600, 10));
+  await rpc(C.owner, 'refund_and_cancel', t[2], '測試');
+  assert.equal((await rowOf(C, 'p1')).trial_count, 2);
+  assert.deepEqual(await rateOf(plain), expectRate(600, 14));
+  assert.deepEqual(await rateOf(t[0]), expectRate(199, 14));
+  assert.equal((await O(t[2])).cut, 0);
+  await rpc(C.owner, 'set_order_status', t[1], '進行中');
+  assert.deepEqual(await rateOf(plain), expectRate(600, 18), '1 單：沒有符合的級距');
+  await rpc(C.owner, 'set_order_status', t[1], '已結單');
+  assert.deepEqual(await rateOf(plain), expectRate(600, 14));
+  assert.deepEqual(await rateOf(t[1]), expectRate(199, 14));
+  /* 改派：p1 少一張、p9 多一張 */
+  await rpc(C.owner, 'assign_slot', t[1], 0, C.p9);
+  assert.deepEqual([(await rowOf(C, 'p1')).trial_count, (await rowOf(C, 'p9')).trial_count], [1, 1]);
+  assert.deepEqual(await rateOf(plain), expectRate(600, 18));
+  await rpc(C.owner, 'assign_slot', t[0], 0, C.p9);
+  assert.deepEqual(await rateOf(t[0]), expectRate(199, 14), '新打手湊到 2 單');
+  assert.deepEqual(await rateOf(t[1]), expectRate(199, 14));
+  await rpc(C.owner, 'cancel_order', t[0]);
+  assert.deepEqual(await rateOf(t[1]), expectRate(199, 18));
+});
+
+test('37e 個人抽成優先，級距完全不動他；拿掉個人抽成後重新套用', async () => {
+  const C = await tierClub('tier-personal');
+  await as(C.owner, 'update player_private set commission_pct = 25 where player_id = $1', [C.p1]);
+  const ids = [];
+  for (let i = 0; i < 3; i++) ids.push(await closed(C, { trial: true }));
+  for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, 25));
+  assert.deepEqual(brief(await rowOf(C, 'p1')), [3, 25, 'personal', null, null, false]);
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 0);
+  await as(C.owner, 'update player_private set commission_pct = null where player_id = $1', [C.p1]);
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 3);
+  for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, 10));
+  /* 之後再設個人抽成：已經套過的單不動（新單照個人抽成） */
+  await as(C.owner, 'update player_private set commission_pct = 30 where player_id = $1', [C.p1]);
+  assert.equal(await rpc(C.owner, 'retier', C.id, await month()), 0);
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 10));
+  assert.deepEqual(await rateOf(await closed(C, { trial: true })), expectRate(199, 30));
+});
+
+test('37f 已發薪的月份完全不重算（改級距、重新套用、新結單、取消都一樣）；月份以台北時間分界', async () => {
+  const C = await tierClub('tier-paid');
+  const a = await closed(C, { trial: true }), b = await closed(C, { trial: true });
+  const m = await month();
+  await rpc(C.owner, 'mark_paid', C.id, m, C.p1, null);
+  const snap = async () => JSON.stringify([await rateOf(a), await rateOf(b)]);
+  const before = await snap(), paid = await one('select * from payouts where player_id = $1', [C.p1]);
+  const c = await closed(C, { trial: true });
+  assert.equal(await snap(), before);
+  assert.deepEqual(await rateOf(c), expectRate(199, 18), '發薪後才結的單維持下單時的抽成');
+  await setTier(C, true, [{ min: 0, pct: 1 }]);
+  assert.equal(await rpc(C.owner, 'retier', C.id, m), 0);
+  await rpc(C.owner, 'cancel_order', c);
+  assert.equal(await snap(), before);
+  assert.deepEqual(await one('select * from payouts where player_id = $1', [C.p1]), paid);
+  assert.deepEqual(brief(await rowOf(C, 'p1')), [2, 14, 'tier', null, null, true], '顯示實際用的抽成');
+
+  /* 2026-02-28 16:30 UTC ＝台北 3/1 00:30 → 算 3 月 */
+  await setTier(C, true, SMALL);
+  const ids = [await closed(C, { trial: true, players: ['p9'] }), await closed(C, { trial: true, players: ['p9'] })];
+  assert.deepEqual(await rateOf(ids[0]), expectRate(199, 14));
+  await su("update orders set closed_at = '2025-02-28T15:59:00Z' where id = $1", [ids[0]]);   // 台北 2/28 23:59
+  await su("update orders set closed_at = '2025-02-28T16:00:00Z' where id = $1", [ids[1]]);   // 台北 3/1 00:00
+  assert.deepEqual([(await rowOf(C, 'p9', '2025-02')).trial_count, (await rowOf(C, 'p9', '2025-03')).trial_count, (await rowOf(C, 'p9', m)).trial_count], [1, 1, 0]);
+  for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, 18), '分到兩個月後各只有 1 單');
+  await su("update orders set closed_at = '2025-02-28T16:00:00Z' where id = $1", [ids[0]]);
+  for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, 14));
+});
+
+test('37g 權限：只有老闆改設定與重新套用；tier_status 打手只看自己；別家不受影響；不合法的級距被擋', async () => {
+  const C = await tierClub('tier-perm'), D = await tierClub('tier-perm-other', SMALL, false);
+  const d = [await closed(D, { trial: true }), await closed(D, { trial: true })];
+  for (let i = 0; i < 2; i++) await closed(C, { trial: true });
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner])
+    assert.equal((await setTier(C, false, [], uid)).length, 0, '只有本店老闆能改');
+  await rejects(as(null, 'update club_private set tier_on = false where club_id = $1', [C.id]), DENIED, '未登入');
+  assert.deepEqual(await one('select tier_on, jsonb_array_length(tiers) n from club_private where club_id = $1', [C.id]), { tier_on: true, n: 2 });
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1]) await as(uid, 'update sub_plans set tier_count = false where id = $1', [C.trial]);
+  assert.equal((await one('select tier_count v from sub_plans where id = $1', [C.trial])).v, true);
+  const m = await month();
+  for (const uid of [C.cs, C.acct, C.p1u, C.c1, D.owner]) await rejects(rpc(uid, 'retier', C.id, m), DENIED, 'retier');
+  await rejects(rpc(null, 'retier', C.id, m), DENIED);
+  await rejects(rpc(C.owner, 'retier', C.id, 'x'), /月份/);
+  assert.equal((await status37(C, C.owner)).length, 2);
+  assert.equal((await status37(C, C.acct)).length, 2);
+  assert.deepEqual((await status37(C, C.p1u)).map(r => r.player_id), [C.p1]);
+  for (const uid of [C.cs, C.c1, D.owner, null]) await rejects(status37(C, uid || '00000000-0000-0000-0000-000000000000'), DENIED, 'tier_status');
+  await rejects(as(null, 'select * from tier_status($1, $2)', [C.id, m]), DENIED, 'anon');
+  for (const [fn, args] of [['apply_tier', [C.id, C.p1, m]], ['tier_rate', [C.id, C.p1, m]], ['tier_count', [C.id, C.p1, m]]])
+    await rejects(as(C.owner, `select app.${fn}($1,$2,$3)`, args), DENIED, fn);
+  for (const id of d) assert.deepEqual(await rateOf(id), expectRate(199, 18), '別家不受影響');
+
+  const bad = [[{ min: -1, pct: 5 }], [{ min: 1.5, pct: 5 }], [{ min: 1, pct: 101 }], [{ min: 1, pct: -1 }], [{ min: 1, pct: 5.555 }], [{ min: '1', pct: 5 }], [{ min: 1 }],
+    [{ min: 1, pct: 5, x: 1 }], [1], [[1, 2]], [null], { min: 1, pct: 5 }, [{ min: 1, pct: 5 }, { min: 1, pct: 6 }], Array.from({ length: 9 }, (_, i) => ({ min: i, pct: 5 }))];
+  for (const t of bad) await rejects(setTier(C, true, t), /抽成級距/, JSON.stringify(t));
+  await setTier(C, true, Array.from({ length: 8 }, (_, i) => ({ min: i, pct: 12.5 })));
+});
+
+test('37h 併發：同一打手兩張體驗單同時結單，後提交的數得到前面那張', async () => {
+  const C = await tierClub('tier-race', [{ min: 2, pct: 10 }]);
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const r = await order(C, { players: ['p1'], extra: { sub_plan_id: C.trial } });
+    await rpc(C.acct, 'confirm_payment', r.id);
+    ids.push(r.id);
+  }
+  const a = await conn(), b = await conn();
+  try {
+    await begin(a, C.cs); await begin(b, C.cs);
+    await a.query('select set_order_status($1, $2)', [ids[0], '已結單']);
+    await b.query('select set_order_status($1, $2)', [ids[1], '已結單']);
+    await Promise.all([a.query('commit'), b.query('commit')]);
+  } finally { await a.end(); await b.end(); }
+  for (const id of ids) assert.deepEqual(await rateOf(id), expectRate(199, 10));
 });

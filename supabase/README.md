@@ -3,7 +3,7 @@
 一個 Supabase 專案服務兩家俱樂部，資料以 `club_id` 分開。前端只能讀表（依 RLS），訂單與錢的寫入一律呼叫 RPC。
 
 ## 檔案
-- `migrations/01～35`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
+- `migrations/01～37`：依檔名順序套用（建表、權限判斷、RLS、內部函式、RPC、授權、Realtime、前端用的版本號與帳號清單）
 - `12_frontend.sql`：`club_version(p_club)`（每俱樂部一個資料版本號，前端每幾秒問一次「有沒有變」，非成員回 -1）、`account_list(p_club)`（老闆看全部、客服只看純顧客、會計只看員工且不含電話；帳號管理與薪資設定用）
 - `13_ratings.sql`：陪陪評分表（取代單一星數與 `add_review`）。`reviews` 改存 `skill`（技術）、`voice`（聲音）、`emotion`（情緒價值）、`overall`（總滿意度）各 1～5 與 `comment`（意見）。RPC `add_ratings(p_order, p_ratings)`（顧客本人、已結單、該打手在單上、每單每人一份）、`rating_summary(p_club)`（公開，只有每位打手的平均與份數）。逐筆與意見只有該店老闆、客服、填寫的顧客讀得到
 - `14_wallet.sql`：儲值（辦卡）。`wallet_plans`（老闆直接增刪改）、`wallets`（本金、贈送金分開）、`wallet_topups`（儲值申請）、`wallet_txns`（只增不改的流水帳）；後三張前端只能讀（本人、客服、會計、老闆），變動一律經函式並鎖列，不會變負數。RPC：`request_topup`（顧客）、`confirm_topup`／`reject_topup`／`staff_topup`／`wallet_cash_refund`／`wallet_adjust`（會計、老闆）、`money_summary`／`cash_rows`（現金收入與營業額分開算）。`create_order` 多了 `pay_with_wallet`（整筆付清，先扣本金）。儲值單取消／退款時自動原路退回一次；實收與付款方式不能手改，指定費取消時差額自動退回餘額。儲值付款截圖路徑 `<club_id>/topups/<customer_id>/檔名`
@@ -28,6 +28,8 @@
 - `33_purchase_limits_music.sql`：每個帳號限購（`sub_plans.limit_count`／`limit_period`／`new_only`）、限時特價每帳號次數、背景音樂的 `public-media` 空間，見「限購」「限時特價」「背景音樂」。要在換上新版前端之前跑
 - `34_age_featured.sql`：打手年齡下限改成可調規則（拿掉固定 18）、年齡可不公開（`player_ages`）、首頁「現在推薦」（`featured_items`、`feat_featured`），見「打手年齡」「現在推薦」。要在換上新版前端之前跑
 - `35_featured_reorder.sql`：「現在推薦」拖拉排序用的 `reorder_featured(p_club, p_ids)`（老闆限定，一次寫好全部順序）。**要在換上新版前端之前跑**，沒跑的話推薦排序會存不進去（畫面跳錯誤並還原）
+- `36_solo_only.sql`：子方案「只能單護」（`sub_plans.solo_only`）
+- `37_commission_tiers.sql`：抽成級距（`club_private.tier_on`／`tiers`、`sub_plans.tier_count`、RPC `retier`／`tier_status`），規則見「抽成級距」。預設關閉。**要在換上新版前端之前跑**（沒跑的話後台「設定」會存不進去）
 - `seeds/clubs.sql`：兩家俱樂部（`lc`、`mami`）與初始菜單（各 20 個子方案），可重複執行、不覆蓋已改過的資料
 - `80_storage.sql`、`90_cron.sql`：只在真的 Supabase 跑
 - `local/`：本機模擬（`00_local_shim.sql` **不可**套到 Supabase）與測試
@@ -118,6 +120,13 @@
 - 老闆在「設定」選「指定費是否抽成」，預設「是」（指定費和時薪一起按抽成 % 計算）。
 - 選「否」：指定費全給被指定的打手，該位置其餘金額照常抽成；部分收款時免抽的指定費按收款比例計算。俱樂部抽成＋打手分潤永遠等於實收。
 - 旗標在**訂單成立時**凍結（`order_finance`／`slot_finance.fee_commissioned`），之後改設定不影響舊單；免抽金額記在 `slot_finance.fee_exempt`，訂單明細會標示。
+
+## 抽成級距（`37`，預設關閉）
+- 設定：`club_private.tier_on`、`tiers`（jsonb `[{"min":體驗單數,"pct":抽成}]`，最多 8 列、`min` 不重複、`pct` 0～100 最多兩位小數，觸發器 `app.check_tiers` 檢查；只有老闆能改）。`sub_plans.tier_count`＝算體驗單；`orders.tier_count` 在訂單成立時由觸發器依 `quota_sub` 凍結。
+- `app.apply_tier(俱樂部, 打手, 月份)` 改該打手該月已結單的 `slot_finance`／`slot_member_finance.commission_pct`（級距，沒符合就用 `order_finance.base_rate`）並 `recalc`。有個人抽成、功能關閉、或該月已有 `payouts` 就不動。
+- 觸發時機：訂單進出「已結單」或 `closed_at` 改變、已結單的單改派（兩個都是延後到交易結束的 constraint trigger）。同一打手同月用 advisory lock 排隊。
+- RPC：`retier(p_club, p_month)`（老闆；回傳重算的筆數）、`tier_status(p_club, p_month)`（會計、老闆看全部，打手只看自己；關閉時回空）。
+- 畫面規則與注意事項見 `../web/功能開關清單.md`「抽成級距」。
 
 ## 身分
 一個帳號在同一家可同時有多個身分（例：打手＋客服）。**停用**（`active=false`）後，這家俱樂部的 RPC 與非公開資料全部拒絕，資料與舊帳保留。
@@ -290,7 +299,7 @@
 
 ## 之後套到真的 Supabase
 1. Authentication：開啟 Email 登入、**關閉 Confirm email**，最短密碼設 8。使用者自己「修改密碼」走 Supabase Auth 的 `updateUser`，若開了 Secure password change，登入超過一段時間會要求重新登入。
-2. SQL Editor 依序執行 `migrations/*.sql`（01～35；`33`～`35` 依序在換上新版前端之前跑；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
+2. SQL Editor 依序執行 `migrations/*.sql`（01～37；`36`、`37` 同樣要在換上新版前端之前跑；`33`～`35` 依序在換上新版前端之前跑；`29`～`32` 同樣要在換上新版前端之前跑；`28_feature_switches.sql` 一定要在換上新版前端**之前**跑，否則「設定」會存不進去；`27_confirm_switch.sql` 要在換上新版前端之前跑，跑完兩家都是「不需顧客確認」；`26_payment_report_switch.sql` 要在換上新版前端之前跑；`23_auto_complete_hours.sql`、`24_relay.sql`、`25_overdue.sql` 依序在換上新版前端**之前**跑；`24` 會自己更新已套用的 `app.can_access_shot`，不用重跑 `80_storage.sql`；`22_flash_sale.sql` 要在換上新版前端之前跑；已上線的專案只要補跑還沒跑過的，`19_pay_adjustments.sql`、`20_customer_edit_order_delete.sql` 要在換上新版前端之前跑），再跑 `80_storage.sql`、`90_cron.sql`（已上線的專案不用重跑；原本的 `auto-complete-due` 排程要確認還在：`select * from cron.job;`，沒有就跑 `90_cron.sql`）。
 3. 執行 `seeds/clubs.sql`（抽成預設 18%）。收款方式要老闆在後台新增，否則顧客無法下單。
 4. 老闆先在網站註冊，再手動設定：
    ```sql
