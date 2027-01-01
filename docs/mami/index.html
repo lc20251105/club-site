@@ -11,6 +11,7 @@
   --bg:#f6efe2;--bg2:#efe5d1;--card:#fffdf7;--ink:#2b2a24;--muted:#6d6759;--line:#e6dcc6;
   --green:#2f4a3a;--green2:#426650;--on-green:#fdf8ea;--cream:#ffe7a3;--cream-ink:#5a4510;
   --sky:#bfdccf;--danger:#b4432f;--ok:#2a7248;--warn:#935c05;
+  --fs-head-scale:1;--fs-body-scale:1;   /* 老闆在「外觀設定→字體大小」調；1＝原本大小 */
   --shadow:0 8px 24px rgba(80,62,30,.10);--shadow2:0 16px 40px rgba(80,62,30,.18);
   --radius:22px;--head:68px;--tabbar:0px;
   --fill:var(--green);--brand:#2f4a3a;--brand2:#426650;--on-brand:#fdf8ea;--accent:#ffe7a3;--accent-ink:#5a4510;--bubble-ink:#2f4a3a;
@@ -25,25 +26,27 @@
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px;
+body{margin:0;font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:calc(16px * var(--fs-body-scale));
   background-image:radial-gradient(circle at 12px 12px,rgba(120,100,60,.07) 2px,transparent 2.5px);background-size:34px 34px;min-height:100vh}
 h1,h2,h3,h4{line-height:1.3;margin:0 0 .4em}
-h1{font-size:clamp(2.1rem,6vw,3.6rem);letter-spacing:.02em}
-h2{font-size:clamp(1.4rem,3.5vw,1.9rem)}
-h3{font-size:1.15rem}
+h1{font-size:calc(clamp(2.1rem,6vw,3.6rem) * var(--fs-head-scale));letter-spacing:.02em}
+h2{font-size:calc(clamp(1.4rem,3.5vw,1.9rem) * var(--fs-head-scale))}
+h3{font-size:calc(1.15rem * var(--fs-head-scale))}
+h4{font-size:calc(1rem * var(--fs-head-scale))}
+h1,h2,h3,h4{overflow-wrap:anywhere}
 p{margin:0 0 .8em}
 a{color:var(--green);text-decoration:none}
 img{max-width:100%;display:block}
 svg{display:block}
 [hidden]{display:none!important}
 .muted{color:var(--muted)}
-.small{font-size:.85rem}
+.small{font-size:calc(.85rem * var(--fs-body-scale))}
 .center{text-align:center}
 :focus-visible{outline:3px solid #e0a82e;outline-offset:2px}
 
 .top{position:sticky;top:0;z-index:30;background:var(--bg);border-bottom:1px solid var(--line)}
 .top-in{max-width:1180px;margin:0 auto;height:var(--head);display:flex;align-items:center;gap:10px;padding:0 18px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:1.12rem;color:var(--ink);min-width:0;min-height:44px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:calc(1.12rem * var(--fs-head-scale));color:var(--ink);min-width:0;min-height:44px}
 .brand span#brandname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand svg{width:44px;height:44px;flex:none}
 .topnav{display:flex;gap:4px;margin-left:18px}
@@ -67,7 +70,7 @@ svg{display:block}
 .btn.cream{background:var(--cream);border-color:var(--cream);color:var(--cream-ink)}
 .btn.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
 .btn.block{width:100%}
-.btn.sm{padding:6px 14px;font-size:.9rem}
+.btn.sm{padding:6px 14px;font-size:calc(.9rem * var(--fs-body-scale))}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .row.between{justify-content:space-between}
 .stack{display:flex;flex-direction:column;gap:14px}
@@ -88,13 +91,13 @@ main.admin-main{max-width:1600px}
 .enter>*{animation:enter .45s backwards}
 .enter>*:nth-child(2){animation-delay:.05s}.enter>*:nth-child(3){animation-delay:.1s}.enter>*:nth-child(4){animation-delay:.15s}.enter>*:nth-child(5){animation-delay:.2s}.enter>*:nth-child(n+6){animation-delay:.25s}
 @keyframes enter{from{opacity:0;transform:translateY(14px)}}
-.tag{display:inline-block;padding:1px 10px;border-radius:99px;background:var(--bg2);font-size:.8rem;font-weight:700;color:var(--muted);white-space:nowrap}
+.tag{display:inline-block;padding:1px 10px;border-radius:99px;background:var(--bg2);font-size:calc(.8rem * var(--fs-body-scale));font-weight:700;color:var(--muted);white-space:nowrap}
 .tag.cream{background:var(--cream);color:var(--cream-ink)}
 .tag.green{background:var(--fill);color:var(--on-green)}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
-.badge{display:inline-block;padding:0 10px;border-radius:99px;font-size:.8rem;font-weight:800;white-space:nowrap;border:1.5px solid currentColor}
+.badge{display:inline-block;padding:0 10px;border-radius:99px;font-size:calc(.8rem * var(--fs-body-scale));font-weight:800;white-space:nowrap;border:1.5px solid currentColor}
 .badge.ok{color:var(--ok)}.badge.warn{color:var(--warn)}.badge.bad{color:var(--danger)}.badge.dim{color:var(--muted)}.badge.info{color:var(--green)}
-.price{font-weight:900;font-size:1.35rem;color:var(--green);white-space:nowrap}
+.price{font-weight:900;font-size:calc(1.35rem * var(--fs-body-scale));color:var(--green);white-space:nowrap}
 
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:center;padding:14px 0 0}
 .hero .kicker{display:inline-flex;gap:8px;align-items:center;background:var(--cream);color:var(--cream-ink);font-weight:800;border-radius:99px;padding:4px 16px;margin-bottom:14px}
@@ -109,10 +112,10 @@ main.admin-main{max-width:1600px}
 .line-card .bubble{width:62px;height:62px;border-radius:20px;background:var(--accent);color:var(--bubble-ink);display:grid;place-items:center;flex:none}
 .line-card .bubble svg{width:36px;height:36px}
 .line-card .grow{flex:1;min-width:180px}
-.line-card .id{font-size:1.5rem;font-weight:900;letter-spacing:.03em;overflow-wrap:anywhere}
+.line-card .id{font-size:calc(1.5rem * var(--fs-head-scale));font-weight:900;letter-spacing:.03em;overflow-wrap:anywhere}
 .line-card .btn.cream{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
-.step .num{width:46px;height:46px;border-radius:16px;background:var(--cream);color:var(--cream-ink);font-weight:900;font-size:1.3rem;display:grid;place-items:center;margin-bottom:10px;transform:rotate(-6deg)}
+.step .num{width:46px;height:46px;border-radius:16px;background:var(--cream);color:var(--cream-ink);font-weight:900;font-size:calc(1.3rem * var(--fs-body-scale));display:grid;place-items:center;margin-bottom:10px;transform:rotate(-6deg)}
 
 .plan-card{cursor:pointer;display:flex;flex-direction:column;gap:8px}
 .plan-card .emo{width:56px;height:56px;border-radius:18px;background:var(--bg2);display:grid;place-items:center;color:var(--green)}
@@ -141,7 +144,7 @@ details.acc[open] summary::before{content:"－"}
 details.acc summary>span:first-of-type{flex:1;min-width:0}
 details.acc .body{padding:0 16px 12px;color:var(--muted)}
 
-label.f{display:flex;flex-direction:column;gap:4px;font-weight:800;font-size:.9rem;min-width:0}
+label.f{display:flex;flex-direction:column;gap:4px;font-weight:800;font-size:calc(.9rem * var(--fs-body-scale));min-width:0}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:14px;padding:8px 12px;min-height:44px;width:100%;max-width:100%;min-width:0;font-weight:500}
 input[type=checkbox]{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--brand2)}
 input[type=color]{padding:4px;width:72px}
@@ -154,7 +157,7 @@ textarea{min-height:84px;resize:vertical}
 .err:empty{margin:0}
 
 .stepper{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 20px;padding:0;list-style:none}
-.stepper li{text-align:center;font-weight:800;font-size:.85rem;color:var(--muted);border-top:6px solid var(--line);border-radius:4px;padding-top:6px}
+.stepper li{text-align:center;font-weight:800;font-size:calc(.85rem * var(--fs-body-scale));color:var(--muted);border-top:6px solid var(--line);border-radius:4px;padding-top:6px}
 .stepper li.on{color:var(--green);border-color:var(--green)}
 .stepper li.done{border-color:#d99a3b}
 .book{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
@@ -162,7 +165,7 @@ textarea{min-height:84px;resize:vertical}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--line)}
 .kv>span{flex:none}
 .kv b{text-align:right;min-width:0;overflow-wrap:anywhere}
-.kv.total{border:0;font-size:1.15rem;align-items:center}
+.kv.total{border:0;font-size:calc(1.15rem * var(--fs-body-scale));align-items:center}
 .pick{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:2px solid var(--line);background:var(--card);border-radius:18px;padding:10px 14px;cursor:pointer;font:inherit;color:var(--ink);min-height:60px;min-width:0}
 .pick.on{border-color:var(--green);background:color-mix(in srgb,var(--sky) 40%,var(--card));box-shadow:0 0 0 2px var(--green) inset}
 .pick:disabled{opacity:.55;cursor:not-allowed}
@@ -173,11 +176,11 @@ textarea{min-height:84px;resize:vertical}
 .picks{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr))}
 .days{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px}
 .day{flex:1 0 72px;border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:18px;padding:8px 4px;cursor:pointer;font:inherit;text-align:center;line-height:1.35}
-.day b{display:block;font-size:1.25rem}
+.day b{display:block;font-size:calc(1.25rem * var(--fs-body-scale))}
 .day.on{background:var(--fill);border-color:var(--fill);color:var(--on-green)}
 .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px}
 .slot{min-height:56px;border:2px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;font-weight:800;cursor:pointer;line-height:1.2;padding:4px 2px}
-.slot small{display:block;font-size:.7rem;font-weight:700;color:var(--muted)}
+.slot small{display:block;font-size:max(10px,calc(.7rem * var(--fs-body-scale)));font-weight:700;color:var(--muted)}
 .slot.ok:hover{border-color:var(--green)}
 .slot.on{background:var(--fill);border-color:var(--fill);color:var(--on-green)}
 .slot.on small{color:inherit}
@@ -186,7 +189,7 @@ textarea{min-height:84px;resize:vertical}
 .slot.full small{color:var(--danger)}
 .success-badge{width:96px;height:96px;margin:0 auto 10px}
 .success-badge svg{width:100%;height:100%}
-.bigid{font-size:clamp(1.4rem,6vw,2.2rem);font-weight:900;letter-spacing:.03em;background:var(--cream);color:var(--cream-ink);border-radius:18px;padding:6px 18px;display:inline-block}
+.bigid{font-size:calc(clamp(1.4rem,6vw,2.2rem) * var(--fs-head-scale));font-weight:900;letter-spacing:.03em;background:var(--cream);color:var(--cream-ink);border-radius:18px;padding:6px 18px;display:inline-block}
 
 .overlay{position:fixed;inset:0;z-index:80;background:rgba(30,26,16,.55);display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-items:center;padding:14px;animation:fade .2s}
 @keyframes fade{from{opacity:0}}
@@ -216,17 +219,17 @@ textarea{min-height:84px;resize:vertical}
 .stat{display:flex;flex-direction:column;gap:2px;padding:16px}
 .stat .ic{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--tint,var(--sky));margin-bottom:6px}
 .stat .ic svg{width:22px;height:22px}
-.stat .lab{font-weight:800;color:var(--muted);font-size:.86rem}
-.stat .num{font-weight:900;font-size:clamp(1.25rem,2.4vw,1.75rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.stat .lab{font-weight:800;color:var(--muted);font-size:calc(.86rem * var(--fs-body-scale))}
+.stat .num{font-weight:900;font-size:calc(clamp(1.25rem,2.4vw,1.75rem) * var(--fs-head-scale));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .chart{width:100%;height:auto}
-.chart text{fill:var(--muted);font-size:11px}
+.chart text{fill:var(--muted);font-size:calc(11px * var(--fs-body-scale))}
 .chart .bar{fill:var(--green2)}
 .chart .bar:hover{fill:#d99a3b}
 .chart .gl{stroke:var(--line);stroke-width:1}
 .filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;align-items:flex-end}
 .filters label.f{flex:1 1 140px;max-width:230px}
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--card);max-width:100%}
-table.t{border-collapse:collapse;width:100%;font-size:.9rem}
+table.t{border-collapse:collapse;width:100%;font-size:calc(.9rem * var(--fs-body-scale))}
 .t th,.t td{padding:8px 11px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .t th{background:var(--bg2);font-weight:800}
 .t td.n,.t th.n{text-align:right;font-variant-numeric:tabular-nums}
@@ -236,14 +239,14 @@ table.t{border-collapse:collapse;width:100%;font-size:.9rem}
 /* 帳務表（試算表） */
 .sheet-wrap{overflow:auto;max-height:max(360px,calc(100vh - 340px));border:1.5px solid #9fb09f;border-radius:12px;background:var(--card);max-width:100%;position:relative;overscroll-behavior-x:contain}
 :root[data-theme="dark"] .sheet-wrap{border-color:var(--line)}
-table.sheet{border-collapse:separate;border-spacing:0;font-size:.875rem;width:max-content;min-width:100%;font-variant-numeric:tabular-nums}
+table.sheet{border-collapse:separate;border-spacing:0;font-size:calc(.875rem * var(--fs-body-scale));width:max-content;min-width:100%;font-variant-numeric:tabular-nums}
 .sheet th,.sheet td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 9px;height:46px;white-space:nowrap;background:var(--card)}
 .sheet thead th{position:sticky;top:0;z-index:3;background:#dde8d8;color:#24382c;font-weight:800;padding:0;text-align:left}
 :root[data-theme="dark"] .sheet thead th{background:#31402f;color:#eaf3e4}
 .sheet thead th button{all:unset;box-sizing:border-box;display:flex;width:100%;min-height:44px;align-items:center;gap:4px;padding:0 9px;cursor:pointer}
 .sheet thead th button:focus-visible{outline:3px solid #e0a82e;outline-offset:-3px}
 .sheet thead th.n button{justify-content:flex-end}
-.sheet .rn{position:sticky;left:0;z-index:2;background:var(--bg2);color:var(--muted);text-align:center;width:40px;min-width:40px;max-width:40px;font-size:.75rem;padding:0 4px}
+.sheet .rn{position:sticky;left:0;z-index:2;background:var(--bg2);color:var(--muted);text-align:center;width:40px;min-width:40px;max-width:40px;font-size:max(10px,calc(.75rem * var(--fs-body-scale)));padding:0 4px}
 .sheet .stick{position:sticky;left:40px;z-index:2;box-shadow:2px 0 0 var(--line)}
 .sheet thead th.rn,.sheet thead th.stick{z-index:5}
 .sheet tbody tr:nth-child(even) td:not(.rn){background:color-mix(in srgb,var(--bg) 55%,var(--card))}
@@ -253,7 +256,7 @@ table.sheet{border-collapse:separate;border-spacing:0;font-size:.875rem;width:ma
 :root[data-theme="dark"] .sheet tfoot td{background:#55481f;color:#ffefb8}
 .sheet tfoot td.rn,.sheet tfoot td.stick{z-index:5}
 .sheet td.edit{padding:0 2px}
-.sheet td.edit input,.sheet td.edit select{border:1.5px dashed transparent;background:transparent;border-radius:6px;min-height:44px;padding:2px 7px;font-size:.875rem}
+.sheet td.edit input,.sheet td.edit select{border:1.5px dashed transparent;background:transparent;border-radius:6px;min-height:44px;padding:2px 7px;font-size:calc(.875rem * var(--fs-body-scale))}
 .sheet td.edit input:hover,.sheet td.edit select:hover{border-color:#9fb09f}
 .sheet td.edit input:focus,.sheet td.edit select:focus{border:2px solid #2e7d4f;background:var(--card);outline:0}
 .sheet td.edit input[type=number]{width:96px;text-align:right}
@@ -266,14 +269,14 @@ table.sheet{border-collapse:separate;border-spacing:0;font-size:.875rem;width:ma
 .rowbox{border:1.5px dashed var(--line);border-radius:16px;padding:12px;display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end}
 .rowbox .wide{grid-column:span 2}.rowbox .full{grid-column:1/-1}
 .shift{display:grid;grid-template-columns:90px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
-.order-card .kv{font-size:.93rem}
-footer{text-align:center;color:var(--muted);padding:10px 18px 30px;font-size:.85rem}
+.order-card .kv{font-size:calc(.93rem * var(--fs-body-scale))}
+footer{text-align:center;color:var(--muted);padding:10px 18px 30px;font-size:calc(.85rem * var(--fs-body-scale))}
 
 @media (max-width:1020px){
   .topnav{display:none}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tabbar{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 22px rgba(60,45,20,.12);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px))}
-  .tabbar a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;font-size:.72rem;font-weight:800;color:var(--muted);border-radius:16px}
+  .tabbar a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;font-size:max(10px,min(calc(.72rem * var(--fs-body-scale)),max(.72rem,3.2vw)));font-weight:800;color:var(--muted);border-radius:16px}
   .tabbar a svg{width:23px;height:23px}
   .tabbar a.on{background:var(--fill);color:var(--on-green)}
   :root{--tabbar:72px}
@@ -298,13 +301,13 @@ footer{text-align:center;color:var(--muted);padding:10px 18px 30px;font-size:.85
   .sheet tfoot td.stick{position:sticky;bottom:0}
   main{padding:14px 14px 40px}
   .top-in{padding:0 10px;gap:6px}
-  .brand{font-size:1rem;gap:6px}
+  .brand{font-size:calc(1rem * var(--fs-head-scale));gap:6px}
   .brand svg{width:36px;height:36px}
   .top-tools{gap:4px}
-  .userbtn{max-width:92px;padding:6px 12px}
+  .userbtn{max-width:calc(92px * max(1,var(--fs-body-scale)));padding:6px 12px}
 }
 @media (max-width:420px){
-  .brand{font-size:.92rem}
+  .brand{font-size:calc(.92rem * var(--fs-head-scale))}
   .brand svg{display:none}
 }
 @media (prefers-reduced-motion:reduce){
@@ -320,12 +323,12 @@ footer{text-align:center;color:var(--muted);padding:10px 18px 30px;font-size:.85
 .rate{font-weight:900;color:var(--green);white-space:nowrap}
 .pick.radio .mark{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex:none;font-weight:900;color:transparent;background:var(--card)}
 .pick.radio.on .mark{background:var(--fill);border-color:var(--fill);color:var(--on-green)}
-.subs .price{font-size:1.1rem}
+.subs .price{font-size:calc(1.1rem * var(--fs-body-scale))}
 .check.opt{border:2px solid var(--line);border-radius:14px;padding:6px 14px;margin-bottom:8px}
 .check .grow{flex:1;min-width:0}
 .check.opt:has(input:checked){border-color:var(--green);background:color-mix(in srgb,var(--sky) 40%,var(--card))}
 .qty{gap:12px}
-.qtyn{min-width:28px;text-align:center;font-size:1.2rem}
+.qtyn{min-width:28px;text-align:center;font-size:calc(1.2rem * var(--fs-body-scale))}
 .subtotal{margin-right:auto;align-self:center;font-weight:800;white-space:nowrap}
 .positions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:6px}
 .pos{min-height:60px;border:2px dashed var(--line);background:var(--card);color:var(--ink);border-radius:18px;font:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0}
@@ -335,7 +338,7 @@ footer{text-align:center;color:var(--muted);padding:10px 18px 30px;font-size:.85
 .stepper li button:focus-visible{outline:3px solid #e0a82e}
 .stepper li span{display:block;min-height:44px;line-height:36px}
 #bellbtn{position:relative}
-.count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#c5432f;color:#fff;font-size:.72rem;font-weight:900;line-height:1}
+.count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#c5432f;color:#fff;font-size:max(10px,calc(.72rem * var(--fs-body-scale)));font-weight:900;line-height:1}
 #bellbtn .count{position:absolute;top:-3px;right:-3px}
 .side button .count{margin-left:auto}
 .notice.unread{border-color:#e2a93f;background:color-mix(in srgb,var(--cream) 45%,var(--card))}
@@ -358,7 +361,7 @@ h4.sec{margin:18px 0 6px;border-bottom:2px solid var(--line);padding-bottom:4px}
 .card.attention{border:2px solid #e2a93f}
 .kv.bonus b,.kv.custtip b{color:var(--warn)}
 @media (max-width:420px){
-  .userbtn{max-width:76px;padding:6px 10px}
+  .userbtn{max-width:calc(76px * max(1,var(--fs-body-scale)));padding:6px 10px}
   .top-tools{gap:3px}
   .modal-foot .subtotal{width:100%}
   .modal-foot .btn{flex:1 1 auto}
@@ -401,7 +404,7 @@ body.busy::before{content:"";position:fixed;left:50%;top:50%;width:38px;height:3
 @keyframes busyfade{to{opacity:1;background:rgba(0,0,0,.08)}}
 body.busy::before{animation:spin .8s linear infinite,appear .1s .25s forwards}
 @keyframes appear{to{opacity:1}}
-.rules{background:var(--bg2);border-radius:14px;padding:8px 12px;font-size:.85rem;margin:8px 0;white-space:pre-line;overflow-wrap:anywhere}
+.rules{background:var(--bg2);border-radius:14px;padding:8px 12px;font-size:calc(.85rem * var(--fs-body-scale));margin:8px 0;white-space:pre-line;overflow-wrap:anywhere}
 .linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--green);text-decoration:underline;cursor:pointer;min-height:32px}
 footer a{text-decoration:underline;display:inline-block;padding:6px 4px}
 #rolebar{max-width:1180px;margin:0 auto;padding:0 18px 8px}
@@ -435,14 +438,15 @@ fieldset.rate legend{padding:0 6px}
 .tag.flash{background:var(--danger);color:var(--card)}
 s.was{color:var(--muted);font-weight:500;font-size:.85em}
 .flash-box{border:2px dashed var(--danger);border-radius:14px;padding:8px 10px}
-.flash-price{font-weight:900;font-size:1.5rem;color:var(--danger)}
-.flash-price .was{font-size:1rem}
+.flash-price{font-weight:900;font-size:calc(1.5rem * var(--fs-body-scale));color:var(--danger)}
+.flash-price .was{font-size:calc(1rem * var(--fs-body-scale))}
 .price .now{color:var(--danger)}
 .kv.flash-sum{align-items:center}
 .kv.flash-sum b{color:var(--danger)}
 .fs-subs{flex:1 0 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
-.fs-sub{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
-.fs-sub>span{min-width:0;overflow-wrap:anywhere}
+.fs-sub{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;border-top:1px dashed var(--line);padding-top:4px}
+.fs-acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.fs-sub>span{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
 .fs-sub .btn{flex:none}
 .relay-row{border:1px dashed var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}
 .relay-log{margin-top:8px}
@@ -455,6 +459,43 @@ s.was{color:var(--muted);font-weight:500;font-size:.85em}
 .tabbar .count{position:absolute;top:2px;left:calc(50% + 6px)}
 .me-sec{margin:18px 0;scroll-margin-top:calc(var(--head) + 8px)}
 #my-wallet{scroll-margin-top:calc(var(--head) + 8px)}
+/* 現在推薦 */
+.feat-card h3,.feat-card .feat-plan,.feat-card .feat-note,.feat-row .feat-name,.feat-row .feat-note,.feat-row .pv-name,.feat-sub{overflow-wrap:anywhere}
+.feat-card .feat-note{white-space:normal}
+.feat-card .feat-info:empty{display:none}
+.feat-card .feat-info>br:first-child{display:none}
+.feat-list{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}
+.feat-row{display:flex;flex-direction:column;gap:10px;border:1px solid var(--line);border-left:6px solid var(--green);border-radius:16px;padding:8px 12px 12px;background:var(--card);min-width:0}
+.feat-row.draft{border-left-color:#e2a93f;border-style:dashed;border-left-style:solid}
+.feat-row .err{margin:0}
+.feat-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.feat-preview{background:var(--bg2);border-radius:12px;padding:8px 12px;min-width:0;overflow-wrap:anywhere}
+.feat-acts{gap:8px}
+.feat-acts .grow{flex:1}
+@media (max-width:760px){.feat-fields{grid-template-columns:minmax(0,1fr)}}
+/* 拖拉排序 */
+.sort-head{display:flex;align-items:center;gap:6px;min-width:0}
+.sort-head .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.sort-title{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sort-handle{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;border-radius:12px;padding:0;background:var(--bg2);color:var(--muted);font:inherit;font-size:calc(22px * var(--fs-body-scale));cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.sort-handle:disabled{opacity:.35;cursor:default}
+.sorting>[data-sort-item]>:not(.sort-head){display:none!important}
+.sorting .sort-title{display:block}
+.sort-dragging{position:fixed!important;z-index:90;box-sizing:border-box;margin:0!important;box-shadow:var(--shadow2);opacity:.95;transition:none!important}
+.sort-ph{flex:none;box-sizing:border-box;border:3px dashed var(--green);border-radius:16px;background:color-mix(in srgb,var(--sky) 45%,transparent)}
+body.is-sorting{cursor:grabbing;user-select:none;-webkit-user-select:none}
+/* 字體大小設定 */
+.fs-row{margin-bottom:12px}
+.fs-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:4px}
+.fs-step{min-height:44px;min-width:0;padding:4px 0;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:800;cursor:pointer}   /* 固定大小：選字級的按鈕本身不能跟著變 */
+.fs-step.on{background:var(--fill);border-color:var(--fill);color:var(--on-green)}
+.fs-preview{display:flex;flex-direction:column;align-items:flex-start;gap:8px;border:1.5px dashed var(--line);border-radius:16px;padding:12px;min-width:0}
+.fs-preview>*{margin:0;max-width:100%}
+.fs-preview .plan-card{align-self:stretch;cursor:default}
+/* iPhone／iPad：輸入框小於 16px，點下去整頁會被放大。只有 iOS 認得這個條件，其他裝置維持原樣 */
+@supports (-webkit-touch-callout:none){
+  input,select,textarea,.sheet td.edit input,.sheet td.edit select{font-size:max(16px,1em)!important}
+}
 .boot-notice{max-width:520px;margin:48px auto;padding:28px 24px;border-radius:22px;border:2px solid #2f4a3a;background:#fffdf7;color:#2b2a24;text-align:center;font-size:1.1rem;font-weight:800;line-height:1.8;box-shadow:0 8px 24px rgba(80,62,30,.12)}
 .boot-notice p{margin:0}
 .boot-notice .detail{margin-top:12px;font-size:.85rem;font-weight:500;color:#6d6759;overflow-wrap:anywhere}
@@ -614,12 +655,13 @@ const nowTpe = () => toTpe();
 const one = x => (Array.isArray(x) ? x[0] : x) || null;
 
 /* 功能開關：資料庫欄位是 club_settings.feat_<名稱>；沒讀到一律當開啟 */
-const FEATURE_KEYS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo'];
+const FEATURE_KEYS = ['hall', 'wallet', 'tips', 'ratings', 'flash', 'relay', 'overdue', 'designate', 'self_cancel', 'duo', 'featured'];
 const RULE_DEFAULTS = {
   qty_max_customer: 8, qty_max_staff: 12, unpaid_max: 3, booking_days: 0, min_lead_minutes: 0, order_prefix: 'A',
   notify_new_order: ['cs', 'owner'], notify_payment: ['accountant', 'owner'], issue_hours: 72, issue_max: 3,
   self_cancel_hours: 0, cs_cancel_closed: false, cs_refund: false,
   relay_max: 4, extend_choices: [30, 60, 120], locked_pickable: false, player_can_quit: true, player_sees_contact: true, report_shot_required: true,
+  player_min_age: 0, show_player_age: true,
   tip_min: 1, tip_max: 0, tip_choices: [50, 100, 200]
 };
 const rule = k => Store.settings().rules[k];
@@ -634,7 +676,7 @@ const Store = (() => {
   const emptySettings = () => ({ rules: { ...RULE_DEFAULTS },  clubId: '', name: '', tagline: '', lineId: '', lineUrl: '', rate: null, rateNote: '', open: '12:00', close: '04:00', payments: [], look: {}, walletTerms: '', reportOn: true, confirmRequired: true, defaultDuo: false, feeCommissioned: true, texts: {}, features: {} });
   const empty = () => ({ settings: emptySettings(), plans: [], players: [], reviews: [], orders: [], customers: [], expenses: [], notices: [], accounts: [],
     applications: [], selfLog: [], audit: [], memberPay: [], payEntries: [],
-    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [] });
+    flashSales: [], myLimits: [], walletPlans: [], wallet: { principal: 0, bonus: 0, expiresAt: null }, walletTxns: [], topups: [], featured: [] });
   let data = empty();
   let me = null;             // { userId, roles, active, customer, playerId, application }
   let notice = '';           // 要顯示給使用者的狀態（例如帳號已停用）
@@ -743,7 +785,7 @@ const Store = (() => {
     const backoffice = APP === 'admin' && (staff || playerView);
     const mine = t => sb.from(t).select('*').eq('club_id', cid);
 
-    const [cs, clubRow, plans, players, pays, summary, walletPlans, flashSales] = await Promise.all([
+    const [cs, clubRow, plans, players, pays, summary, walletPlans, flashSales, featured] = await Promise.all([
       q(sb.from('club_settings').select('*').eq('club_id', cid).single()),
       q(sb.from('clubs').select('name').eq('id', cid).single()),
       q(sb.from('plans').select('*,sub_plans(*),addons(*)').eq('club_id', cid).order('sort').order('id')),
@@ -751,7 +793,8 @@ const Store = (() => {
       q(sb.from('payment_methods').select('*').eq('club_id', cid).order('sort').order('id')),
       rpc('rating_summary', { p_club: cid }),
       q(mine('wallet_plans').order('sort').order('pay_amount').order('id')),
-      rpc('flash_sale_list', { p_club: cid })
+      rpc('flash_sale_list', { p_club: cid }),
+      q(mine('featured_items').order('sort').order('created_at').order('id'))
     ]);
     const look = cs.look || {};
     Object.assign(next.settings, { clubId: cid, name: clubRow.name, tagline: cs.tagline, lineId: cs.line_id, lineUrl: cs.line_url || '', features: Object.fromEntries(FEATURE_KEYS.map(k => [k, cs['feat_' + k] !== false])), open: cs.open_time, close: cs.close_time, walletTerms: cs.wallet_terms, texts: cs.texts || {}, rules: { ...RULE_DEFAULTS, ...(cs.rules || {}) }, reportOn: cs.payment_report_enabled !== false, defaultDuo: cs.default_duo === true, confirmRequired: cs.customer_confirm_required !== false, longHours: Number(cs.long_order_hours), autoHours: cs.auto_complete_hours || 24, graceMin: cs.overdue_grace_minutes, playerCats: (cs.player_categories && cs.player_categories.length ? cs.player_categories : ['男打手', '女打手', '女陪']),
@@ -759,11 +802,13 @@ const Store = (() => {
       look: { logoPath: look.logo_path || '', coverPath: look.cover_path || '', logo: Files.publicUrl(look.logo_path), cover: Files.publicUrl(look.cover_path), primary: look.primary || '', accent: look.accent || '', bg: look.bg || '', pattern: look.pattern || '',
         bgImagePath: look.bg_image_path || '', bgImage: Files.publicUrl(look.bg_image_path), bgImageMode: look.bg_image_mode === 'tile' ? 'tile' : 'cover', bgImageTone: look.bg_image_tone || '',
         musicMode: ['upload', 'off'].includes(look.music_mode) ? look.music_mode : 'builtin', musicPath: look.music_path || '', musicUrl: Files.mediaUrl(look.music_path),
-        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50 } });
+        musicVolume: Number.isFinite(look.music_volume) ? Math.min(100, Math.max(0, look.music_volume)) : 50,
+        headSize: Look.sizeKey(look.head_size), bodySize: Look.sizeKey(look.body_size) } });
     next.walletPlans = walletPlans.map(w => ({ id: w.id, name: w.name, pay: w.pay_amount, bonus: w.bonus_amount, on: w.active, note: w.note, sort: w.sort, days: w.valid_days }));
     next.plans = plans.map(mapPlan);
     next.flashSales = flashSales.map(f => ({ id: f.id, subId: f.sub_plan_id, name: f.item_name, label: f.label, price: f.price, listPrice: f.list_price, startsAt: f.starts_at, endsAt: f.ends_at, quota: f.quota, used: f.used, remaining: f.remaining, active: f.active, perCount: f.per_account_count, perPeriod: f.per_account_period }));
     next.players = players.map(mapPlayer);
+    next.featured = featured.map(x => ({ id: x.id, planId: x.plan_id, subId: x.sub_plan_id || '', note: x.note, endsAt: x.ends_at || '', sort: x.sort }));
     /* 公開的只有每位打手的平均；逐筆評分另外依身分讀 */
     summary.forEach(x => {
       const p = next.players.find(y => y.id === x.player_id);
@@ -820,6 +865,8 @@ const Store = (() => {
         }
         const [pay, units] = await Promise.all([fetchAll(() => mine('member_pay').order('user_id')), fetchAll(() => mine('pay_entries').order('user_id').order('month'))]);
         next.memberPay = pay; next.payEntries = units;
+        /* 不公開年齡時 players.age 是空的；員工和打手本人另外讀得到實際年齡（打手只讀得到自己的） */
+        (await fetchAll(() => mine('player_ages').order('player_id'))).forEach(a => { const p = next.players.find(x => x.id === a.player_id); if (p) p.age = a.age; });
         if (staff) {
           next.customers = (await fetchAll(() => mine('customers').order('created_at').order('id'))).map(cmap);
           next.accounts = await rpc('account_list', { p_club: cid });
@@ -859,8 +906,8 @@ const Store = (() => {
     return queued;
   }
 
-  /* 特價開始或結束不會改版本號，要自己看時間 */
-  const flashKey = () => data.flashSales.map(f => flashState(f)).join();
+  /* 特價開始或結束、推薦到期不會改版本號，要自己看時間 */
+  const flashKey = () => data.flashSales.map(f => flashState(f)).join() + data.featured.map(x => (featuredExpired(x) ? 0 : 1)).join('');
   let flashSeen = '';
   let polling = false;
   async function poll() {
@@ -1199,6 +1246,7 @@ const UI = {
     UI.forgetForm();
     await Auth.signOut();
     Store.reset();
+    Featured.reset();
     await Store.reload();
     UI.toast('已登出');
     if (APP === 'site') UI.go('home'); else UI.render();
@@ -1278,6 +1326,7 @@ const UI = {
     Store.poll();
   },
   render() {
+    Sortable.cancel();
     if (UI.route === 'reviews' && !feat('ratings')) UI.route = 'home';
     UI.renderChrome();
     const main = $('#app');
@@ -1304,7 +1353,7 @@ const UI = {
   softRender() {
     const f = document.activeElement;
     const typing = f && $('#app').contains(f) && f.matches('select,textarea,input:not([type=checkbox]):not([type=radio])') && !f.closest('[data-nodirty]');
-    if (typing || UI.dirty) UI.renderChrome(); else UI.refresh();
+    if (typing || UI.dirty || Sortable.active || Featured.busy) UI.renderChrome(); else UI.refresh();
   },
   renderChrome() {
     Names.sync();
@@ -1498,6 +1547,175 @@ UI.actions.theme = () => {
 };
 UI.actions.music = () => { Music.toggle(); UI.renderChrome(); UI.toast(Music.playing ? '♪ 音樂開啟' : '音樂與音效已關閉'); };
 UI.actions.copy = el => UI.copy(el.dataset.text);
+/* 可重複使用的拖拉排序（滑鼠、手指、鍵盤）。用 Pointer Events 自己寫：HTML5 的拖放在手機瀏覽器不能用。
+   清單：Sortable.bind(list, onSort, { collapse, title })
+   項目：list 的直接子元素，加 data-sort-item
+   把手：項目裡的 data-sort-handle（只有把手會拖，其他地方照常捲動）；聚焦後按 ↑↓ 移動
+   按鈕：data-sort-move="-1"／"1" 是不拖拉也能排的備用上移／下移
+   collapse：拖的時候只留每個項目的 .sort-head，長表單才拖得動；title(item) 填進 .sort-title */
+const Sortable = (() => {
+  const lists = new WeakMap();
+  const EDGE = 72, SLOP = 4;
+  let drag = null;
+  const itemsOf = list => [...list.children].filter(c => c.hasAttribute('data-sort-item'));
+  /* 事件目標所在的、已綁定清單的項目 */
+  const itemAt = el => { for (let i = el.closest('[data-sort-item]'); i; i = i.parentElement && i.parentElement.closest('[data-sort-item]')) if (lists.has(i.parentElement)) return i; return null; };
+  /* 第一個不能再上移、最後一個不能再下移 */
+  function sync(list) {
+    const items = itemsOf(list);
+    items.forEach((item, k) => $$('[data-sort-move]', item).forEach(b => {
+      const off = +b.dataset.sortMove < 0 ? k === 0 : k === items.length - 1;
+      if (off && document.activeElement === b) { const h = $('[data-sort-handle]', item); if (h) h.focus({ preventScroll: true }); }
+      b.disabled = off;
+    }));
+  }
+  function bind(list, onSort, opts = {}) {
+    if (!list) return;
+    const first = !lists.has(list);
+    lists.set(list, { onSort, ...opts });
+    if (first) new MutationObserver(() => { if (!drag) sync(list); }).observe(list, { childList: true });
+    sync(list);
+  }
+  function done(list) { sync(list); lists.get(list).onSort(itemsOf(list), list); }
+
+  /* 不拖拉的移動：搬動旁邊那一個，自己不離開畫面，焦點才不會掉 */
+  function step(item, d) {
+    const list = item.parentElement, items = itemsOf(list), other = items[items.indexOf(item) + d];
+    if (!other) return;
+    list.insertBefore(other, d < 0 ? item.nextSibling : item);
+    done(list);
+    item.scrollIntoView({ block: 'nearest' });
+  }
+
+  const scrollerOf = el => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p;
+    return document.scrollingElement;
+  };
+  /* 看得到的上下緣：整頁要扣掉固定的頁首和底部選單 */
+  const viewOf = s => {
+    if (s !== document.scrollingElement) { const r = s.getBoundingClientRect(); return [r.top, r.bottom]; }
+    const head = $('header.top'), bar = $('#tabbar');
+    return [head ? head.getBoundingClientRect().bottom : 0, innerHeight - (bar && bar.offsetParent !== null && getComputedStyle(bar).display !== 'none' ? bar.offsetHeight : 0)];
+  };
+
+  function lift() {
+    const { item, list } = drag, o = lists.get(list);
+    const rect = item.getBoundingClientRect();
+    drag.started = true;
+    drag.next = item.nextSibling;
+    drag.scroller = scrollerOf(list);
+    drag.style = item.getAttribute('style');
+    list.style.minHeight = `${list.offsetHeight}px`;   // 收合時頁面不能突然變短
+    const ph = drag.ph = document.createElement('div');
+    ph.className = 'sort-ph';
+    list.insertBefore(ph, item);
+    if (o.title) itemsOf(list).forEach(i => { const t = $('.sort-title', i); if (t) t.textContent = o.title(i); });
+    if (o.collapse) list.classList.add('sorting');
+    item.classList.add('sort-dragging');
+    document.body.classList.add('is-sorting');
+    Object.assign(item.style, { width: `${rect.width}px`, left: '0px', top: '0px' });
+    const zero = item.getBoundingClientRect();   // fixed 的原點（外層有 transform 時不是畫面左上角）
+    drag.left = rect.left - zero.left;
+    drag.zeroTop = zero.top;
+    ph.style.height = `${item.offsetHeight}px`;
+    drag.grab = Math.min(drag.y0 - rect.top, item.offsetHeight - 8);
+    /* 收合後讓空位留在手指下面 */
+    drag.scroller.scrollTop += ph.getBoundingClientRect().top - rect.top;
+    const gap = rect.top - ph.getBoundingClientRect().top;
+    if (gap > 1) list.style.paddingTop = `${parseFloat(getComputedStyle(list).paddingTop) + gap}px`;
+    follow();
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+  function follow() {
+    const { item, y } = drag;
+    item.style.left = `${drag.left}px`;
+    item.style.top = `${y - drag.grab - drag.zeroTop}px`;
+  }
+  /* 空位跟著手指走：放在第一個中線低於手指的項目前面 */
+  function place() {
+    const { list, item, ph, y } = drag;
+    const others = itemsOf(list).filter(i => i !== item);
+    if (!others.length) return;
+    const target = others.find(i => { const r = i.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    if (target) { if (ph.nextElementSibling !== target) list.insertBefore(ph, target); }
+    else { const last = others[others.length - 1]; if (last.nextSibling !== ph) list.insertBefore(ph, last.nextSibling); }
+  }
+  function autoScroll() {
+    if (!drag || !drag.started) return;
+    if (!drag.item.isConnected || !drag.ph.isConnected) return end(false);
+    const [top, bottom] = viewOf(drag.scroller), y = drag.y;
+    const speed = y < top + EDGE ? -Math.min(1, (top + EDGE - y) / EDGE) : y > bottom - EDGE ? Math.min(1, (y - bottom + EDGE) / EDGE) : 0;
+    if (speed) { drag.scroller.scrollTop += Math.round(speed * 16) || Math.sign(speed); place(); }
+    drag.raf = requestAnimationFrame(autoScroll);
+  }
+  function end(drop) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    if (!d.started) return;
+    cancelAnimationFrame(d.raf);
+    const { item, list, ph } = d;
+    const was = ph.getBoundingClientRect().top;
+    const alive = item.isConnected && ph.isConnected;
+    const before = itemsOf(list).indexOf(item);
+    if (alive) list.insertBefore(item, drop ? ph : d.next);
+    ph.remove();
+    item.classList.remove('sort-dragging');
+    if (d.style == null) item.removeAttribute('style'); else item.setAttribute('style', d.style);
+    list.classList.remove('sorting');
+    list.style.minHeight = '';
+    list.style.paddingTop = '';
+    document.body.classList.remove('is-sorting');
+    if (!alive) return;
+    if (drop) d.scroller.scrollTop += item.getBoundingClientRect().top - was;
+    item.scrollIntoView({ block: 'nearest' });
+    d.handle.focus({ preventScroll: true });
+    if (drop && itemsOf(list).indexOf(item) !== before) done(list); else sync(list);
+  }
+
+  document.addEventListener('pointerdown', e => {
+    const handle = e.target.closest('[data-sort-handle]');
+    if (!handle || drag || e.button !== 0 || !e.isPrimary) return;
+    const item = itemAt(handle);
+    if (!item) return;
+    e.preventDefault();
+    handle.focus({ preventScroll: true });
+    try { handle.setPointerCapture(e.pointerId); } catch (x) { /* 抓不到也沒關係，事件掛在 window */ }
+    drag = { item, list: item.parentElement, handle, id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, started: false };
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.y = e.clientY;
+    if (!drag.started) {
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < SLOP) return;
+      lift();
+    }
+    e.preventDefault();
+    follow();
+    place();
+  }, { passive: false });
+  window.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) { drag.y = e.clientY; if (drag.started) { follow(); place(); } end(true); } });
+  window.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) end(false); });
+  /* 捕獲階段：拖拉中的 Esc 只取消拖拉，不關掉彈窗 */
+  window.addEventListener('keydown', e => {
+    if (drag && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); return; }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const handle = e.target.closest && e.target.closest('[data-sort-handle]');
+    const item = handle && itemAt(handle);
+    if (!item) return;
+    e.preventDefault();
+    step(item, e.key === 'ArrowUp' ? -1 : 1);
+  }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-sort-move]');
+    const item = b && !b.disabled && itemAt(b);
+    if (item) step(item, +b.dataset.sortMove);
+  });
+
+  return { bind, sync, cancel: () => end(false), get active() { return !!drag; } };
+})();
+
+const sortHandle = (label, off = false) => `<button type="button" class="sort-handle" data-sort-handle aria-label="拖拉排序${label ? `：${esc(label)}` : ''}（也可以按上下方向鍵）"${off ? ' disabled' : ''}><span aria-hidden="true">⠿</span></button>`;
 /* 原創八位元音樂盒循環曲（C 大調，104 BPM，24 小節）＋輕點擊音。全部即時合成。
    老闆可在外觀設定改成自己上傳的音樂檔，或不要音樂（音樂按鈕整個收起來、也沒有點擊音）。 */
 const Music = (() => {
@@ -1669,6 +1887,8 @@ const feeTag = p => `<span class="pill">指定費 +${money(p.designateFee)}</spa
 /* 指定費是 0 或俱樂部沒開指定功能，就整個不顯示 */
 const showFee = p => feat('designate') && p.designateFee > 0;
 /* 空的欄位不要留下「擅長：」這種只有標題的行 */
+/* 老闆可以不公開年齡（資料庫也不給顧客）；沒填或 0 就不顯示 */
+const ageText = p => (rule('show_player_age') && p.age ? `${p.age} 歲` : '');
 const filled = list => (list || []).filter(v => String(v == null ? '' : v).trim());
 const tagList = list => filled(list).map(t => `<span class="tag">${esc(t)}</span>`).join('');
 const HOURLY_NOTE = '計時單依打手時薪計價，不另收指定費';
@@ -1732,7 +1952,7 @@ const planCard = (p, i) => `<article class="card stripe lift plan-card" style="-
 
 const playerCard = p => `<article class="card lift pcard" data-act="player" data-id="${esc(p.id)}" role="button" tabindex="0">
   <div class="phead"><div class="ava">${avatarSVG(p)}</div><div style="min-width:0"><h3>${esc(p.name)}</h3>
-  <div>${starText(p)} <span class="small muted">${esc(filled([p.age && `${p.age} 歲`, p.cls]).join('・'))}</span></div>
+  <div>${starText(p)} <span class="small muted">${esc(filled([ageText(p), p.cls]).join('・'))}</span></div>
   <div class="small"><span class="dot${onToday(p) ? '' : ' off'}"></span>${onToday(p) ? '今天有上班' : '今天休假'}</div></div></div>
   <div class="pills"><span class="pill-pair">${rateTag(p)}<span class="small muted">計時單</span></span>${showFee(p) ? feeTag(p) : ''}</div>
   <div class="tags">${p.cat ? `<span class="tag green">${esc(p.cat)}</span>` : ''}${tagList(p.tags)}</div>
@@ -1781,6 +2001,29 @@ const activeCount = () => (APP === 'site' && Store.me ? Store.list('orders').fil
 const activeBadge = () => { const n = activeCount(); return n ? `<span class="count" aria-label="進行中 ${n} 張">${n > 99 ? '99+' : n}</span>` : ''; };
 UI.actions.myorders = () => (Store.me ? UI.go('me') : UI.loginModal(() => UI.go('me')));
 
+/* ---------- 現在推薦（老闆挑、老闆排；首頁主視覺下面） ---------- */
+const featuredExpired = x => !!x.endsAt && Date.parse(x.endsAt) <= Date.now();
+/* 推薦項目對到的方案與子方案；子方案被刪掉就是 null */
+const featuredTarget = x => { const plan = Store.get('plans', x.planId); const sub = plan && x.subId ? plan.subs.find(s => s.id === x.subId) : null; return plan && plan.subs.length && (!x.subId || sub) ? { x, plan, sub } : null; };
+const featuredNow = () => (!feat('featured') ? [] : Store.list('featured').filter(x => !featuredExpired(x)).map(featuredTarget).filter(t => t && t.plan.on));
+/* 價錢、限購、限時特價都用方案頁同一套顯示 */
+const featuredCard = ({ x, plan, sub }) => `<article class="card stripe lift plan-card feat-card" style="--stripe:#d9604c" data-act="featured" data-id="${esc(x.id)}" role="button" tabindex="0">
+  ${x.note ? `<div><span class="tag flash feat-note">${esc(x.note)}</span></div>` : ''}<h3>${esc(sub ? sub.name : plan.name)}</h3><div class="small muted feat-plan">${sub ? esc(plan.name) : '整個方案'}</div>
+  ${sub ? `<div class="feat-info">${limitLine(sub)}${flashLine(plan, sub)}</div>` : flashCard(plan)}
+  <div class="foot">${sub ? `<b class="price">${subPrice(plan, sub)}</b>` : planFrom(plan)}<span class="btn sm">${sub ? '預約' : '看內容'}</span></div></article>`;
+const featuredSection = () => {
+  const list = featuredNow();
+  return list.length ? `<section class="section" id="home-featured">${sectionHead(TH('home.featuredTitle'), 'rocket')}${T('home.featuredSub') ? `<p class="muted pl feat-sub">${TH('home.featuredSub')}</p>` : ''}<div class="grid enter">${list.map(featuredCard).join('')}</div></section>` : '';
+};
+/* 子方案：直接帶進預約（和方案頁按「預約這個方案」一樣）；整個方案或買不了的項目：開方案彈窗 */
+UI.actions.featured = btn => {
+  const t = featuredNow().find(y => y.x.id === btn.dataset.id);
+  if (!t) return;
+  if (!t.sub || soldOut(t.sub)) return UI.actions.plan({ dataset: { id: t.plan.id } });
+  Booking.begin({ planId: t.plan.id, sub: t.plan.subs.indexOf(t.sub), qty: 1, addons: [] });
+  UI.go('booking');
+};
+
 /* ---------- 首頁 ---------- */
 UI.pages.home = el => {
   const st = Store.settings();
@@ -1790,9 +2033,10 @@ UI.pages.home = el => {
   <section class="hero enter"><div>
     <span class="kicker">${icon('paw').replace('<svg', '<svg style="width:18px;height:18px"')}${TH('home.badge')}</span>
     <h1>${TH('home.title1')}<br><em>${TH('home.title2')}</em></h1>
-    <p class="muted" style="font-size:1.1rem">${esc(st.tagline)}</p>
+    <p class="muted" style="font-size:calc(1.1rem * var(--fs-body-scale))">${esc(st.tagline)}</p>
     <div class="row hero-cta"><a class="btn" href="#booking">${TH('home.btnBook')}</a><a class="btn ghost" href="#players">${TH('home.btnPlayers')}</a><button class="btn cream" id="home-orders" data-act="myorders">${icon('list')}${TH('home.btnOrders')}${activeBadge()}</button></div>
   </div><div class="hero-art">${safeImage(Look.get().cover) ? `<img class="cover" src="${Look.get().cover}" alt="首頁封面">` : heroArt()}</div></section>
+  ${featuredSection()}
   <section class="card line-card">
     <span class="bubble">${icon('chat')}</span>
     <div class="grow"><div class="small">${TH('line.label', { open: esc(st.open), close: esc(st.close) })}</div><div class="id">${esc(st.lineId)}</div></div>
@@ -1828,7 +2072,7 @@ UI.actions.player = btn => {
   UI.modal({
     title: `打手介紹：${p.name}`,
     body: `<div class="center"><div class="ava lg" style="margin:0 auto 10px">${avatarSVG(p)}</div>
-      <div>${starText(p)} ${esc(filled([p.age && `${p.age} 歲`, p.cat, p.cls]).join('・'))}</div>
+      <div>${starText(p)} ${esc(filled([ageText(p), p.cat, p.cls]).join('・'))}</div>
       <div class="pills center"><span class="pill-pair"><span class="small muted">計時單</span>${rateTag(p)}</span>${showFee(p) ? `<span class="pill-pair">${feeTag(p)}<span class="small muted">（一般方案指定時加收）</span></span>` : ''}</div>
       <div class="tags" style="justify-content:center;margin:8px 0">${tagList(p.tags)}</div></div>
       ${p.bio && p.bio.trim() ? `<p>${esc(p.bio)}</p>` : ''}${filled(p.roles).length ? `<p class="small muted">擅長角色：${filled(p.roles).map(esc).join('、')}</p>` : ''}
@@ -1856,7 +2100,7 @@ UI.pages.reviews = el => {
   const list = ratedPlayers();
   const count = list.reduce((n, p) => n + p.score.count, 0);
   const avg = count ? list.reduce((n, p) => n + p.score.overall * p.score.count, 0) / count : 0;
-  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:3rem;font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
+  el.innerHTML = `${sectionHead(TH('reviews.title'), 'star')}<div class="card row" style="margin-bottom:18px"><span style="font-size:calc(3rem * var(--fs-head-scale));font-weight:900">${avg.toFixed(1)}</span><div>${stars(Math.round(avg))}<div class="muted small pl">${TH('reviews.intro', { count: esc(count) })}</div></div></div>
   <div class="grid enter">${list.map(scoreCard).join('') || `<p class="muted">${TH('reviews.empty')}</p>`}</div>`;
 };
 /* 方案彈窗與四步驟預約精靈 */
@@ -3545,20 +3789,18 @@ UI.actions['op-assign'] = b => OrderUI.op('assign', b.dataset.id);
 PANELS.plans = el => {
   const ps = [...Store.list('plans')].sort((a, b) => a.sort - b.sort);
   el.innerHTML = `<div class="row between" style="margin-bottom:12px"><h2 style="margin:0">方案管理</h2><button class="btn" data-act="edit-plan" data-id="">＋ 新增方案</button></div>
-  <div class="stack">${ps.map((p, i) => `<div class="card stripe row between" data-plan="${esc(p.id)}" style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div style="min-width:0;flex:1 1 220px"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div>
-  <div class="row"><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="-1" aria-label="上移"${i ? '' : ' disabled'}>↑</button><button class="iconbtn" data-act="move-plan" data-id="${esc(p.id)}" data-d="1" aria-label="下移"${i < ps.length - 1 ? '' : ' disabled'}>↓</button>
-  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button></div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
+  ${Featured.html()}<p class="small muted" style="margin:0 0 8px">按住 ⠿ 拖拉可以調整方案順序，放開就儲存。</p><div class="stack" id="plan-list">${ps.map(p => `<div class="card stripe row between" data-plan="${esc(p.id)}" data-sort-item style="--stripe:${p.on ? '#7ba68a' : '#b9b1a0'}"><div class="sort-head" style="flex:1 1 220px">${sortHandle(p.name)}<div class="grow"><b>${esc(p.name)}</b> ${p.on ? '' : '<span class="tag">已下架</span>'}</div></div>
+  <div class="row"><button class="iconbtn" data-sort-move="-1" aria-label="上移">↑</button><button class="iconbtn" data-sort-move="1" aria-label="下移">↓</button>
+  <button class="btn sm soft" data-act="toggle-plan" data-id="${esc(p.id)}">${p.on ? '下架' : '上架'}</button><button class="btn sm" data-act="edit-plan" data-id="${esc(p.id)}">編輯</button>${featuredButton(p.id)}</div>${flashSubRows(p)}</div>`).join('')}</div>${flashList()}`;
+  Featured.bind();
+  Sortable.bind($('#plan-list'), items => savePlanOrder(items.map(i => i.dataset.plan)), { collapse: true });
 };
 /* RLS 擋掉的更新不會報錯，只是 0 列：要當成失敗 */
 const mustChange = async query => { const rows = await q(query.select('id')); if (!rows.length) throw new Error('沒有權限'); return rows; };
-UI.actions['move-plan'] = b => {
+function savePlanOrder(ids) {
   if (!can('plans')) return;
-  const ps = [...Store.list('plans')].sort((a, c) => a.sort - c.sort);
-  const i = ps.findIndex(p => p.id === b.dataset.id), j = i + +b.dataset.d;
-  if (j < 0 || j >= ps.length) return;
-  [ps[i], ps[j]] = [ps[j], ps[i]];
-  act(async () => { for (const [k, p] of ps.entries()) if (p.sort !== k + 1) await mustChange(sb.from('plans').update({ sort: k + 1 }).eq('id', p.id)); });
-};
+  act(async () => { for (const [k, id] of ids.entries()) if ((Store.get('plans', id) || {}).sort !== k + 1) await mustChange(sb.from('plans').update({ sort: k + 1 }).eq('id', id)); }, '順序已儲存');
+}
 UI.actions['toggle-plan'] = b => {
   if (!can('plans')) return;
   const p = Store.get('plans', b.dataset.id);
@@ -3570,9 +3812,12 @@ const limitFields = s => `<div class="full row limit-box"><label class="check"><
 const BLANK_SUB = { name: '', price: 300, priceDuo: null, allowDuo: false, allowSolo: false, priceSolo: null, unit: '單', hours: 1, desc: '', limitCount: null, limitPeriod: 'forever', newOnly: false, limitGroup: '', freeDesignate: false, rules: '', hoursMin: false };
 /* duo＝本店預設雙護：price 是雙護價，另有可單護／單護價；原本的雙護總價欄位收起來 */
 const priceLabel = (duo, hourly) => (!duo ? '單護價（計時＝基本時薪）' : hourly ? '基本時薪（每位打手）' : feat('duo') ? '雙護價（預設）' : '價格');
-const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}">${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
+const subRow = (s, duo, hourly) => `<div class="rowbox" data-row="sub" data-id="${esc(s.id || '')}" data-sort-item>${rowHead(s.name)}${inp('name', '子方案名稱', s.name, 'wide')}${duo ? `<label class="f"><span class="price-label">${priceLabel(duo, hourly)}</span><input data-f="price" type="number" min="0" value="${esc(s.price)}"></label><label class="check"><input type="checkbox" data-f="allowSolo"${s.allowSolo ? ' checked' : ''}>可單護</label><label class="f solo-price-field"${hourly ? ' hidden' : ''}>單護價<input data-f="priceSolo" type="number" min="1" step="1" value="${esc(s.priceSolo == null ? '' : s.priceSolo)}"></label>`
   : `${inp('price', '單護價（計時＝基本時薪）', s.price, '', 'number')}${inp('priceDuo', '雙護總價（同單護價＝兩位平分）', s.priceDuo == null ? '' : s.priceDuo, '', 'number')}<label class="check"><input type="checkbox" data-f="allowDuo"${s.allowDuo ? ' checked' : ''}>可雙護</label>`}<label class="f">單位<select data-f="unit">${options(['單', '局', '小時', '次'], s.unit)}</select></label><label class="f">每單位預估時數<input data-f="hours" type="number" min="0.5" step="0.5" value="${esc(s.hours)}"></label><label class="check"><input type="checkbox" data-f="hoursMin"${s.hoursMin ? ' checked' : ''}>至少（無上限單）</label>${inp('desc', '說明', s.desc, 'wide')}
   ${limitFields(s)}<label class="check"><input type="checkbox" data-f="freeDesignate"${s.freeDesignate ? ' checked' : ''}>可免費指定</label><label class="f full">完成條件（顧客與打手看得到）<textarea data-f="rules" maxlength="1000">${esc(s.rules)}</textarea></label><button class="btn sm danger" data-del>刪除</button></div>`;
+/* 可拖拉的表單列：拖的時候只剩這一行 */
+const rowHead = name => `<div class="sort-head full">${sortHandle(name)}<b class="sort-title"></b><span class="grow"></span><button type="button" class="btn sm soft" data-sort-move="-1" aria-label="上移">↑</button><button type="button" class="btn sm soft" data-sort-move="1" aria-label="下移">↓</button></div>`;
+const rowTitle = row => ($('[data-f="name"]', row).value.trim() || '（未命名）');
 const addonRow = a => `<div class="rowbox" data-row="addon" data-id="${esc(a.id || '')}">${inp('name', '加購名稱', a.name, 'wide')}${inp('price', '價格', a.price, '', 'number')}<button class="btn sm danger" data-del>刪除</button></div>`;
 const splitList = v => v.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
 UI.actions['edit-plan'] = b => {
@@ -3597,6 +3842,7 @@ UI.actions['edit-plan'] = b => {
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="ep-save">儲存方案</button>',
     onMount: (m, close) => {
       m.addEventListener('click', e => { if (e.target.closest('[data-del]')) e.target.closest('.rowbox').remove(); });
+      Sortable.bind($('#ep-subs', m), () => {}, { collapse: true, title: rowTitle });   // 順序在按「儲存方案」時照畫面寫入
       let image = p.image || '', picked = '';
       const showImage = () => { $('#ep-imgprev', m).innerHTML = safeImage(image) ? `<img src="${image}" alt="">` : icon($('#ep-icon', m).value); };
       showImage();
@@ -3660,7 +3906,7 @@ UI.actions['edit-plan'] = b => {
 
 /* ---------- 打手管理與個人資料 ---------- */
 const playerCats = () => Store.settings().playerCats || [];
-const catRow = (name, orig) => `<div class="row cat-row" data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px"><input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
+const catRow = (name, orig) => `<div class="row cat-row" data-sort-item data-orig="${esc(orig)}" style="flex-wrap:nowrap;gap:6px">${sortHandle(name)}<input class="cat-name" maxlength="12" value="${esc(name)}" aria-label="分類名稱" style="flex:1;min-width:0"><button class="btn sm soft" type="button" data-cat="up" aria-label="往前移">↑</button><button class="btn sm soft" type="button" data-cat="down" aria-label="往後移">↓</button><button class="btn sm soft" type="button" data-cat="del" aria-label="刪除這個分類">刪除</button></div>`;
 UI.actions['edit-cats'] = () => {
   if (!can('players')) return;
   UI.modal({
@@ -3669,6 +3915,7 @@ UI.actions['edit-cats'] = () => {
     foot: '<button class="btn soft" data-close>取消</button><button class="btn" id="cat-save">儲存分類</button>',
     onMount: m => {
       const list = $('#cat-list', m);
+      Sortable.bind(list, () => {});
       $('#cat-add', m).addEventListener('click', () => { list.insertAdjacentHTML('beforeend', catRow('', '')); const all = $$('.cat-name', list); all[all.length - 1].focus(); });
       list.addEventListener('click', e => {
         const b = e.target.closest('[data-cat]'); if (!b) return;
@@ -3725,14 +3972,14 @@ const photoPathFor = async (draft, pid) => (draft.picked ? Files.upload('public-
 UI.actions['edit-player'] = b => {
   if (!can('players')) return;
   const old = Store.get('players', b.dataset.id);
-  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: 22, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
+  const p = old ? { ...old, look: { ...old.look } } : { id: '', name: '', cat: playerCats()[0], cls: '突擊', rating: null, score: null, age: null, tags: [], bio: '', roles: [], hourlyRate: 300, designateFee: 100, shifts: {}, look: { bg: '#bfdccf', gear: '#2f4a3a', hair: '#3b2a22', style: Store.list('players').length }, rate: null, photo: '', photoPath: '', on: true };
   UI.modal({
     title: old ? `編輯打手：${p.name}` : '新增打手', wide: true,
     body: `${photoBlock(p)}<div class="form-grid" style="margin-top:14px">
       <label class="f">名字 *<input id="pp-name" maxlength="20" value="${esc(p.name)}"></label>
       <label class="f">分類<select id="pp-cat">${options(playerCats().includes(p.cat) || !p.cat ? playerCats() : [...playerCats(), [p.cat, `${p.cat}（已刪除的分類）`]], p.cat)}</select></label>
       <label class="f">兵種<select id="pp-cls">${options(['突擊', '支援', '工程', '偵察'], p.cls)}</select></label>
-      <label class="f">年齡<input type="number" id="pp-age" min="18" max="80" value="${esc(p.age)}"></label>
+      <label class="f">年齡（選填）<input type="number" id="pp-age" min="${rule('player_min_age')}" max="99" step="1" value="${p.age == null ? '' : esc(p.age)}">${rule('show_player_age') ? '' : '<span class="small muted">目前設定為不公開年齡，顧客看不到。</span>'}</label>
       <label class="f">時薪（計時單）<input type="number" id="pp-hourly" min="0" step="10" value="${esc(p.hourlyRate)}"></label>
       <label class="f">指定費（一般方案被指定時加收）<input type="number" id="pp-fee" min="0" step="10" value="${esc(p.designateFee)}"></label>
       <label class="f">個人抽成 %（空白 = 預設）<input type="number" id="pp-rate" min="0" max="100" value="${p.rate == null ? '' : esc(p.rate)}"></label>
@@ -3750,8 +3997,10 @@ UI.actions['edit-player'] = b => {
       $('#pp-save', m).addEventListener('click', async () => {
         const name = v('name');
         if (!name) { $('#pp-err', m).textContent = '請填名字'; return; }
-        const age = Math.round(+v('age') || 0);
-        if (age < 18) { $('#pp-err', m).textContent = '打手需年滿 18 歲'; return; }
+        /* 看不懂的輸入（瀏覽器會給空字串）不能當成「沒填」把年齡清掉 */
+        const age = v('age') === '' && !$('#pp-age', m).validity.badInput ? null : Number(v('age') || NaN), minAge = rule('player_min_age');
+        if (age != null && !(Number.isInteger(age) && age >= 0 && age <= 99)) { $('#pp-err', m).textContent = '年齡請填 0–99 的整數'; return; }
+        if (age != null && age < minAge) { $('#pp-err', m).textContent = `打手需年滿 ${minAge} 歲`; return; }
         const rate = v('rate') === '' ? null : Math.min(100, Math.max(0, +v('rate') || 0));
         const data = { name, hourly_rate: toMoney(v('hourly')), designate_fee: toMoney(v('fee')), category: v('cat'), class: v('cls'), age, tags: splitList(v('tags')), roles: splitList(v('roles')), bio: v('bio'), shifts: readShifts(m), active: $('#pp-on', m).checked, look: { ...p.look, bg: v('bg'), gear: v('gear'), hair: v('hair') } };
         const ok = await act(async () => {
@@ -3831,9 +4080,10 @@ const FEATURES = [
   ['overdue', '逾時警示與鎖定', '關閉：不警示、不鎖接單、沒有相關按鈕。重新開啟時，超過時間仍沒回報的單會立刻列入逾時。'],
   ['designate', '顧客指定打手', '關閉：顧客預約時不能挑人（不收指定費，計時單用子方案基本時薪），由客服安排；客服代客下單仍可指定。'],
   ['self_cancel', '顧客自行取消', '關閉：顧客不能在網站取消訂單，只能請客服或老闆取消。'],
-  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。']
+  ['duo', '雙人單', '關閉：不能開 2 位打手的新單（含代客下單），「預設雙護」也不作用；已成立的雙人單照常完成。'],
+  ['featured', '現在推薦', '關閉：首頁不顯示推薦區，方案管理不能加入推薦；清單保留，重新打開就恢復。']
 ];
-const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}">${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
+const payRow = m => `<div class="rowbox" data-row="pay" data-id="${esc(m.id || '')}" data-sort-item>${rowHead(m.name)}${inp('name', '名稱', m.name, 'wide')}<label class="check"><input type="checkbox" data-f="on"${m.on ? ' checked' : ''}>啟用</label><button class="btn sm danger" data-act="del-pay">刪除</button>${inp('desc', '說明', m.desc, 'full')}${inp('account', '帳號資訊', m.account, 'full')}</div>`;
 /* ---------- 可調規則（club_settings.rules）：範圍由資料庫再檢查一次 ---------- */
 const NOTIFY_ROLES = [['cs', '客服'], ['accountant', '會計'], ['owner', '老闆']];
 /* [鍵, 標題, 型別, 說明, 最小, 最大] */
@@ -3853,6 +4103,8 @@ const RULE_FIELDS = [
     ['cs_cancel_closed', '客服可以取消已結單的訂單', 'bool', '會把打手在這張單的分潤移除。客服自己接的單仍不能處理。'],
     ['cs_refund', '客服可以「退款並取消」', 'bool', '客服自己接的單仍不能處理。']]],
   ['打手', [
+    ['player_min_age', '打手年齡下限', 'int', '0＝不限。只檢查之後新增或編輯的打手資料。', 0, 99],
+    ['show_player_age', '公開打手年齡', 'bool', '否：網站不顯示年齡，顧客端也拿不到資料。'],
     ['relay_max', '一個位置最多幾位打手接力', 'int', '含原打手。', 2, 4],
     ['extend_choices', '「繼續打」的時間選項（分鐘）', 'list', '用逗號分開，最多 6 個，每個 1–480。', 1, 480],
     ['locked_pickable', '逾時中的打手顧客仍可指定', 'bool', '員工指派與打手接單照舊擋住。'],
@@ -3927,6 +4179,7 @@ PANELS.settings = el => {
     $('#st-auto', el).disabled = off;
     $('#st-auto-off', el).hidden = !off;
   };
+  Sortable.bind($('#st-pays', el), () => { UI.dirty = true; }, { collapse: true, title: rowTitle });   // 順序在按「儲存設定」時寫入
   $('#st-confirm', el).addEventListener('change', autoState);
   autoState();
   const duoState = () => {
@@ -3980,6 +4233,284 @@ UI.actions['save-settings'] = () => {
     if (gone.length) await q(sb.from('payment_methods').delete().in('id', gone));
   }, '設定已儲存', $('#st-err'));
 };
+/* ---------- 現在推薦（後台編輯器）：像 Google 表單一樣一張一張卡片，就地改、拖拉排序、自動儲存 ---------- */
+const FEATURED_MAX = 12;
+const featuredButton = (planId, subId = '') => {
+  if (!feat('featured')) return '';
+  const on = Store.list('featured').some(x => x.planId === planId && x.subId === subId);
+  return `<button class="btn sm soft" data-act="featured-add" data-plan-id="${esc(planId)}" data-sub-id="${esc(subId)}"${on ? ' disabled' : ''}>${on ? '已推薦' : '加入推薦'}</button>`;
+};
+UI.actions['featured-add'] = b => {
+  if (!can('plans')) return;
+  const sort = Math.max(0, ...Store.list('featured').map(x => x.sort)) + 1;
+  act(() => q(sb.from('featured_items').insert({ club_id: clubId(), plan_id: b.dataset.planId, sub_plan_id: b.dataset.subId || null, sort })), '已加入「現在推薦」');
+};
+
+const Featured = (() => {
+  /* 還沒存完的東西：畫面以這裡為準，全部存完（或失敗）就清掉，回到資料庫的樣子 */
+  let edit = {}, removed = new Set(), order = null;
+  let drafts = [], serial = 0, pending = 0, chain = Promise.resolve(), status = '', redrawing = false;
+  const timers = {};
+
+  const saved = () => {
+    const list = Store.list('featured').filter(x => !removed.has(x.id)).map(x => ({ ...x, ...edit[x.id] }));
+    if (order) { const at = x => { const i = order.indexOf(x.id); return i < 0 ? order.length : i; }; list.sort((a, b) => at(a) - at(b)); }
+    return list;
+  };
+  /* 清單順序：存好的項目，複製出來的草稿排在來源下面，新增的草稿排最後 */
+  const cards = () => {
+    const list = saved().map(x => ({ key: x.id, x }));
+    drafts.forEach(d => {
+      let i = d.after ? list.findIndex(c => c.key === d.after) : -1;
+      if (i >= 0) { while (list[i + 1] && list[i + 1].draft && list[i + 1].x.after === d.after) i++; list.splice(i + 1, 0, { key: d.key, x: d, draft: true }); }
+      else list.push({ key: d.key, x: d, draft: true });
+    });
+    return list;
+  };
+  const value = x => (x.planId ? `${x.planId}|${x.subId}` : '');
+  const targetName = t => (t.sub ? `${t.plan.name}・${t.sub.name}` : `${t.plan.name}（整個方案）`);
+  const titleText = (c, n) => { const t = featuredTarget(c.x); return t ? `${n}. ${targetName(t)}` : c.draft ? `${n}. 新的推薦` : `${n}. （這個項目目前不能顯示）`; };
+  const stateHTML = c => {
+    const t = featuredTarget(c.x);
+    if (c.draft) return `<span class="badge warn">${c.x.saving ? '儲存中' : '還沒選項目'}</span>`;
+    return featuredExpired(c.x) ? '<span class="badge dim">已到期</span>' : t && !t.plan.on ? '<span class="badge dim">方案已下架，顧客看不到</span>' : '';
+  };
+  /* 和首頁卡片用同一套價錢與限時特價 */
+  const previewHTML = x => {
+    const t = featuredTarget(x);
+    if (!t) return '<span class="small muted">選好項目後，這裡會顯示顧客看到的樣子。</span>';
+    const { plan, sub } = t, f = sub && flashOf(plan, sub);
+    const note = x.note.trim();
+    return `<div class="small muted">顧客看到的樣子</div>${note ? `<div><span class="tag flash feat-note">${esc(note)}</span></div>` : ''}<b class="pv-name">${esc(sub ? sub.name : plan.name)}</b> <span class="small muted">${sub ? esc(plan.name) : '整個方案'}</span>
+      <div class="row between"><span class="pv-price">${sub ? `<b class="price">${subPrice(plan, sub)}</b>` : planFrom(plan)}</span>${f ? flashTag(f.label) : ''}</div>`;
+  };
+  const itemOptions = c => {
+    const used = new Set([...saved().filter(x => x.id !== c.x.id), ...drafts.filter(d => d.saving && d.key !== c.key)].map(value));
+    const opt = (v, text) => `<option value="${esc(v)}"${v === value(c.x) ? ' selected' : used.has(v) ? ' disabled' : ''}>${esc(text)}${used.has(v) && v !== value(c.x) ? '（已在清單）' : ''}</option>`;
+    const groups = [...Store.list('plans')].sort((a, b) => a.sort - b.sort).filter(p => p.subs.length).map(p => `<optgroup label="${esc(p.name)}${p.on ? '' : '（已下架）'}">${opt(`${p.id}|`, `${p.name}（整個方案）`)}${p.subs.map(s => opt(`${p.id}|${s.id}`, `${p.name}・${s.name}`)).join('')}</optgroup>`);
+    return `${featuredTarget(c.x) ? '' : '<option value="" selected disabled>請選擇要推薦的項目</option>'}${groups.join('')}`;
+  };
+  const cardHTML = (c, i) => {
+    const { x, key, draft } = c, name = featuredTarget(x);
+    const label = name ? targetName(name) : '新的推薦';
+    return `<div class="feat-row${draft ? ' draft' : ''}" data-card="${esc(key)}"${draft ? '' : ` data-featured="${esc(x.id)}" data-sort-item`}>
+      <div class="sort-head">${sortHandle(label, draft)}<div class="grow"><b class="feat-name">${esc(titleText(c, i + 1))}</b> <span class="feat-state">${stateHTML(c)}</span></div></div>
+      <label class="f">推薦項目<select id="ft-item-${esc(key)}" data-field="item" data-change="ft-item"${x.saving ? ' disabled' : ''}>${itemOptions(c)}</select></label>
+      <div class="feat-fields"><label class="f">備註（選填，最多 30 字）<input id="ft-note-${esc(key)}" data-field="note" data-change="ft-note" maxlength="30" autocomplete="off" placeholder="例如：今晚主打" value="${esc(x.note)}"></label>
+      <label class="f">自動下架時間（選填，台灣時間）<input id="ft-ends-${esc(key)}" data-field="ends" data-change="ft-ends" type="datetime-local" value="${esc(x.endsAt ? tpeStamp(x.endsAt) : '')}"><span class="small muted">留空＝一直顯示到你移除。</span></label></div>
+      <p class="err ft-err" role="alert">${esc(x.error || '')}</p>
+      <div class="feat-preview" aria-live="off">${previewHTML(x)}</div>
+      <div class="row feat-acts">${draft ? '' : `<button type="button" class="iconbtn" data-sort-move="-1" data-field="up" aria-label="上移">↑</button><button type="button" class="iconbtn" data-sort-move="1" data-field="down" aria-label="下移">↓</button>`}
+        <span class="grow"></span>${feat('featured') && !draft ? '<button type="button" class="btn sm soft" data-act="ft-copy" data-field="copy">複製</button>' : ''}<button type="button" class="btn sm danger" data-act="ft-del" data-field="del">移除</button></div></div>`;
+  };
+  const STATUS = { saving: '儲存中…', saved: '✓ 已儲存', error: '沒有儲存，已還原' };
+  const html = () => {
+    const list = cards(), full = list.length >= FEATURED_MAX;
+    return `<div class="card" id="featured-admin" style="margin-bottom:14px"><div class="row between"><h3 style="margin:0">現在推薦</h3><span class="small muted" id="featured-status" role="status">${STATUS[status] || ''}</span></div>
+    <p class="small muted" style="margin:6px 0">首頁最上面推的單，照這裡的順序顯示，最多 ${FEATURED_MAX} 項。按住 ⠿ 拖拉排序，改完自動儲存。</p>
+    ${feat('featured') ? '' : '<p class="small" id="featured-paused"><span class="badge warn">暫停中</span> 「現在推薦」功能已關閉：首頁不顯示。到「設定」打開就恢復。</p>'}
+    <div class="feat-list" id="feat-list">${list.map(cardHTML).join('')}</div>
+    ${list.length ? '' : '<p class="muted small" id="feat-empty" style="margin:0 0 8px">還沒有推薦項目，首頁不會出現這一區。</p>'}
+    ${feat('featured') ? `<button type="button" class="btn ghost block" id="ft-new" data-act="ft-new"${full ? ' disabled' : ''}>＋ 新增推薦</button>${full ? `<p class="small muted center" style="margin:6px 0 0">已經有 ${FEATURED_MAX} 項，移除一項才能再加。</p>` : ''}` : ''}</div>`;
+  };
+
+  const box = () => $('#featured-admin');
+  const bind = () => Sortable.bind($('#feat-list'), items => reorder(items.map(i => i.dataset.featured)), { collapse: true });
+  const typing = () => { const f = document.activeElement; return !!(box() && box().contains(f) && f.matches('input,textarea')); };
+  /* 整個重畫，游標和正在打的字留在原位。rekey：草稿剛存好，卡片換了代號 */
+  function redraw({ keep = true, rekey = {} } = {}) {
+    const el = box();
+    if (!el || Sortable.active) return;
+    const f = el.contains(document.activeElement) ? document.activeElement : null;
+    const card = f && f.closest('[data-card]'), field = f && f.dataset.field;
+    const typed = f && f.matches('input') ? f.value : null;
+    const id = f && !card ? f.id : '';
+    redrawing = true;
+    el.outerHTML = html();
+    redrawing = false;
+    bind();
+    let next = null;
+    if (card && field) { const k = rekey[card.dataset.card] || card.dataset.card; next = $(`[data-card="${k}"] [data-field="${field}"]`, box()) || $(`[data-card="${k}"] [data-sort-handle]`, box()); }
+    else if (card) next = $(`[data-card="${card.dataset.card}"] [data-sort-handle]`, box());
+    else if (id) next = $('#' + id, box());
+    if (next && !next.disabled) { if (keep && typed != null && next.matches('input')) next.value = typed; next.focus({ preventScroll: true }); }
+  }
+  /* 只更新文字部分：正在打字時不能把輸入框換掉（手機鍵盤會收起來） */
+  function refreshText() {
+    const el = box();
+    if (!el) return;
+    cards().forEach((c, i) => {
+      const row = $(`[data-card="${c.key}"]`, el);
+      if (!row) return;
+      $('.feat-name', row).textContent = titleText(c, i + 1);
+      $('.feat-state', row).innerHTML = stateHTML(c);
+      $('.feat-preview', row).innerHTML = previewHTML(c.x);
+      $('.ft-err', row).textContent = c.x.error || '';
+    });
+    $('#featured-status', el).textContent = STATUS[status] || '';
+  }
+  /* 方案列上的「加入推薦／已推薦」跟著清單走 */
+  function syncButtons() {
+    const on = new Set(saved().map(value));
+    $$('[data-act="featured-add"]').forEach(b => {
+      const used = on.has(`${b.dataset.planId}|${b.dataset.subId}`);
+      b.disabled = used;
+      b.textContent = used ? '已推薦' : '加入推薦';
+    });
+  }
+  const show = s => { status = s; const el = $('#featured-status'); if (el) el.textContent = STATUS[s] || ''; };
+
+  /* 一件一件照順序存；失敗就跳提示並回到資料庫的樣子 */
+  function save(job, undo) {
+    pending++;
+    show('saving');
+    let failed = false, rekey = null;
+    chain = chain.then(async () => {
+      try { const r = await job(); rekey = (r && r.rekey) || null; await Store.reload(); } catch (e) {
+        failed = true;
+        UI.toast(errText(e), 'bad');
+        if (undo) undo();
+        await Store.reload().catch(() => {});
+      }
+      pending--;
+      if (failed || !pending) { edit = {}; order = null; removed.clear(); }
+      show(failed ? 'error' : pending ? 'saving' : 'saved');
+      syncButtons();
+      if (failed) redraw({ keep: false });
+      else if (rekey || (!pending && !typing())) redraw({ rekey: rekey || {} });
+      else refreshText();
+    });
+    return chain;
+  }
+
+  function reorder(ids) {
+    order = ids;
+    refreshText();
+    save(async () => {
+      /* 排隊期間清單可能又多了或少了項目 */
+      const have = Store.list('featured').map(x => x.id);
+      await rpc('reorder_featured', { p_club: clubId(), p_ids: [...ids.filter(i => have.includes(i)), ...have.filter(i => !ids.includes(i))] });
+    });
+  }
+  const patch = (id, local, data) => {
+    edit[id] = { ...edit[id], ...local };
+    refreshText();
+    save(() => mustChange(sb.from('featured_items').update(data).eq('id', id)));
+  };
+  /* 草稿選好項目才寫進資料庫 */
+  function create(d) {
+    d.saving = true;
+    redraw();
+    const sent = {};
+    save(async () => {
+      Object.assign(sent, { note: d.note.trim(), endsAt: d.endsAt });
+      const sort = Math.max(0, ...Store.list('featured').map(x => x.sort)) + 1;
+      const row = await q(sb.from('featured_items').insert({ club_id: clubId(), plan_id: d.planId, sub_plan_id: d.subId || null, note: sent.note, ends_at: sent.endsAt || null, sort }).select('id').single());
+      drafts = drafts.filter(x => x !== d);
+      /* 插入期間又改了字 */
+      if (d.note.trim() !== sent.note || d.endsAt !== sent.endsAt) await mustChange(sb.from('featured_items').update({ note: d.note.trim(), ends_at: d.endsAt || null }).eq('id', row.id));
+      if (d.after) {
+        await Store.reload();
+        const ids = Store.list('featured').map(x => x.id).filter(i => i !== row.id);
+        const at = ids.indexOf(d.after);
+        if (at >= 0) { ids.splice(at + 1, 0, row.id); await rpc('reorder_featured', { p_club: clubId(), p_ids: ids }); }
+      }
+      return { rekey: { [d.key]: row.id } };
+    }, () => { if (drafts.includes(d)) { d.saving = false; d.planId = ''; d.subId = ''; } });
+  }
+
+  const find = el => {
+    const key = el.closest('[data-card]').dataset.card;
+    const d = drafts.find(x => x.key === key);
+    return d ? { key, x: d, draft: true } : { key, x: saved().find(x => x.id === key) };
+  };
+  const addDraft = (extra = {}) => {
+    if (cards().length >= FEATURED_MAX) return UI.toast(`「現在推薦」最多 ${FEATURED_MAX} 項，請先移除不需要的`, 'bad');
+    const d = { key: `new${++serial}`, planId: '', subId: '', note: '', endsAt: '', after: '', ...extra };
+    drafts.push(d);
+    redraw();
+    const sel = $(`#ft-item-${d.key}`);
+    if (sel) { sel.focus({ preventScroll: true }); sel.closest('[data-card]').scrollIntoView({ block: 'nearest' }); }
+  };
+
+  UI.actions['ft-new'] = () => { if (can('plans')) addDraft(); };
+  UI.actions['ft-copy'] = b => {
+    if (!can('plans')) return;
+    const { x } = find(b);
+    if (!x) return;
+    addDraft({ note: x.note, endsAt: x.endsAt && !featuredExpired(x) ? x.endsAt : '', after: x.id });
+    UI.toast('已複製備註和時間，請再選一個項目');
+  };
+  UI.actions['ft-del'] = async b => {
+    if (!can('plans')) return;
+    const { x, draft } = find(b);
+    if (draft) { drafts = drafts.filter(d => d !== x); return redraw(); }
+    const t = featuredTarget(x);
+    if (!await UI.ask({ title: '移除推薦', text: `把「${t ? targetName(t) : '這個項目'}」從「現在推薦」移除？方案本身不受影響。`, ok: '移除', danger: true })) return;
+    removed.add(x.id);
+    redraw();
+    syncButtons();
+    save(() => mustChange(sb.from('featured_items').delete().eq('id', x.id)));
+  };
+  UI.changes['ft-item'] = el => {
+    if (!can('plans')) return;
+    const { x, draft } = find(el);
+    const [planId, subId] = el.value.split('|');
+    if (!planId) return;
+    if (draft) { Object.assign(x, { planId, subId, error: '' }); return create(x); }   // 時間欄填錯的值沒有收下，用上一個有效的
+    edit[x.id] = { ...edit[x.id], planId, subId };
+    redraw();
+    syncButtons();
+    save(() => mustChange(sb.from('featured_items').update({ plan_id: planId, sub_plan_id: subId || null }).eq('id', x.id)));
+  };
+  UI.changes['ft-note'] = el => {
+    if (!can('plans') || redrawing) return;
+    const { x, draft } = find(el);
+    if (draft) { x.note = el.value; return refreshText(); }
+    if (x && el.value.trim() !== x.note) patch(x.id, { note: el.value.trim() }, { note: el.value.trim() });
+  };
+
+  /* 重畫時留下的字，瀏覽器不會再發 change：離開欄位時再比一次 */
+  document.addEventListener('focusout', e => { if (!redrawing && e.target.isConnected && e.target.matches && e.target.matches('#featured-admin [data-field="note"]')) UI.changes['ft-note'](e.target); });
+  /* 時間欄位：電腦上一格一格打的時候也會觸發 change，停一下或離開欄位才存 */
+  function commitEnds(el, leaving) {
+    clearTimeout(timers[el.id]);
+    if (!el.isConnected || !can('plans')) return;
+    const { x, draft } = find(el);
+    if (!x) return;
+    const v = el.value, old = x.endsAt ? tpeStamp(x.endsAt) : '', target = draft ? x : (edit[x.id] = { ...edit[x.id] });
+    const setError = text => { target.error = text; $('.ft-err', el.closest('[data-card]')).textContent = text; };
+    if (v === old && !el.validity.badInput) return setError('');
+    const bad = el.validity.badInput ? '時間沒有填完整' : v && Date.parse(tpeIso(v)) <= Date.now() ? '下架時間已經過了' : '';
+    if (bad) {
+      setError(bad);
+      if (leaving && !el.validity.badInput) el.value = old;   // 不能存的值不留在畫面上
+      return;
+    }
+    setError('');
+    const endsAt = v ? tpeIso(v) : '';
+    if (draft) { x.endsAt = endsAt; return refreshText(); }
+    patch(x.id, { endsAt }, { ends_at: endsAt || null });
+  }
+  UI.changes['ft-ends'] = el => {
+    clearTimeout(timers[el.id]);
+    if (redrawing) return;
+    /* 年份還沒打完（0002、0020…）先不理 */
+    if (el.value && el.value < '2000') return;
+    timers[el.id] = setTimeout(() => commitEnds(el, false), 700);
+  };
+  document.addEventListener('focusout', e => { if (!redrawing && e.target.matches && e.target.matches('#featured-admin [data-field="ends"]')) commitEnds(e.target, true); });
+  /* 備註邊打邊看預覽 */
+  document.addEventListener('input', e => {
+    if (!e.target.matches || !e.target.matches('#featured-admin [data-field="note"]')) return;
+    const { x, draft } = find(e.target);
+    if (!x) return;
+    if (draft) x.note = e.target.value;
+    $('.feat-preview', e.target.closest('[data-card]')).innerHTML = previewHTML({ ...x, note: e.target.value });
+  });
+
+  return { html, bind, get busy() { return pending > 0; }, reset() { drafts = []; edit = {}; removed.clear(); order = null; status = ''; } };
+})();
 /* 限時特價：前台顯示的小工具、老闆後台的設定與清單。
    畫面只是顯示；實際收多少一律由資料庫在下單當下決定。 */
 /* off 停用／ended 已結束／invalid 原價不高於特價（不套用）／full 已額滿／soon 尚未開始／on 進行中 */
@@ -4022,7 +4553,7 @@ const findSub = subId => { for (const p of Store.list('plans')) { const s = p.su
 /* 方案管理卡片裡的子方案清單 */
 const flashSubRows = p => `<div class="fs-subs">${p.subs.map(s => {
   const f = Store.list('flashSales').find(x => x.subId === s.id && flashOpen(x));
-  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span>${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}</div>`;
+  return `<div class="fs-sub" data-fssub="${esc(s.id)}"><span class="small">${esc(s.name)} ${Orders.duoDefault() && p.billing !== 'hourly' ? '雙護 ' : ''}${money(s.price)}${f ? ` ${flashTag(f.label)} ${money(f.price)} ${flashBadge(f)}` : ''}</span><div class="fs-acts">${p.billing === 'hourly' || !feat('flash') ? '' : `<button class="btn sm soft" data-act="flash-edit" data-sub="${esc(s.id)}">限時特價</button>`}${featuredButton(p.id, s.id)}</div></div>`;
 }).join('')}${p.billing === 'hourly' ? '<p class="small muted" style="margin:4px 0 0">計時單的價錢依打手時薪計算，不支援限時特價。</p>' : ''}</div>`;
 const flashUsage = f => `${f.used} 單${f.quota == null ? '（不限量）' : `／${f.quota} 單，剩 ${f.remaining}`}`;
 function flashList() {
@@ -4085,7 +4616,12 @@ UI.actions['flash-edit'] = b => {
 };
 /* 外觀設定：Logo、首頁封面、主色／點綴色、方案圖片、背景音樂 */
 const Look = (() => {
-  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50 };
+  const DEFAULT = { logo: '', cover: '', primary: '', accent: '', bg: '', pattern: '', bgImagePath: '', bgImage: '', bgImageMode: 'cover', bgImageTone: '', musicMode: 'builtin', musicPath: '', musicUrl: '', musicVolume: 50, headSize: '', bodySize: '' };
+  /* 字體大小五段：代號 → 名稱、標題倍率、內文倍率。'' ＝標準（不寫任何 CSS，和原本完全一樣） */
+  const SIZES = [['xs', '特小', 0.7, 0.85], ['s', '小', 0.85, 0.92], ['', '標準', 1, 1], ['l', '大', 1.15, 1.12], ['xl', '特大', 1.3, 1.25]];
+  /* 不認得的值一律當標準 */
+  const sizeKey = v => (SIZES.some(x => x[0] === v) ? v : '');
+  const scales = look => ({ head: SIZES.find(x => x[0] === sizeKey(look.headSize))[2], body: SIZES.find(x => x[0] === sizeKey(look.bodySize))[3] });
   /* 背景花樣：圖檔放在 bg/，只有選了才會下載 */
   const PATTERN = [['純色', ''], ['粉紅水彩', 'watercolor-pink'], ['粉紅格子', 'grid-pink']];
   const PATTERN_DEEP = { 'watercolor-pink': '#f9b7c7', 'grid-pink': '#f7c3d2' };
@@ -4156,7 +4692,10 @@ const Look = (() => {
       : pat === 'grid-pink'
       ? `${L}{background-image:linear-gradient(rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.30) 1px,transparent 1px),linear-gradient(rgba(240,130,165,.16) 1px,transparent 1px),linear-gradient(90deg,rgba(240,130,165,.16) 1px,transparent 1px);background-size:120px 120px,120px 120px,24px 24px,24px 24px;background-position:-1px -1px}`
       : pat ? `${L}{background-image:none}${L}::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:url("${baseUrl()}bg/${pat}.webp") center/cover no-repeat}` : '';
-    return block(':root', v.light) + block(':root[data-theme="dark"]', v.dark) + img;
+    const z = scales(look), fs = {};
+    if (z.head !== 1) fs['fs-head-scale'] = z.head;
+    if (z.body !== 1) fs['fs-body-scale'] = z.body;
+    return block(':root', v.light) + block(':root[data-theme="dark"]', v.dark) + block(':root', fs) + img;
   }
   const baseUrl = () => { const s = document.querySelector('script[src$="config.js"]'); return s ? s.src.replace(/config\.js.*$/, '') : ''; };
   const get = () => ({ ...DEFAULT, ...Store.settings().look });
@@ -4187,14 +4726,15 @@ const Look = (() => {
     const l = get();
     const next = { logo_path: l.logoPath || '', cover_path: l.coverPath || '', primary: l.primary || '', accent: l.accent || '', bg: l.bg || '', pattern: l.pattern || '',
       bg_image_path: l.bgImagePath || '', bg_image_mode: l.bgImageMode || 'cover', bg_image_tone: l.bgImageTone || '',
-      music_mode: l.musicMode, music_path: l.musicPath || '', music_volume: l.musicVolume, ...patch };
+      music_mode: l.musicMode, music_path: l.musicPath || '', music_volume: l.musicVolume,
+      head_size: l.headSize || '', body_size: l.bodySize || '', ...patch };
     const rows = await q(sb.from('club_settings').update({ look: next }).eq('club_id', Store.settings().clubId).select('club_id'));
     if (!rows.length) throw new Error('沒有權限');
   }
   const setPlanImage = (id, path) => q(sb.from('plans').update({ image_path: path }).eq('id', id));
   /* 選檔 → 縮圖 → 上傳到公開空間，回傳路徑 */
   const uploadPublic = data => Files.upload('public-images', Store.settings().clubId, data);
-  return { DEFAULT, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
+  return { DEFAULT, SIZES, sizeKey, scales, PRIMARY, ACCENT, BG, PATTERN, BASE, contrast, css, vars, get, apply, save, averageColor, setPlanImage, uploadPublic };
 })();
 
 /* 有上傳 Logo 就用圖片，否則用鼠鼠 */
@@ -4218,6 +4758,22 @@ const ownBackground = look => `<div class="lk-own"><h4>自己的背景圖</h4><p
   ${safeImage(look.bgImage) ? `<div class="lk-thumb"><img src="${look.bgImage}" alt="目前的背景圖"></div>` : ''}
   <label class="f">上傳自己的背景圖<input type="file" accept="image/*" id="lk-bgimage" data-change="lk-bgimage"></label>
   ${look.bgImagePath ? '<button class="btn sm soft" data-act="lk-bgimage-clear" style="margin-top:10px">移除背景圖</button>' : ''}</div>`;
+
+/* ---------- 字體大小 ---------- */
+const sizeRow = (k, title, cur) => `<div class="fs-row"><b>${title}</b><div class="fs-steps" role="group" aria-label="${title}">${Look.SIZES.map(([v, n]) => `<button class="fs-step${cur === v ? ' on' : ''}" data-act="lk-size" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}">${n}</button>`).join('')}</div></div>`;
+const sizeCard = (look, sample) => `<div class="card" data-look="size"><h3>字體大小</h3><p class="muted small">標題和內文分開調，點一下立刻套用到整個網站（含後台）。「標準」就是原本的大小。</p>
+  ${sizeRow('head_size', '標題大小', Look.sizeKey(look.headSize))}${sizeRow('body_size', '內文大小', Look.sizeKey(look.bodySize))}
+  <div class="fs-preview" id="fs-preview" aria-label="字體大小預覽"><h2 class="fs-h">熱門方案</h2><p class="fs-p">這是一段內文：挑你想玩的方案，選打手和時間就能預約。</p><button class="btn fs-b" type="button">立即預約</button>
+    ${sample ? planCard(sample, 0).replace('data-act="plan"', '').replace('role="button" tabindex="0"', '') : ''}</div>
+  <button class="btn sm soft" data-act="lk-size-reset"${Look.sizeKey(look.headSize) || Look.sizeKey(look.bodySize) ? '' : ' disabled'} style="margin-top:10px">恢復標準</button></div>`;
+const saveSizes = patch => {
+  if (!can('look')) return;
+  const local = { headSize: 'head_size' in patch ? patch.head_size : Look.get().headSize, bodySize: 'body_size' in patch ? patch.body_size : Look.get().bodySize };
+  Look.apply({ ...Look.get(), ...local }, false);   // 不等雲端，先看到效果
+  act(() => Look.save(patch), '字體大小已套用');
+};
+UI.actions['lk-size'] = b => saveSizes({ [b.dataset.k]: b.dataset.v });
+UI.actions['lk-size-reset'] = () => saveSizes({ head_size: '', body_size: '' });
 
 /* ---------- 背景音樂 ---------- */
 const AUDIO_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav' };
@@ -4258,6 +4814,7 @@ PANELS.look = el => {
     ${swatches('bg', '背景色', Look.BG, look.bg)}
     <div class="card" data-look="pattern"><h3>背景花樣</h3><p class="muted small">選了花樣就會蓋過上面的背景色；深色模式不顯示花樣。</p><div class="row">${Look.PATTERN.map(([n, v]) => `<button class="swatch${(look.pattern || '') === v ? ' on' : ''}" data-act="lk-color" data-k="pattern" data-v="${v}" aria-pressed="${(look.pattern || '') === v}">${n}</button>`).join('')}</div>${ownBackground(look)}</div>
     <p class="muted small" style="margin-top:-8px">背景色可以自選任何顏色；選得太深時會自動調淡，確保文字看得清楚。深色模式會換成同色調的深底。</p>
+    ${sizeCard(look, sample)}
     ${musicCard(look)}
     <div class="card"><h3>方案圖片</h3><p class="muted small">有圖片的方案，卡片和介紹視窗上方會顯示橫幅。</p>${plans.map(p => `<div class="lk-plan" data-planimg="${esc(p.id)}"><div class="lk-mini">${safeImage(p.image) ? `<img src="${p.image}" alt="">` : icon(p.icon)}</div><b>${esc(p.name)}</b>
       <label class="f"><span class="small">上傳</span><input type="file" accept="image/*" id="lk-plan-${esc(p.id)}" data-change="lk-plan" data-id="${esc(p.id)}"></label>${p.image ? `<button class="btn sm soft" data-act="lk-plan-clear" data-id="${esc(p.id)}">移除</button>` : ''}</div>`).join('')}</div>
@@ -4291,10 +4848,10 @@ UI.changes['lk-plan'] = async b => {
 UI.actions['lk-plan-clear'] = b => { if (can('look')) act(() => Look.setPlanImage(b.dataset.id, ''), '已移除圖片'); };
 UI.actions['lk-reset'] = async () => {
   if (!can('look')) return;
-  if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、背景圖、顏色和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
+  if (!await UI.ask({ title: '全部恢復預設外觀', text: 'Logo、封面、背景圖、顏色、字體大小和所有方案圖片都會換回預設。訂單和其他資料不受影響。', ok: '恢復預設', danger: true })) return;
   act(async () => {
     await q(sb.from('plans').update({ image_path: '' }).eq('club_id', Store.settings().clubId));
-    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '', bg_image_path: '', bg_image_mode: 'cover', bg_image_tone: '' });
+    await Look.save({ logo_path: '', cover_path: '', primary: '', accent: '', bg: '', pattern: '', bg_image_path: '', bg_image_mode: 'cover', bg_image_tone: '', head_size: '', body_size: '' });
   }, '已恢復預設外觀');
 };
 /* 網站文字：顧客看得到、老闆可以自己改的字。老闆改過的存在 club_settings.texts（兩家各自一份），沒改的用這裡的預設。
@@ -4309,6 +4866,8 @@ const Texts = (() => {
     ['home.btnBook', '主視覺按鈕：預約', '立即預約'],
     ['home.btnPlayers', '主視覺按鈕：看打手', '看看打手'],
     ['home.btnOrders', '主視覺按鈕：我的訂單', '我的訂單'],
+    ['home.featuredTitle', '推薦區標題（老闆在「方案管理」挑項目）', '現在推薦'],
+    ['home.featuredSub', '推薦區副標題（選填）', ''],
     ['home.stepsTitle', '步驟區標題', '三步驟開撤'],
     ['home.step1t', '步驟 1 標題', '選方案'],
     ['home.step1d', '步驟 1 說明', '體驗、護航、賭紅、趣味單，挑你想玩的。', true],
@@ -4404,7 +4963,7 @@ const Names = (() => {
       if (Array.isArray(v)) return v.forEach(x => walk(x, mine));
       if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => { if (k !== 'timeline') walk(x, mine || USER_KEYS.has(k)); });
     };
-    ['plans', 'players', 'reviews', 'orders', 'customers', 'expenses', 'accounts'].forEach(k => walk(Store.list(k), false));
+    ['plans', 'players', 'reviews', 'orders', 'customers', 'expenses', 'accounts', 'featured'].forEach(k => walk(Store.list(k), false));
     walk(Store.settings(), false);
     if (Store.me) walk(Store.me.customer, false);
     return [...out].sort((a, b) => b.length - a.length);
@@ -4488,7 +5047,7 @@ const TextsPanel = (() => {
     const attrs = `data-f maxlength="${x.max}" placeholder="${esc(x.def)}"`;
     const codes = (x.def.match(/\{\w+\}/g) || []).map(c => `${c} 會換成${CODES[c.slice(1, -1)]}`).join('、');
     return `<div class="tx-item" data-tx="${x.key}"><label class="f">${esc(x.label)}${x.multiline ? `<textarea ${attrs} rows="3">${esc(val)}</textarea>` : `<input ${attrs} value="${esc(val)}">`}</label>
-      <div class="tx-foot"><span class="small muted">預設：${esc(x.def)}${codes ? `<br>${esc(codes)}` : ''}</span><button class="btn sm soft" data-act="tx-reset" data-k="${x.key}">恢復預設</button></div></div>`;
+      <div class="tx-foot"><span class="small muted">預設：${esc(x.def || '（空白）')}${codes ? `<br>${esc(codes)}` : ''}</span><button class="btn sm soft" data-act="tx-reset" data-k="${x.key}">恢復預設</button></div></div>`;
   };
   async function write(texts) {
     const rows = await q(sb.from('club_settings').update({ texts }).eq('club_id', Store.settings().clubId).select('club_id'));
